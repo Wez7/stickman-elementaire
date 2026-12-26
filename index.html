@@ -476,6 +476,23 @@ button.primary{background:linear-gradient(180deg,#0ea5e9,#0369a1);border-color:#
 //   Tap ou relâche avant le seuil = spécial neutre de base, timing intact.
 // - ult : plafond moteur de 32 % de dégâts par activation et par cible
 //   (l'éjection et les statuts restent appliqués au-delà).
+// - Signatures de déplacement (branche différenciation structurelle) :
+//   le moteur ne lit que les 6 champs physics ci-dessous ; accélération,
+//   friction et chute max sont globales (MOVE/GRAVITY/MAX_FALL dans
+//   game.js). La signature ressentie vient donc des plafonds (course
+//   soutenue = runSpeed × 1,15, pic de dash = runSpeed × 1,32, plafond
+//   air = airSpeed × 1,15), du rapport air/sol, de gravityScale (hauteur,
+//   temps d'air, vitesse de chute) et de weightKg (seuil KO). Accélération
+//   ressentie = pic de dash instantané, distance couverte en 0,5 s,
+//   temps de retournement et distance d'arrêt, tous proportionnels aux
+//   plafonds. Identités : Feu rushdown sol >> air, retombe vite ; Eau
+//   contrôle lente au sol, dérive aérienne et flottaison ; Terre tank
+//   lente, lourde, chute de roc, air médiocre ; Air mobilité, meilleur
+//   plafond air et sauts, plus légère ; Foudre course la plus rapide,
+//   air en retrait, cycle de saut sec, fragile ; Glace trapper lente et
+//   lourde, air faible, retombe franchement. Ancres : full hop > 150 px
+//   pour tous (plateformes latérales), saut + double saut > 300 px pour
+//   tous (plateforme haute, Terre de justesse).
 
 const ELEMENT_ORDER = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
 
@@ -487,14 +504,16 @@ const ELEMENTS = {
     color2: '#ffb347',
     glow: 'rgba(255, 90, 38, 0.55)',
     description:
-      'Rushdown : court, rapide, brûlure et éjections précoces ; endlag punissable au whiff.',
-    stats: { speed: 3, weight: 3, power: 5, jump: 3, range: 5 },
+      'Rushdown : course franche au sol, air en retrait, retombe vite ; brûlure, éjections précoces, endlag punissable au whiff.',
+    stats: { speed: 4, weight: 3, power: 5, jump: 3, range: 5 },
+    // Déplacement : sol >> air (rapport 0,87), gravité franche = cycles
+    // de saut courts, pression au sol ; poids moyen, référence des seuils.
     physics: {
-      runSpeed: 360,
-      airSpeed: 340,
-      jumpVel: 820,
+      runSpeed: 375,
+      airSpeed: 325,
+      jumpVel: 845,
       doubleJumpVel: 760,
-      gravityScale: 1.0,
+      gravityScale: 1.04,
       weightKg: 1.0,
     },
     // Rushdown : court, rapide, dégâts/éjection précoces, endlag long
@@ -615,15 +634,18 @@ const ELEMENTS = {
     color2: '#7fe7ff',
     glow: 'rgba(33, 150, 255, 0.55)',
     description:
-      'Zoner : contrôle et poussée anti-projectile, kill près des bords. Bonne récupération en geyser.',
-    stats: { speed: 3, weight: 3, power: 3, jump: 3, range: 4 },
+      'Contrôle : lente au sol, dérive et flotte en l\'air, poussée anti-projectile, kill près des bords. Bonne récupération en geyser.',
+    stats: { speed: 2, weight: 3, power: 3, jump: 4, range: 4 },
+    // Déplacement : inverse du Feu — course lente, plafond air supérieur
+    // au sol (rapport 1,14), faible gravité = long temps d'air, contrôle
+    // de l'espace par la dérive plutôt que par la course.
     physics: {
-      runSpeed: 355,
-      airSpeed: 350,
-      jumpVel: 825,
-      doubleJumpVel: 770,
-      gravityScale: 0.98,
-      weightKg: 1.0,
+      runSpeed: 330,
+      airSpeed: 375,
+      jumpVel: 830,
+      doubleJumpVel: 790,
+      gravityScale: 0.92,
+      weightKg: 1.02,
     },
     // Zoner : longue portée, angles bas, push = déplacement sans éjection
     // (kill près du bord, pas au centre), dégâts modestes.
@@ -750,14 +772,17 @@ const ELEMENTS = {
     color2: '#d9b380',
     glow: 'rgba(176, 122, 69, 0.55)',
     description:
-      'Tank/grappler : armure, dégâts bruts, saisie longue ; lent, récupération faible : ne tombe pas.',
-    stats: { speed: 2, weight: 5, power: 4, jump: 2, range: 2 },
+      'Tank/grappler : armure, dégâts bruts, saisie longue ; le plus lent et le plus lourd, chute de roc, récupération faible : ne tombe pas.',
+    stats: { speed: 1, weight: 5, power: 4, jump: 2, range: 2 },
+    // Déplacement : plafonds les plus bas, pire rapport air/sol (0,86),
+    // gravité la plus forte = retombe immédiatement, difficile à juggle ;
+    // saut + double saut franchissent de justesse la plateforme haute.
     physics: {
-      runSpeed: 300,
-      airSpeed: 275,
-      jumpVel: 800,
-      doubleJumpVel: 740,
-      gravityScale: 1.12,
+      runSpeed: 295,
+      airSpeed: 255,
+      jumpVel: 835,
+      doubleJumpVel: 785,
+      gravityScale: 1.16,
       weightKg: 1.22,
     },
     // Tank/grappler : lent, dégâts bruts, armure sur avant/bas/haut et
@@ -881,14 +906,17 @@ const ELEMENTS = {
     color2: '#6fe3b5',
     glow: 'rgba(111, 227, 181, 0.5)',
     description:
-      'Juggle multi-hit et mobilité, meilleure récupération ; éjection faible, éjecté tôt.',
+      'Juggle multi-hit et mobilité : meilleur plafond aérien, sauts les plus hauts, flotte le plus longtemps, meilleure récupération ; éjection faible, éjecté le plus tôt.',
     stats: { speed: 4, weight: 2, power: 2, jump: 5, range: 5 },
+    // Déplacement : air > sol (rapport 1,12) et plafond air le plus haut,
+    // gravité la plus faible, plus léger : il vit en l'air, au prix du
+    // seuil KO le plus bas.
     physics: {
-      runSpeed: 415,
-      airSpeed: 435,
-      jumpVel: 885,
-      doubleJumpVel: 855,
-      gravityScale: 0.9,
+      runSpeed: 405,
+      airSpeed: 455,
+      jumpVel: 860,
+      doubleJumpVel: 820,
+      gravityScale: 0.86,
       weightKg: 0.88,
     },
     // Juggle multi-hit : petits coups qui soulèvent (angles hauts),
@@ -1011,14 +1039,17 @@ const ELEMENTS = {
     color2: '#fff3a0',
     glow: 'rgba(255, 217, 26, 0.55)',
     description:
-      'Hit-and-run glass cannon : téléportation, stun, le plus rapide ; fragile, portée courte.',
+      'Hit-and-run glass cannon : course la plus rapide, téléportation, stun ; air en retrait sur sa course, retombe vite, fragile, portée courte.',
     stats: { speed: 5, weight: 2, power: 3, jump: 4, range: 2 },
+    // Déplacement : roi du sol (pic de dash le plus haut), rapport
+    // air/sol 0,88 et gravité forte = entrées/sorties sèches au sol,
+    // pas de dérive ; léger, éjecté tôt.
     physics: {
-      runSpeed: 470,
-      airSpeed: 450,
-      jumpVel: 855,
-      doubleJumpVel: 810,
-      gravityScale: 1.02,
+      runSpeed: 480,
+      airSpeed: 420,
+      jumpVel: 875,
+      doubleJumpVel: 800,
+      gravityScale: 1.1,
       weightKg: 0.9,
     },
     // Hit-and-run glass cannon : startup le plus court, portée la plus
@@ -1141,15 +1172,18 @@ const ELEMENTS = {
     color2: '#dff6ff',
     glow: 'rgba(127, 212, 255, 0.55)',
     description:
-      'Trapper : zones, slow et jauge de gel qui fige à 100. Plutôt lourde, dégâts modérés.',
-    stats: { speed: 3, weight: 4, power: 3, jump: 3, range: 4 },
+      'Trapper : zones, slow et jauge de gel qui fige à 100. Lente, lourde, air faible, retombe franchement ; dégâts modérés.',
+    stats: { speed: 2, weight: 4, power: 3, jump: 2, range: 4 },
+    // Déplacement : même vitesse au sol que l'Eau, tout le reste opposé —
+    // air faible (rapport 0,91), gravité forte, lourde : elle tient sa
+    // zone au sol au lieu de dériver.
     physics: {
-      runSpeed: 345,
-      airSpeed: 330,
-      jumpVel: 810,
+      runSpeed: 335,
+      airSpeed: 305,
+      jumpVel: 800,
       doubleJumpVel: 750,
-      gravityScale: 1.05,
-      weightKg: 1.12,
+      gravityScale: 1.06,
+      weightKg: 1.1,
     },
     // Trapper : portée longue, startup moyen-lent, slow + jauge de gel
     // sur chaque coup (100 points = gel bref, voir moteur).
@@ -3746,6 +3780,10 @@ function parseAnim(f, state) {
 
 // Easings d'animation : anticipation lente, frappe explosive, retour amorti.
 function easeOutCubic(p) { return 1 - Math.pow(1 - p, 3); }
+function smooth01(x) { const t = clampR(x, 0, 1); return t * t * (3 - 2 * t); }
+// smootherstep : dérivée nulle aux deux bouts, aucune rupture de vitesse
+// de pose aux transitions de locomotion.
+function smoother01(x) { const t = clampR(x, 0, 1); return t * t * t * (10 - 15 * t + 6 * t * t); }
 function easeInCubic(p) { return p * p * p; }
 function easeOutBack(p) {
   const c = 1.9;
@@ -3832,15 +3870,15 @@ function computePose(f, time) {
 
   switch (state) {
     case 'run': {
-      const speedF = clampR(Math.abs(vx) / 330, 0.35, 1.5);
-      const ph = t * 12.5 * speedF + seed;
+      const gp = gaitParams(Math.abs(vx));
+      const ph = t * Math.PI * gp.cadence + seed;
       const s = Math.sin(ph);
       const c = Math.cos(ph);
-      const stride = 26 + speedF * 7;
+      const stride = gp.amplitude;
       pose.bob = -Math.abs(Math.sin(ph)) * 4.6;
       pose.squashY = 1 + Math.sin(ph * 2) * 0.045;
       pose.squashX = 1 - Math.sin(ph * 2) * 0.035;
-      pose.lean = 0.10 + speedF * 0.13; // torse penché dans la course
+      pose.lean = 0.025 + 0.235 * smooth01((Math.abs(vx) - 60) / 500);
       pose.hip = [4, -44];
       pose.chest = [11, -68];
       pose.head = [16, -81];
@@ -3848,8 +3886,9 @@ function computePose(f, time) {
       pose.legF = [[5, -44], [5 + s * 20 + 8, -23 - Math.max(0, c) * 11], [5 + s * stride, -Math.max(0, -c) * 16]];
       pose.legB = [[3, -44], [3 - s * 20 + 5, -23 - Math.max(0, -c) * 11], [3 - s * stride, -Math.max(0, c) * 16]];
       // Bras strictement opposés aux jambes, coudes pliés façon sprinteur.
-      pose.armF = [[12, -66], [12 - s * 16 - 3, -52], [17 - s * 24, -58 - Math.max(0, s) * 5]];
-      pose.armB = [[10, -66], [10 + s * 16 - 3, -52], [15 + s * 24, -58 - Math.max(0, -s) * 5]];
+      const armAmp = 6 + 14 * smooth01((Math.abs(vx) - 60) / 500);
+      pose.armF = [[12, -66], [9 - s * armAmp * 0.55, -52], [16 - s * armAmp, -58 - Math.max(0, s) * 5]];
+      pose.armB = [[10, -66], [7 + s * armAmp * 0.55, -52], [14 + s * armAmp, -58 - Math.max(0, -s) * 5]];
       applyLanding();
       break;
     }
@@ -4260,16 +4299,68 @@ function ikLimb(limb, pole, forcedLen) {
   return solveIK(limb[0], limb[2], len1, len2, pole);
 }
 
-// Pied de course : phase d'appui (u<0,5) linéaire de +A à -A au sol, phase
-// d'oscillation (u>=0,5) retour en avant pied levé. Si la phase avance à
-// dφ/dt = π·vx_local/(2A), la vitesse du pied en appui vaut exactement
-// -vx_local : le pied est fixe dans le monde, aucun glissement.
-function gaitFoot(phase, amplitude, lift) {
+// Paramètres de démarche selon la vitesse réelle (px/s). L'amplitude A
+// (demi-foulée) croît de ~14 px en marche lente à 35 px en dash, pendant
+// que le duty factor D (fraction du cycle en appui, par pied) décroît de
+// ~0,55 (double appui, marche) à ~0,36 (phase aérienne, course/dash).
+// Longueur de pas = A/D (le corps avance aussi pendant la phase
+// aérienne), cadence = v·D/A : les deux croissent avec la vitesse, la
+// cadence sans exploser (1,9 pas/s à 60 px/s, ~5,5 à 350, ~6,4 en dash
+// à 620), au lieu du pas quasi constant de 44-54 px d'avant.
+function gaitParams(speed) {
+  const v = Math.abs(num(speed, 0));
+  const amplitude = clampR(12 + 0.039 * v, 13, 35);
+  const duty = 0.34 + 0.24 * Math.exp(-v / 260);
+  const lift = clampR(3.5 + 0.033 * v, 5, 24);
+  const stepLength = amplitude / duty;
+  return {
+    amplitude, duty, lift, stepLength,
+    cadence: v / stepLength,
+    speedK: smooth01((v - 60) / 500),
+  };
+}
+
+// Pied de démarche : appui (u<D) linéaire de +A à -A au sol, oscillation
+// (u>=D) retour en avant pied levé. Si la phase avance à
+// dφ/dt = π·D·vx_local/A, la vitesse du pied en appui vaut exactement
+// -vx_local : pied fixe dans le monde, aucun glissement. L'oscillation
+// est une cubique d'Hermite dont la dérivée aux extrémités vaut celle de
+// l'appui (pied qui recule par rapport au corps au décollement et avant
+// la pose, rétraction réelle) : pas de rupture de vitesse du pied aux
+// transitions appui/oscillation. Dérivée bornée pour limiter le
+// dépassement (~12 % de A) en dash. La levée a une dérivée nulle aux
+// extrémités (bump lissé) pour la même raison.
+function gaitFoot(phase, amplitude, lift, duty = 0.5) {
+  const d = clampR(num(duty, 0.5), 0.25, 0.65);
   const u = ((phase / TAU) % 1 + 1) % 1;
-  if (u < 0.5) return [amplitude * (1 - 4 * u), 0, true];
-  const v = (u - 0.5) * 2;
-  const smooth = v * v * (3 - 2 * v);
-  return [-amplitude + 2 * amplitude * smooth, -Math.sin(v * Math.PI) * lift, false];
+  if (u < d) return [amplitude * (1 - 2 * u / d), 0, true];
+  const w = (u - d) / (1 - d);
+  const m = Math.min(2 * (1 - d) / d, 2.4);
+  const s = -1 - m * w + (6 + 3 * m) * w * w - (4 + 2 * m) * w * w * w;
+  const bump = Math.sin(Math.PI * w);
+  const shaped = bump * bump * (3 - 2 * bump);
+  return [amplitude * s, -lift * shaped, false];
+}
+
+// Bras en contre-balancement synchronisé sur la phase de foulée : à
+// φ=0 le pied avant se pose devant, le bras avant est derrière ;
+// cos(φ) pilote les deux bras en opposition exacte des jambes.
+// Amplitude et flexion du coude croissent avec la vitesse (marche :
+// balancement faible bras bas ; dash : coudes pliés façon sprinteur).
+function counterSwingArms(pose, phase, speedK) {
+  const amp = 6 + 14 * speedK;
+  const bend = speedK;
+  const c = Math.cos(phase);
+  const shF = [pose.chest[0] + 1, pose.chest[1] + 2];
+  const shB = [pose.chest[0] - 1, pose.chest[1] + 2];
+  return {
+    armF: [shF,
+      [shF[0] - amp * 0.55 * c - 3, shF[1] + 15 - bend * 4],
+      [shF[0] - amp * c + 4, shF[1] + 9 - bend * 7]],
+    armB: [shB,
+      [shB[0] + amp * 0.55 * c - 3, shB[1] + 15 - bend * 4],
+      [shB[0] + amp * c + 4, shB[1] + 9 - bend * 7]],
+  };
 }
 
 // Colonne en courbe : bassin → torse → cou échantillonnés sur deux
@@ -4300,51 +4391,202 @@ function spinePoints(pose, localVx) {
 // s'intègre avec dt, jamais remise à zéro au changement d'état.
 const BREATH_RATE = { feu: 2.9, eau: 2.0, terre: 1.6, air: 2.4, foudre: 3.3, glace: 1.8 };
 
-// Raffinement v3 d'une pose brute : démarche ancrée en course, respiration
-// continue, puis IK sur les quatre membres.
+// Raffinement v3 d'une pose brute : démarche proportionnelle à la
+// vitesse et ancrée en appui, phase de foulée continue à travers
+// saut/chute/atterrissage, inclinaison selon l'accélération, bras en
+// contre-balancement de phase, respiration continue, IK quatre membres.
 function refinePoseV3(pose, f, cache, dt) {
   const state = f.state || 'idle';
   const facing = f.facing < 0 ? -1 : 1;
-  const localVx = num(f.vx, 0) * facing;
+  const vx = num(f.vx, 0);
+  const localVx = vx * facing;
+  const landing = clampR(num(f.landing, 0), 0, 1);
 
-  // Respiration/micro-balancement continus entre états.
+  // Accélération horizontale mesurée (monde, puis projetée sur le regard :
+  // un retournement ne crée pas de pic fictif), lissée τ=0,07 s. Le
+  // dash (vx instantanée) et le freinage/skid produisent un sursaut
+  // d'inclinaison qui retombe, en plus de l'inclinaison de vitesse.
+  if (cache.prevVxGait !== null && dt > 0) {
+    const raw = clampR((vx - cache.prevVxGait) / dt * facing, -6000, 6000);
+    cache.accelSmooth += (raw - cache.accelSmooth) * (1 - Math.exp(-dt / 0.07));
+  } else if (dt > 0) {
+    cache.accelSmooth = 0;
+  }
+  if (dt > 0 || cache.prevVxGait === null) cache.prevVxGait = vx;
+  const accelLean = 0.15 * Math.tanh(cache.accelSmooth / 2400);
+  cache.accelLean = accelLean;
+
+  const loco = state === 'run' || state === 'jump' || state === 'fall';
+  const gp = gaitParams(Math.abs(localVx));
+
+  // Paramètres de démarche lissés (τ=0,10 s au sol) : l'amplitude suit la
+  // vitesse sans saut quand elle change vite (dash, freinage). Reprise à
+  // froid (phase nulle) : calage direct sur la vitesse du moment.
+  if (cache.gaitAmp === null || cache.runPhase === null) {
+    cache.gaitAmp = gp.amplitude;
+    cache.gaitDuty = gp.duty;
+    cache.gaitLift = gp.lift;
+  }
+  const prevAmp = cache.gaitAmp;
+  const prevDuty = cache.gaitDuty;
+  if (dt > 0 && (loco || state === 'idle')) {
+    const k = 1 - Math.exp(-dt / (state === 'run' ? 0.10 : 0.16));
+    cache.gaitAmp += (gp.amplitude - cache.gaitAmp) * k;
+    cache.gaitDuty += (gp.duty - cache.gaitDuty) * k;
+    cache.gaitLift += (gp.lift - cache.gaitLift) * k;
+  }
+  const ampRate = dt > 0 ? (cache.gaitAmp - prevAmp) / dt : 0;
+  const dutyRate = dt > 0 ? (cache.gaitDuty - prevDuty) / dt : 0;
+  const amp = cache.gaitAmp;
+  const duty = cache.gaitDuty;
+
+  if (loco) {
+    // Phase jamais remise à zéro entre course/saut/chute. À froid, la
+    // phase initiale épouse la pose idle ±14 px : en marche uB≈0,5
+    // (pied arrière en fin d'appui à -A, pied avant qui se pose à +A),
+    // en dash uB=0,75·D (appui arrière, pied avant en oscillation
+    // proche de sa pose) pour partir sans pop depuis l'arrêt.
+    if (cache.runPhase === null) {
+      cache.runPhase = TAU * lerp(0.5, duty * 0.75, gp.speedK) - Math.PI;
+    }
+    const speedK = gp.speedK;
+
+    // Ancrage exact du pied d'appui même quand A, D et la hanche varient
+    // pendant l'appui : dφ/dt corrige leurs dérivées pour le pied en
+    // appui principal (le plus proche du milieu d'appui en double appui).
+    let hipX = pose.hip[0];
+    if (state === 'run') hipX = lerp(1, 5, speedK);
+    const hipRate = (dt > 0 && cache.prevHipX !== null && state === 'run')
+      ? (hipX - cache.prevHipX) / dt : 0;
+    cache.prevHipX = state === 'run' ? hipX : null;
+
+    if (dt > 0) {
+      if (state === 'run') {
+        const frac = (ph) => ((ph / TAU) % 1 + 1) % 1;
+        let corr = hipRate;
+        let best = null;
+        for (const u of [frac(cache.runPhase), frac(cache.runPhase + Math.PI)]) {
+          if (u < duty && (best === null || Math.abs(u - duty / 2) < Math.abs(best - duty / 2))) {
+            best = u;
+          }
+        }
+        if (best !== null) {
+          const sStance = 1 - 2 * best / duty;
+          corr += ampRate * sStance + (1 - sStance) * amp * dutyRate / duty;
+        }
+        cache.runPhase += dt * Math.PI * duty / amp * (localVx + corr);
+      } else {
+        // En l'air la foulée continue au ralenti (×0,62) dans le sens du
+        // déplacement : à l'atterrissage, le pas reprend où il en était
+        // par rapport à la distance parcourue, sans rupture de phase.
+        // Saut quasi vertical : pédalage lent résiduel.
+        const airRate = Math.abs(localVx) >= 30
+          ? Math.PI * duty / amp * localVx * 0.62
+          : 2.0 * (localVx < 0 ? -1 : 1);
+        cache.runPhase += dt * airRate;
+      }
+    }
+    const phase = cache.runPhase;
+    const footF = gaitFoot(phase, amp, cache.gaitLift, duty);
+    const footB = gaitFoot(phase + Math.PI, amp, cache.gaitLift, duty);
+
+    if (state === 'run') {
+      cache.airK += (0 - cache.airK) * (dt > 0 ? 1 - Math.exp(-dt / 0.07) : 0);
+      // Posture interpolée marche droite -> sprint penché selon la
+      // vitesse, plus le sursaut d'accélération. Rebond vertical porté
+      // par hanche/torse/tête uniquement : pose.bob (translation du
+      // corps entier) est annulé, sinon le pied d'appui flotterait.
+      const hipY = -(45.5 - 4.5 * speedK)
+        + (f.element === 'terre' ? 2 : f.element === 'air' ? -1 : 0);
+      const bobAmp = 0.8 + 3.2 * speedK;
+      const bobY = -bobAmp * Math.abs(Math.sin(phase));
+      pose.hip = [hipX, hipY + bobY];
+      pose.chest = [lerp(4, 12, speedK), lerp(-70, -67, speedK) + bobY * 0.9];
+      pose.head = [lerp(6, 17, speedK), lerp(-83, -80, speedK) + bobY * 0.85];
+      pose.bob = 0;
+      pose.squashX = 1; // sinon la déformation ferait glisser l'appui
+      pose.squashY = 1 + (0.015 + 0.025 * speedK) * Math.sin(2 * phase - 0.6);
+      pose.lean = clampR(0.025 + 0.235 * speedK + accelLean, -0.18, 0.42);
+      // Longueur de jambe dimensionnée sur la hanche au plus haut du
+      // rebond : sinon l'IK clampe en fin d'appui à haute vitesse et le
+      // pied glisse (mesuré 0,68 px/frame en dash avant correction).
+      const legLen = clampR(0.545 * Math.hypot(amp, Math.abs(hipY) + bobAmp), 22, 30.5);
+      pose.legF = ikLimb([[hipX + 1, pose.hip[1]], [0, 0], [hipX + footF[0], footF[1]]], [1, 0.15], legLen);
+      pose.legB = ikLimb([[hipX - 1, pose.hip[1]], [0, 0], [hipX + footB[0], footB[1]]], [1, 0.15], legLen);
+      const arms = counterSwingArms(pose, phase, speedK);
+      pose.armF = arms.armF;
+      pose.armB = arms.armB;
+    } else {
+      // Saut/chute : la pose aérienne de computePose est mélangée depuis
+      // la pose de foulée (airK lissé, τ=0,09 s). Au décollage airK≈0 :
+      // les jambes partent exactement de la foulée. En chute proche du
+      // sol, airK retombe : les jambes se réalignent sur la foulée avant
+      // le contact, l'atterrissage ne crée pas de pop de pose.
+      let airTarget = state === 'jump' ? 0.8 : 0.55;
+      if (state === 'fall') {
+        const plat = platformBelow(num(f.x, 0), num(f.y, 0));
+        const height = plat ? plat.height : 999;
+        if (num(f.vy, 0) > 200 && height < 120) airTarget = 0.12;
+        else if (height < 60) airTarget = 0.25;
+      }
+      if (dt > 0) cache.airK += (airTarget - cache.airK) * (1 - Math.exp(-dt / (state === 'jump' ? 0.13 : 0.09)));
+      const k = smoother01(cache.airK);
+      const airBase = 8 * k;
+      const legLen = clampR(0.535 * Math.hypot(amp, Math.abs(pose.hip[1]) - airBase), 22, 29.5);
+      const gaitLegF = [pose.hip[0] + footF[0], footF[1] * (1 - 0.4 * k) - airBase];
+      const gaitLegB = [pose.hip[0] + footB[0], footB[1] * (1 - 0.4 * k) - airBase];
+      pose.legF = ikLimb([[pose.hip[0] + 1, pose.hip[1]], [0, 0],
+        lerpPt(gaitLegF, pose.legF[2], k)], [1, 0.15], legLen);
+      pose.legB = ikLimb([[pose.hip[0] - 1, pose.hip[1]], [0, 0],
+        lerpPt(gaitLegB, pose.legB[2], k)], [1, 0.15], legLen);
+      const arms = counterSwingArms(pose, phase, speedK);
+      pose.armF = lerpLimb(arms.armF, pose.armF, k);
+      pose.armB = lerpLimb(arms.armB, pose.armB, k);
+      pose.lean = clampR(pose.lean + accelLean * 0.75, -0.3, 0.45);
+    }
+  } else {
+    cache.prevHipX = null;
+    // Phase conservée à travers attaque/spécial/garde/idle bref (reprise
+    // de course continue), réinitialisée après un idle prolongé ou une
+    // réaction qui casse la locomotion.
+    if (state === 'idle') {
+      cache.idleTime += dt;
+      if (cache.idleTime > 0.35) cache.runPhase = null;
+    } else {
+      cache.idleTime = 0;
+    }
+    if (state === 'hurt' || state === 'dead' || state === 'dodge' ||
+        state === 'grabbed' || state === 'throw' || state === 'ult') {
+      cache.runPhase = null;
+      cache.airK = 0;
+    }
+    if ((state === 'idle' || state === 'shield') && dt > 0) {
+      cache.airK += (0 - cache.airK) * (1 - Math.exp(-dt / 0.07));
+    }
+    if (state === 'idle' || state === 'shield') {
+      pose.lean = clampR(pose.lean + accelLean * 0.55, -0.25, 0.35);
+    }
+    // Atterrissage en idle : l'écrasement horizontal ferait glisser les
+    // pieds, l'écrasement vertical + chute de hanche portent la lecture.
+    if (state === 'idle' && landing > 0.01) pose.squashX = 1;
+    pose.legF = ikLimb(pose.legF, [1, 0.15]);
+    pose.legB = ikLimb(pose.legB, [1, 0.15]);
+  }
+
+  // Respiration/micro-balancement continus entre états (après la
+  // locomotion : elle s'ajoute à la posture de foulée sans la déplacer).
   cache.breathPhase += dt * (BREATH_RATE[f.element] || 2.2);
   const calm = state === 'hurt' || state === 'dead' || state === 'dodge' || state === 'ult';
   if (!calm) {
-    const amp = (state === 'attack' || state === 'special' || state === 'run') ? 0.35 : 1;
+    const ampBr = (state === 'attack' || state === 'special' || state === 'run') ? 0.35 : 1;
     const br = Math.sin(cache.breathPhase + seedPhase(f));
-    const sway = Math.sin(cache.breathPhase * 0.47 + seedPhase(f)) * 0.8 * amp;
-    pose.chest[1] += br * 0.9 * amp;
+    const sway = Math.sin(cache.breathPhase * 0.47 + seedPhase(f)) * 0.8 * ampBr;
+    pose.chest[1] += br * 0.9 * ampBr;
     pose.chest[0] += sway * 0.6;
-    pose.head[1] += br * 1.1 * amp;
+    pose.head[1] += br * 1.1 * ampBr;
     pose.head[0] += sway;
-    pose.armF[2][1] += br * 1.4 * amp;
-    pose.armB[2][1] -= br * 1.4 * amp;
-  }
-
-  // Course : phase intégrée depuis la vitesse réelle, pieds ancrés en appui.
-  if (state === 'run') {
-    const speed = Math.abs(localVx);
-    const amplitude = clampR(16 + speed * 0.04, 22, 27);
-    if (cache.runPhase === null) cache.runPhase = seedPhase(f);
-    // dφ/dt = π·vx/(2A) : pied d'appui fixe dans le monde (voir gaitFoot).
-    cache.runPhase += dt * Math.PI * localVx / (2 * amplitude);
-    const lift = 11 + clampR(speed / 55, 0, 8);
-    const hipY = pose.hip[1];
-    const footF = gaitFoot(cache.runPhase, amplitude, lift);
-    const footB = gaitFoot(cache.runPhase + Math.PI, amplitude, lift);
-    pose.legF = [[pose.hip[0] + 1, hipY], [0, 0], [pose.hip[0] + footF[0], footF[1]]];
-    pose.legB = [[pose.hip[0] - 1, hipY], [0, 0], [pose.hip[0] + footB[0], footB[1]]];
-    // Rebond synchronisé sur les appuis, pas sur stateTime. squashX figé
-    // à 1 : sinon la déformation ferait glisser le pied d'appui.
-    pose.bob = -Math.abs(Math.sin(cache.runPhase)) * 3.6;
-    pose.squashX = 1;
-    pose.legF = ikLimb(pose.legF, [1, 0.15], 26);
-    pose.legB = ikLimb(pose.legB, [1, 0.15], 26);
-  } else {
-    cache.runPhase = null;
-    pose.legF = ikLimb(pose.legF, [1, 0.15]);
-    pose.legB = ikLimb(pose.legB, [1, 0.15]);
+    pose.armF[2][1] += br * 1.4 * ampBr;
+    pose.armB[2][1] -= br * 1.4 * ampBr;
   }
 
   // Regard : la tête s'oriente légèrement vers la direction de
@@ -4365,7 +4607,8 @@ function refinePoseV3(pose, f, cache, dt) {
   }
 
   // Bras : coude vers le bas-arrière, main sur la cible de la pose
-  // (arc d'attaque, garde, charge…) sans dépasser la portée du bras.
+  // (arc d'attaque, garde, charge, contre-balancement…) sans dépasser
+  // la portée du bras.
   if (state !== 'dodge' && state !== 'dead') {
     pose.armF = ikLimb(pose.armF, [-0.45, 1]);
     pose.armB = ikLimb(pose.armB, [-0.45, 1]);
@@ -4407,7 +4650,18 @@ function springHead(pose, cache, dt) {
 
 // Crochets de test numérique (IK, démarche, colonne) : purs, sans effet de bord.
 const __animTest = {
-  solveIK, gaitFoot, spinePoints, blendDurationFor, strikeCurve, parseAnim, computePose,
+  solveIK, gaitFoot, gaitParams, spinePoints, blendDurationFor, strikeCurve, parseAnim, computePose,
+  gaitStateOf: (f) => {
+    const c = renderCache.get(f);
+    return c ? {
+      phase: c.runPhase, amplitude: c.gaitAmp, duty: c.gaitDuty, lift: c.gaitLift,
+      airK: c.airK, accelLean: c.accelLean, accelSmooth: c.accelSmooth,
+    } : null;
+  },
+  lastPoseOf: (f) => {
+    const c = renderCache.get(f);
+    return c && c.lastPose ? JSON.parse(JSON.stringify(c.lastPose)) : null;
+  },
   footAnchorOf: (f) => {
     const c = renderCache.get(f);
     return c && c.footAnchor
@@ -4437,6 +4691,11 @@ function cacheOf(f) {
       prevX: null, prevY: null,
       // v3 passe 2 : phase d'attaque, ancre de pied, membres précédents (smear).
       phase: null, footAnchor: null, lastFootWorld: null, prevLimbs: null,
+      // fluidité mouvement : démarche lissée, accélération, blend ancré.
+      gaitAmp: null, gaitDuty: null, gaitLift: null, airK: 0, idleTime: 0,
+      prevVxGait: null, prevHipX: null, accelSmooth: 0, accelLean: 0,
+      blendFromState: null, blendX: 0, blendY: 0, blendAnchorLeg: 'legB',
+      lastDrawX: null, lastDrawY: null,
     };
     renderCache.set(f, c);
   }
@@ -4447,7 +4706,7 @@ const lerpPt = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
 const lerpLimb = (a, b, k) => a.map((p, i) => lerpPt(p, b[i], k));
 // Mélange deux poses. Swoosh et orbe viennent toujours de la pose cible :
 // la frappe n'est jamais retardée par la transition du corps.
-function blendPose(a, b, k) {
+function blendPose(a, b, k, legK) {
   if (!a || k >= 1) return b;
   return {
     bob: lerp(a.bob, b.bob, k),
@@ -4460,8 +4719,8 @@ function blendPose(a, b, k) {
     head: lerpPt(a.head, b.head, k),
     armF: lerpLimb(a.armF, b.armF, k),
     armB: lerpLimb(a.armB, b.armB, k),
-    legF: lerpLimb(a.legF, b.legF, k),
-    legB: lerpLimb(a.legB, b.legB, k),
+    legF: lerpLimb(a.legF, b.legF, legK ? legK.legF : k),
+    legB: lerpLimb(a.legB, b.legB, legK ? legK.legB : k),
     swoosh: b.swoosh,
     orb: b.orb,
     aura: lerp(a.aura, b.aura, k),
@@ -4481,8 +4740,15 @@ function blendDurationFor(from, to, fromPhase, toPhase) {
   if (atk(to) && toPhase === 'active' && fromPhase === 'startup') return 0;
   if (atk(to) && toPhase === 'recovery') return 0.10;
   if (atk(from) && !atk(to)) return 0.10; // recovery vers idle/course…
-  if (to === 'jump' || to === 'fall') return 0.04;
-  if ((from === 'idle' && to === 'run') || (from === 'run' && to === 'idle')) return 0.07;
+  // Locomotion : blends plus longs en smootherstep (dérivée nulle aux
+  // bouts) + pieds de la pose source ancrés au monde pendant le blend,
+  // la phase de foulée étant par ailleurs continue (refinePoseV3).
+  if (from === 'jump' && to === 'fall') return 0.12;
+  if (from === 'run' && (to === 'jump' || to === 'fall')) return 0.11;
+  if (from === 'fall' && (to === 'run' || to === 'idle')) return 0.08;
+  if (to === 'jump' || to === 'fall') return 0.06;
+  if (from === 'idle' && to === 'run') return 0.12;
+  if (from === 'run' && to === 'idle') return 0.09;
   if (to === 'shield' || to === 'grab') return 0.05;
   return 0.07;
 }
@@ -5164,6 +5430,9 @@ function drawStickman(ctx, f, time = 0) {
     cache.headPos = null;
     cache.footAnchor = null;
     cache.prevLimbs = null;
+    cache.gaitAmp = null; cache.airK = 0; cache.idleTime = 0;
+    cache.prevVxGait = null; cache.prevHipX = null; cache.accelSmooth = 0;
+    cache.blendFromState = null;
     dt = 0;
   }
   // Téléportation (réapparition) : la tête et la démarche repartent à neuf,
@@ -5174,6 +5443,9 @@ function drawStickman(ctx, f, time = 0) {
     cache.tails = null;
     cache.footAnchor = null;
     cache.prevLimbs = null;
+    cache.gaitAmp = null; cache.airK = 0; cache.idleTime = 0;
+    cache.prevVxGait = null; cache.prevHipX = null; cache.accelSmooth = 0;
+    cache.blendFromState = null; cache.fromPose = null;
   }
   cache.prevX = x;
   cache.prevY = y;
@@ -5188,8 +5460,35 @@ function drawStickman(ctx, f, time = 0) {
     const dur = blendDurationFor(cache.state, state, cache.phase, animNow.phase);
     if (cache.lastPose && dur > 0 && !instant(state) && !instant(cache.state)) {
       cache.fromPose = cache.lastPose;
-      cache.blendStart = t;
+      // La transition a eu lieu pendant l'intervalle écoulé : démarrer
+      // le blend à t-dt évite une frame de pose gelée puis un rattrapage
+      // en rupture de vitesse (blends courts d'attaque inchangés).
+      cache.blendStart = dur >= 0.06 ? t - dt : t;
       cache.blendDur = dur;
+      cache.blendFromState = cache.state;
+      // Origine du blend = position de la frame précédente (celle de la
+      // pose source), pas la position courante déjà déplacée.
+      cache.blendX = cache.lastDrawX !== null ? cache.lastDrawX : x;
+      cache.blendY = cache.lastDrawY !== null ? cache.lastDrawY : y;
+      // Pied à ancrer : celui en appui dans la foulée (le plus proche du
+      // milieu d'appui), sinon le prochain à se poser, sinon le plus bas.
+      cache.blendAnchorLeg = 'legB';
+      if (cache.runPhase !== null && cache.gaitDuty) {
+        const fracPh = (ph) => ((ph / TAU) % 1 + 1) % 1;
+        const uF = fracPh(cache.runPhase);
+        const uB = fracPh(cache.runPhase + Math.PI);
+        const stanceF = uF < cache.gaitDuty;
+        const stanceB = uB < cache.gaitDuty;
+        if (stanceF && stanceB) {
+          cache.blendAnchorLeg = Math.abs(uF - cache.gaitDuty / 2) <= Math.abs(uB - cache.gaitDuty / 2) ? 'legF' : 'legB';
+        } else if (stanceF || stanceB) {
+          cache.blendAnchorLeg = stanceF ? 'legF' : 'legB';
+        } else {
+          cache.blendAnchorLeg = uF >= uB ? 'legF' : 'legB';
+        }
+      } else if (cache.lastPose.legF[2][1] > cache.lastPose.legB[2][1] + 0.5) {
+        cache.blendAnchorLeg = 'legF';
+      }
     } else {
       cache.fromPose = null;
     }
@@ -5199,7 +5498,47 @@ function drawStickman(ctx, f, time = 0) {
   let pose = rawPose;
   if (cache.fromPose) {
     const k = clampR((t - cache.blendStart) / cache.blendDur, 0, 1);
-    pose = blendPose(cache.fromPose, rawPose, easeOutCubic(k));
+    const locoStates = ['idle', 'run', 'jump', 'fall'];
+    const locoBlend = locoStates.includes(cache.blendFromState) && locoStates.includes(state);
+    let fromPose = cache.fromPose;
+    // Pied d'appui de la pose source ancré au monde pendant le blend :
+    // sans cela la pose source figée en coordonnées locales glisse avec
+    // le corps (atterrissage en course, départ, arrêt, décollage). Seul
+    // le pied d'appui est ancré, le pied en oscillation reste libre ;
+    // genou décalé à moitié, décalage en cap doux tanh (une saturation
+    // dure créait une rupture de vitesse mesurée de ~16 px/frame²).
+    const anchorable = !['hurt', 'dead', 'dodge', 'grabbed', 'throw', 'ult']
+      .includes(cache.blendFromState) && state !== 'hurt';
+    if (anchorable) {
+      const dxL = 34 * Math.tanh(-(x - cache.blendX) * facing / 34);
+      // Ancrage vertical atténué au décollage/atterrissage : l'étirement
+      // de pointe de pied reste lisible sans tirer le pied sous le sol.
+      const dyScale = (state === 'jump' || state === 'fall' ||
+        cache.blendFromState === 'jump' || cache.blendFromState === 'fall') ? 0.5 : 1;
+      const dyL = 24 * Math.tanh(-(y - cache.blendY) / 24) * dyScale;
+      if (dxL !== 0 || dyL !== 0) {
+        const leg = fromPose[cache.blendAnchorLeg];
+        const shifted = [
+          leg[0],
+          [leg[1][0] + dxL * 0.45, leg[1][1] + dyL * 0.45],
+          [leg[2][0] + dxL, leg[2][1] + dyL],
+        ];
+        fromPose = { ...fromPose, [cache.blendAnchorLeg]: shifted };
+      }
+    }
+    const kEased = locoBlend ? smoother01(k) : easeOutCubic(k);
+    // Le pied non ancré rejoint la pose cible plus vite : il doit être
+    // sur sa trajectoire de foulée avant de se poser, sinon son point
+    // de pose glisse pendant la fin du blend (mesuré 3,2 px/frame en
+    // dash). Le pied ancré suit le blend normal.
+    let legK = null;
+    if (locoBlend) {
+      const fastK = smoother01(Math.min(1, k * 1.35));
+      legK = cache.blendAnchorLeg === 'legF'
+        ? { legF: kEased, legB: fastK }
+        : { legF: fastK, legB: kEased };
+    }
+    pose = blendPose(fromPose, rawPose, kEased, legK);
     if (k >= 1) cache.fromPose = null;
   }
   // Pied d'appui ancré au sol pendant attaque/atterrissage, puis inertie
@@ -5236,6 +5575,8 @@ function drawStickman(ctx, f, time = 0) {
   };
   cache.lastPose = pose;
   cache.lastTime = t;
+  cache.lastDrawX = x;
+  cache.lastDrawY = y;
 
   const burn = statusValue(f, 'burn', 'burning');
   const slow = statusValue(f, 'slow', 'slowed');
@@ -6397,14 +6738,51 @@ function drawTrainingOverlay(ctx, fighters, options) {
   ctx.restore();
 }
 
-// audio.js — Moteur sonore WebAudio, sons 100 % synthétisés.
-// Aucun import, aucun fichier externe. Ne plante jamais sans AudioContext
-// (import Node sûr : toutes les méthodes deviennent des no-op silencieux).
+// audio.js — Moteur sonore WebAudio, sons 100 % synthétisés, aucun asset.
+// Ne plante jamais sans AudioContext (import Node sûr : no-op silencieux).
+//
+// API publique (hooks moteur) :
+//   sound.unlock()                       — à appeler sur geste utilisateur.
+//   sound.play(name)                     — appels historiques, inchangés.
+//   sound.play(name, { pan, gain })      — pan -1 (gauche) .. 1 (droite),
+//                                          gain multiplicateur 0..1.5.
+//                                          Raccourci : play(name, panNombre).
+//   sound.play('special-<élément>', { pan })  — signature spéciale élémentaire.
+//   sound.play('ult-<élément>', { pan })      — signature ultime élémentaire.
+//   sound.play('ult', { element, pan })       — équivalent de 'ult-<élément>'.
+//   sound.playElement(element, 'special'|'ult', { pan, gain })
+//   sound.startMusic() / sound.stopMusic()    — fondus doux, sans clic.
+//   sound.setMusicIntensity(x)           — x continu 0..1 (défaut 0.35).
+//        Le moteur le calculera depuis % d'éjection et vies restantes.
+//        Pilote en fondu (tau ~0,35 s) les couches rythmique et tension
+//        ainsi que le filtre passe-bas du bus musique : aucun clic,
+//        aucune note coupée, les couches tournent en permanence à gain 0.
+//   sound.getMusicIntensity()
+//   sound.setMasterVolume(v) / sound.getMasterVolume()  — 0..1, persisté.
+//   sound.setMuted(bool) / sound.toggleMute() / sound.isMuted() — persisté.
+//   sound.setVolume(v)                   — alias historique de setMasterVolume.
+//
+// Éléments : feu, eau, terre, air, foudre, glace.
+// Persistance : localStorage 'stickman-elementaire.audio.v1' {volume, muted}.
+
+const AUDIO_ELEMENTS = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
+
+// Signatures élémentaires : nom de son + caractère, pour les hooks et les tests.
+const ELEMENT_SIGNATURES = {
+  feu:    { special: 'special-feu',    ult: 'ult-feu',    description: 'rugissement grave + crépitements aigus, grondement saw' },
+  eau:    { special: 'special-eau',    ult: 'ult-eau',    description: 'gouttes sine descendantes + bulles montantes, ressac filtré' },
+  terre:  { special: 'special-terre',  ult: 'ult-terre',  description: 'choc sub 70→35 Hz, gravier grave, cognements de pierre' },
+  air:    { special: 'special-air',    ult: 'ult-air',    description: 'souffles bandpass balayés en stéréo, sifflement glissé' },
+  foudre: { special: 'special-foudre', ult: 'ult-foudre', description: 'claquements square très aigus, tonnerre grave retardé' },
+  glace:  { special: 'special-glace',  ult: 'ult-glace',  description: 'pings cristallins inharmoniques, éclats de verre aigus' },
+};
 
 const SOUND_NAMES = new Set([
   'jump', 'hit', 'heavy', 'shield', 'dodge', 'ko', 'select', 'confirm',
   'ult', 'projectile', 'explosion', 'freeze', 'zap', 'splash', 'rock', 'wind',
-  'swing', 'swingHeavy', 'land', 'charge', 'combo',
+  'swing', 'swingHeavy', 'land', 'charge', 'combo', 'special',
+  ...AUDIO_ELEMENTS.map((e) => `special-${e}`),
+  ...AUDIO_ELEMENTS.map((e) => `ult-${e}`),
 ]);
 
 // Anti-spam : intervalle minimal (ms) entre deux lectures du même son.
@@ -6412,8 +6790,18 @@ const MIN_INTERVAL = {
   jump: 70, hit: 45, heavy: 90, shield: 90, dodge: 90, ko: 300,
   select: 40, confirm: 60, ult: 300, projectile: 60, explosion: 120,
   freeze: 120, zap: 70, splash: 90, rock: 90, wind: 120,
-  swing: 60, swingHeavy: 90, land: 90, charge: 120, combo: 70,
+  swing: 60, swingHeavy: 90, land: 90, charge: 120, combo: 70, special: 90,
 };
+for (const e of AUDIO_ELEMENTS) {
+  MIN_INTERVAL[`special-${e}`] = 90;
+  MIN_INTERVAL[`ult-${e}`] = 300;
+}
+
+const STORAGE_KEY = 'stickman-elementaire.audio.v1';
+const MUSIC_LEVEL = 0.42;      // gain du bus musique (valeur historique)
+const DEFAULT_INTENSITY = 0.35;
+const LAYER_TAU = 0.35;        // constante de temps des fondus de couches (s)
+const FILTER_TAU = 0.4;        // constante de temps du filtre musique (s)
 
 // Progression d'accords de la musique : Am – F – C – G (fréquences en Hz).
 const CHORDS = [
@@ -6431,21 +6819,87 @@ const ARP_PATTERN = [
 ];
 const STEP_DURATION = 60 / 112 / 2; // croche à 112 BPM
 
+function clamp(v, lo, hi, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+}
+function smoothstep(a, b, x) {
+  const t = clamp((x - a) / (b - a), 0, 1, 0);
+  return t * t * (3 - 2 * t);
+}
+
+// Gains des trois couches musicales pour une intensité 0..1.
+// Base toujours présente (légèrement duckée quand la tension monte, pour
+// garder de la marge), rythmique dès ~0,12, tension dès ~0,5.
+function musicLayerGains(intensity) {
+  const i = clamp(intensity, 0, 1, DEFAULT_INTENSITY);
+  const rhythm = smoothstep(0.12, 0.55, i);
+  const tension = smoothstep(0.5, 0.95, i);
+  return { base: 1 - 0.15 * tension, rhythm, tension };
+}
+
+// Coupure du passe-bas du bus musique : feutré au calme, ouvert sous tension.
+function musicFilterCutoff(intensity) {
+  const i = clamp(intensity, 0, 1, DEFAULT_INTENSITY);
+  return 1600 + Math.pow(i, 1.5) * 6400; // 1 600 Hz .. 8 000 Hz
+}
+
 class SoundEngine {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.sfxGain = null;
     this.musicGain = null;
+    this.musicFilter = null;
+    this.baseGain = null;    // couche base : basse + nappe + arpège
+    this.rhythmGain = null;  // couche rythmique : kick / snare / hats
+    this.tensionGain = null; // couche tension : triton, sub-pulses, arpège aigu
     this.noiseBuffer = null;
     this.volume = 0.8;
     this.muted = false;
+    this.musicIntensity = DEFAULT_INTENSITY;
     this.musicPlaying = false;
     this._musicTimer = null;
     this._musicStep = 0;
     this._nextStepTime = 0;
     this._lastPlayed = new Map();
+    this._loadPersisted();
   }
+
+  // --- Persistance volume / mute -----------------------------------------
+
+  _storage() {
+    try {
+      return globalThis.localStorage || null;
+    } catch {
+      return null;
+    }
+  }
+
+  _loadPersisted() {
+    try {
+      const raw = this._storage()?.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      this.volume = clamp(data?.volume, 0, 1, this.volume);
+      this.muted = data?.muted === true;
+    } catch {
+      // Stockage illisible : valeurs par défaut, jamais de plantage.
+    }
+  }
+
+  _persist() {
+    try {
+      this._storage()?.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ volume: this.volume, muted: this.muted }),
+      );
+    } catch {
+      // Quota / mode privé : le réglage reste valable pour la session.
+    }
+  }
+
+  // --- Graphe audio --------------------------------------------------------
 
   // À appeler sur un geste utilisateur (clic, touche, bouton manette).
   // Renvoie true si le contexte audio est disponible.
@@ -6470,9 +6924,25 @@ class SoundEngine {
         this.sfxGain = this.ctx.createGain();
         this.sfxGain.gain.value = 0.9;
         this.sfxGain.connect(this.master);
+
+        // Bus musique : couches -> musicGain -> passe-bas -> master.
+        // musicGain démarre à ~0, startMusic() le monte en fondu.
         this.musicGain = this.ctx.createGain();
-        this.musicGain.gain.value = 0.42;
-        this.musicGain.connect(this.master);
+        this.musicGain.gain.value = 0.0001;
+        if (typeof this.ctx.createBiquadFilter === 'function') {
+          this.musicFilter = this.ctx.createBiquadFilter();
+          this.musicFilter.type = 'lowpass';
+          this.musicFilter.frequency.value = musicFilterCutoff(this.musicIntensity);
+          this.musicFilter.Q.value = 0.5;
+          this.musicGain.connect(this.musicFilter);
+          this.musicFilter.connect(this.master);
+        } else {
+          this.musicGain.connect(this.master);
+        }
+        const gains = musicLayerGains(this.musicIntensity);
+        this.baseGain = this._layerNode(gains.base);
+        this.rhythmGain = this._layerNode(gains.rhythm);
+        this.tensionGain = this._layerNode(gains.tension);
       }
       if (this.ctx.state === 'suspended') {
         const p = this.ctx.resume();
@@ -6485,16 +6955,43 @@ class SoundEngine {
     }
   }
 
-  setVolume(v) {
-    const n = Number(v);
-    this.volume = Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : this.volume;
+  _layerNode(value) {
+    const node = this.ctx.createGain();
+    node.gain.value = value;
+    node.connect(this.musicGain);
+    return node;
+  }
+
+  // --- Volume maître / mute ------------------------------------------------
+
+  setMasterVolume(v) {
+    this.volume = clamp(v, 0, 1, this.volume);
     this._applyVolume();
+    this._persist();
     return this.volume;
   }
 
-  toggleMute() {
-    this.muted = !this.muted;
+  // Alias historique.
+  setVolume(v) {
+    return this.setMasterVolume(v);
+  }
+
+  getMasterVolume() {
+    return this.volume;
+  }
+
+  setMuted(muted) {
+    this.muted = muted === true;
     this._applyVolume();
+    this._persist();
+    return this.muted;
+  }
+
+  toggleMute() {
+    return this.setMuted(!this.muted);
+  }
+
+  isMuted() {
     return this.muted;
   }
 
@@ -6508,8 +7005,46 @@ class SoundEngine {
     }
   }
 
-  // Joue un son par nom. Nom inconnu ou pas de contexte : no-op silencieux.
-  play(name) {
+  // --- Intensité musicale ----------------------------------------------------
+
+  // x continu 0..1. Transitions par setTargetAtTime : aucun clic, les
+  // couches déjà planifiées fondent vers leur nouveau gain.
+  setMusicIntensity(x) {
+    this.musicIntensity = clamp(x, 0, 1, this.musicIntensity);
+    if (this.ctx && this.baseGain) {
+      const t = this.ctx.currentTime;
+      const gains = musicLayerGains(this.musicIntensity);
+      try {
+        this.baseGain.gain.setTargetAtTime(gains.base, t, LAYER_TAU);
+        this.rhythmGain.gain.setTargetAtTime(gains.rhythm, t, LAYER_TAU);
+        this.tensionGain.gain.setTargetAtTime(gains.tension, t, LAYER_TAU);
+        if (this.musicFilter) {
+          this.musicFilter.frequency.setTargetAtTime(
+            musicFilterCutoff(this.musicIntensity), t, FILTER_TAU,
+          );
+        }
+      } catch {
+        // Paramètre non automatisable : l'intensité reste mémorisée.
+      }
+    }
+    return this.musicIntensity;
+  }
+
+  getMusicIntensity() {
+    return this.musicIntensity;
+  }
+
+  // --- Lecture des effets ----------------------------------------------------
+
+  // Joue un son par nom. opts optionnel : { pan: -1..1, gain: 0..1.5,
+  // element: 'feu'|... } ou un nombre = pan. Nom inconnu ou pas de
+  // contexte : no-op silencieux, renvoie false.
+  play(name, opts) {
+    const o = typeof opts === 'number' ? { pan: opts } : (opts || {});
+    // 'ult' / 'special' + element -> signature élémentaire dédiée.
+    if ((name === 'ult' || name === 'special') && AUDIO_ELEMENTS.includes(o.element)) {
+      name = `${name}-${o.element}`;
+    }
     if (!SOUND_NAMES.has(name)) return false;
     const now = Date.now();
     const last = this._lastPlayed.get(name) || 0;
@@ -6518,12 +7053,55 @@ class SoundEngine {
     if (this.ctx.state === 'suspended') this.unlock();
     this._lastPlayed.set(name, now);
     try {
-      this._dispatch(name, this.ctx.currentTime);
+      const bus = this._makeBus(o);
+      this._dispatch(name, this.ctx.currentTime, bus);
       return true;
     } catch {
       return false;
     }
   }
+
+  // Signature élémentaire : kind 'special' (défaut) ou 'ult'.
+  playElement(element, kind, opts) {
+    if (!AUDIO_ELEMENTS.includes(element)) return false;
+    const k = kind === 'ult' ? 'ult' : 'special';
+    return this.play(`${k}-${element}`, opts);
+  }
+
+  // Chaîne de sortie d'un effet : sources -> [gain] -> [panoramique] -> sfx.
+  // bus.dest : entrée par défaut ; bus.input : entrée avant panoramique,
+  // pour les signatures qui placent leurs composantes en stéréo absolue.
+  _makeBus(o) {
+    const pan = clamp(o.pan, -1, 1, 0);
+    const gain = clamp(o.gain, 0, 1.5, 1);
+    let input = this.sfxGain;
+    if (gain !== 1) {
+      const g = this.ctx.createGain();
+      g.gain.value = gain;
+      g.connect(this.sfxGain);
+      input = g;
+    }
+    let dest = input;
+    if (pan !== 0 && typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.value = pan;
+      panner.connect(input);
+      dest = panner;
+    }
+    return { dest, input, pan };
+  }
+
+  // Destination décalée en stéréo (largeur interne des signatures) :
+  // panoramique absolu pan+offset, branché avant le panoramique central.
+  _panDest(bus, offset) {
+    if (!offset || typeof this.ctx.createStereoPanner !== 'function') return bus.dest;
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.value = clamp(bus.pan + offset, -1, 1, 0);
+    panner.connect(bus.input);
+    return panner;
+  }
+
+  // --- Musique : démarrage / arrêt en fondu --------------------------------
 
   startMusic() {
     if (this.musicPlaying) return true;
@@ -6532,6 +7110,7 @@ class SoundEngine {
     this.musicPlaying = true;
     this._musicStep = 0;
     this._nextStepTime = this.ctx.currentTime + 0.08;
+    this._fadeMusic(MUSIC_LEVEL, 0.12);
     const tick = () => this._scheduleMusic();
     tick();
     if (typeof setInterval === 'function') {
@@ -6546,6 +7125,21 @@ class SoundEngine {
       clearInterval(this._musicTimer);
     }
     this._musicTimer = null;
+    // Les notes déjà planifiées fondent au lieu d'être coupées net.
+    this._fadeMusic(0.0001, 0.08);
+  }
+
+  _fadeMusic(target, tau) {
+    if (!this.ctx || !this.musicGain) return;
+    try {
+      const param = this.musicGain.gain;
+      if (typeof param.cancelScheduledValues === 'function') {
+        param.cancelScheduledValues(this.ctx.currentTime);
+      }
+      param.setTargetAtTime(target, this.ctx.currentTime, tau);
+    } catch {
+      this.musicGain.gain.value = target;
+    }
   }
 
   // --- Primitives de synthèse -------------------------------------------
@@ -6612,124 +7206,308 @@ class SoundEngine {
     src.stop(t0 + dur + 0.05);
   }
 
-  // --- Catalogue de sons -------------------------------------------------
+  // Crépitements / éclats : count micro-bursts de bruit aigu répartis sur
+  // span secondes, panoramique alterné ±width autour de la position centrale.
+  _crackle(t, bus, { count, span, vol, freq, dur = 0.03, width = 0.35, delay = 0 }) {
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? width : -width;
+      this._noiseBurst({
+        at: t, delay: delay + Math.random() * span,
+        filterType: 'highpass', freq: freq * (0.8 + Math.random() * 0.5),
+        dur: dur * (0.7 + Math.random() * 0.6),
+        vol: vol * (0.6 + Math.random() * 0.7),
+        dest: this._panDest(bus, side),
+      });
+    }
+  }
 
-  _dispatch(name, t) {
+  // --- Catalogue de sons -------------------------------------------------
+  // Les sons historiques sont inchangés ; seul leur routage passe par
+  // bus.dest (panoramique / gain éventuels de l'appel).
+
+  _dispatch(name, t, bus) {
+    const dest = bus.dest;
+    const sig = /^(special|ult)-(.+)$/.exec(name);
+    if (sig && AUDIO_ELEMENTS.includes(sig[2])) {
+      this._elementSignature(sig[2], sig[1] === 'ult', t, bus);
+      return;
+    }
     switch (name) {
       case 'jump':
-        this._tone({ at: t, type: 'sine', freq: 320, freqEnd: 680, dur: 0.16, vol: 0.16 });
+        this._tone({ at: t, type: 'sine', freq: 320, freqEnd: 680, dur: 0.16, vol: 0.16, dest });
         break;
       case 'hit':
-        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 1100, freqEnd: 500, dur: 0.09, vol: 0.32 });
-        this._tone({ at: t, type: 'triangle', freq: 200, freqEnd: 95, dur: 0.1, vol: 0.28 });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 1100, freqEnd: 500, dur: 0.09, vol: 0.32, dest });
+        this._tone({ at: t, type: 'triangle', freq: 200, freqEnd: 95, dur: 0.1, vol: 0.28, dest });
         break;
       case 'heavy':
-        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 1600, freqEnd: 220, dur: 0.3, vol: 0.5 });
-        this._tone({ at: t, type: 'sine', freq: 140, freqEnd: 42, dur: 0.34, vol: 0.55 });
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 1600, freqEnd: 220, dur: 0.3, vol: 0.5, dest });
+        this._tone({ at: t, type: 'sine', freq: 140, freqEnd: 42, dur: 0.34, vol: 0.55, dest });
         break;
       case 'shield':
-        this._tone({ at: t, type: 'triangle', freq: 880, dur: 0.18, vol: 0.16 });
-        this._tone({ at: t, type: 'sine', freq: 1318, dur: 0.22, vol: 0.1 });
-        this._noiseBurst({ at: t, filterType: 'highpass', freq: 4000, dur: 0.05, vol: 0.06 });
+        this._tone({ at: t, type: 'triangle', freq: 880, dur: 0.18, vol: 0.16, dest });
+        this._tone({ at: t, type: 'sine', freq: 1318, dur: 0.22, vol: 0.1, dest });
+        this._noiseBurst({ at: t, filterType: 'highpass', freq: 4000, dur: 0.05, vol: 0.06, dest });
         break;
       case 'dodge':
-        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 500, freqEnd: 2200, q: 1.6, dur: 0.2, vol: 0.16, attack: 0.05 });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 500, freqEnd: 2200, q: 1.6, dur: 0.2, vol: 0.16, attack: 0.05, dest });
         break;
       case 'ko':
-        this._tone({ at: t, type: 'sawtooth', freq: 950, freqEnd: 70, dur: 0.7, vol: 0.3 });
-        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 2400, freqEnd: 120, dur: 0.8, vol: 0.5 });
-        this._tone({ at: t, delay: 0.05, type: 'sine', freq: 110, freqEnd: 34, dur: 0.8, vol: 0.55 });
+        this._tone({ at: t, type: 'sawtooth', freq: 950, freqEnd: 70, dur: 0.7, vol: 0.3, dest });
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 2400, freqEnd: 120, dur: 0.8, vol: 0.5, dest });
+        this._tone({ at: t, delay: 0.05, type: 'sine', freq: 110, freqEnd: 34, dur: 0.8, vol: 0.55, dest });
         break;
       case 'select':
-        this._tone({ at: t, type: 'sine', freq: 660, dur: 0.07, vol: 0.14 });
+        this._tone({ at: t, type: 'sine', freq: 660, dur: 0.07, vol: 0.14, dest });
         break;
       case 'confirm':
-        this._tone({ at: t, type: 'sine', freq: 659, dur: 0.1, vol: 0.16 });
-        this._tone({ at: t, delay: 0.08, type: 'sine', freq: 988, dur: 0.16, vol: 0.16 });
+        this._tone({ at: t, type: 'sine', freq: 659, dur: 0.1, vol: 0.16, dest });
+        this._tone({ at: t, delay: 0.08, type: 'sine', freq: 988, dur: 0.16, vol: 0.16, dest });
+        break;
+      case 'special':
+        // Spécial générique sans élément : charge + projectile.
+        this._tone({ at: t, type: 'sawtooth', freq: 240, freqEnd: 720, dur: 0.2, vol: 0.09, attack: 0.06, dest });
+        this._noiseBurst({ at: t, delay: 0.08, filterType: 'bandpass', freq: 1500, freqEnd: 600, dur: 0.22, vol: 0.14, dest });
         break;
       case 'ult':
         [392, 523, 659, 784, 1047].forEach((f, i) => {
-          this._tone({ at: t, delay: i * 0.07, type: 'sawtooth', freq: f, dur: 0.28, vol: 0.13 });
+          this._tone({ at: t, delay: i * 0.07, type: 'sawtooth', freq: f, dur: 0.28, vol: 0.13, dest });
         });
-        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 400, freqEnd: 3600, q: 1.2, dur: 0.55, vol: 0.2, attack: 0.25 });
-        this._tone({ at: t, delay: 0.35, type: 'sine', freq: 90, freqEnd: 40, dur: 0.5, vol: 0.45 });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 400, freqEnd: 3600, q: 1.2, dur: 0.55, vol: 0.2, attack: 0.25, dest });
+        this._tone({ at: t, delay: 0.35, type: 'sine', freq: 90, freqEnd: 40, dur: 0.5, vol: 0.45, dest });
         break;
       case 'projectile':
-        this._tone({ at: t, type: 'sawtooth', freq: 920, freqEnd: 280, dur: 0.22, vol: 0.1 });
-        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 1800, freqEnd: 700, dur: 0.2, vol: 0.1 });
+        this._tone({ at: t, type: 'sawtooth', freq: 920, freqEnd: 280, dur: 0.22, vol: 0.1, dest });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 1800, freqEnd: 700, dur: 0.2, vol: 0.1, dest });
         break;
       case 'explosion':
-        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 900, freqEnd: 55, dur: 0.75, vol: 0.65 });
-        this._tone({ at: t, type: 'sine', freq: 85, freqEnd: 28, dur: 0.75, vol: 0.6 });
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 900, freqEnd: 55, dur: 0.75, vol: 0.65, dest });
+        this._tone({ at: t, type: 'sine', freq: 85, freqEnd: 28, dur: 0.75, vol: 0.6, dest });
         break;
       case 'freeze':
         [2093, 2637, 3136].forEach((f, i) => {
-          this._tone({ at: t, delay: i * 0.05, type: 'sine', freq: f, freqEnd: f * 0.82, dur: 0.32, vol: 0.11 });
+          this._tone({ at: t, delay: i * 0.05, type: 'sine', freq: f, freqEnd: f * 0.82, dur: 0.32, vol: 0.11, dest });
         });
-        this._noiseBurst({ at: t, filterType: 'highpass', freq: 6000, dur: 0.28, vol: 0.07, attack: 0.02 });
+        this._noiseBurst({ at: t, filterType: 'highpass', freq: 6000, dur: 0.28, vol: 0.07, attack: 0.02, dest });
         break;
       case 'zap':
         for (let i = 0; i < 3; i++) {
           const f = 1400 + Math.random() * 1200;
-          this._tone({ at: t, delay: i * 0.045, type: 'square', freq: f, freqEnd: f * 0.18, dur: 0.06, vol: 0.11 });
+          this._tone({ at: t, delay: i * 0.045, type: 'square', freq: f, freqEnd: f * 0.18, dur: 0.06, vol: 0.11, dest });
         }
-        this._noiseBurst({ at: t, filterType: 'highpass', freq: 3000, dur: 0.16, vol: 0.12 });
+        this._noiseBurst({ at: t, filterType: 'highpass', freq: 3000, dur: 0.16, vol: 0.12, dest });
         break;
       case 'splash':
-        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 1600, freqEnd: 380, dur: 0.38, vol: 0.3, attack: 0.03 });
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 1600, freqEnd: 380, dur: 0.38, vol: 0.3, attack: 0.03, dest });
         [420, 560, 380].forEach((f, i) => {
-          this._tone({ at: t, delay: 0.04 + i * 0.07, type: 'sine', freq: f, freqEnd: f * 1.7, dur: 0.11, vol: 0.08 });
+          this._tone({ at: t, delay: 0.04 + i * 0.07, type: 'sine', freq: f, freqEnd: f * 1.7, dur: 0.11, vol: 0.08, dest });
         });
         break;
       case 'rock':
-        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 700, freqEnd: 140, dur: 0.26, vol: 0.42 });
-        this._tone({ at: t, type: 'triangle', freq: 105, freqEnd: 52, dur: 0.28, vol: 0.4 });
-        this._noiseBurst({ at: t, delay: 0.06, filterType: 'bandpass', freq: 900, dur: 0.1, vol: 0.12 });
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 700, freqEnd: 140, dur: 0.26, vol: 0.42, dest });
+        this._tone({ at: t, type: 'triangle', freq: 105, freqEnd: 52, dur: 0.28, vol: 0.4, dest });
+        this._noiseBurst({ at: t, delay: 0.06, filterType: 'bandpass', freq: 900, dur: 0.1, vol: 0.12, dest });
         break;
       case 'wind':
-        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 420, freqEnd: 1500, q: 1.8, dur: 0.5, vol: 0.2, attack: 0.14 });
-        this._noiseBurst({ at: t, delay: 0.18, filterType: 'bandpass', freq: 1300, freqEnd: 520, q: 1.8, dur: 0.42, vol: 0.14, attack: 0.12 });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 420, freqEnd: 1500, q: 1.8, dur: 0.5, vol: 0.2, attack: 0.14, dest });
+        this._noiseBurst({ at: t, delay: 0.18, filterType: 'bandpass', freq: 1300, freqEnd: 520, q: 1.8, dur: 0.42, vol: 0.14, attack: 0.12, dest });
         break;
       case 'swing': {
         // Souffle d'attaque légère : balayage bandpass rapide, pitch
         // légèrement aléatoire pour éviter la répétition mécanique.
         const r = 0.9 + Math.random() * 0.25;
-        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 720 * r, freqEnd: 2600 * r, q: 2.2, dur: 0.13, vol: 0.14, attack: 0.035 });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 720 * r, freqEnd: 2600 * r, q: 2.2, dur: 0.13, vol: 0.14, attack: 0.035, dest });
         break;
       }
       case 'swingHeavy': {
         // Souffle ample et grave des coups puissants, avec assise basse.
         const r = 0.92 + Math.random() * 0.16;
-        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 360 * r, freqEnd: 1150 * r, q: 1.4, dur: 0.27, vol: 0.27, attack: 0.07 });
-        this._tone({ at: t, type: 'sine', freq: 165 * r, freqEnd: 68, dur: 0.24, vol: 0.13 });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 360 * r, freqEnd: 1150 * r, q: 1.4, dur: 0.27, vol: 0.27, attack: 0.07, dest });
+        this._tone({ at: t, type: 'sine', freq: 165 * r, freqEnd: 68, dur: 0.24, vol: 0.13, dest });
         break;
       }
       case 'land':
         // Atterrissage : impact sourd, bruit grave + chute de fondamentale.
-        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 520, freqEnd: 95, dur: 0.16, vol: 0.32 });
-        this._tone({ at: t, type: 'sine', freq: 98, freqEnd: 45, dur: 0.19, vol: 0.34 });
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 520, freqEnd: 95, dur: 0.16, vol: 0.32, dest });
+        this._tone({ at: t, type: 'sine', freq: 98, freqEnd: 45, dur: 0.19, vol: 0.34, dest });
         break;
       case 'charge':
         // Montée brève avant un spécial : harmonique qui grimpe, souffle qui s'ouvre.
-        this._tone({ at: t, type: 'sawtooth', freq: 220, freqEnd: 880, dur: 0.28, vol: 0.065, attack: 0.1 });
-        this._tone({ at: t, type: 'sine', freq: 440, freqEnd: 1320, dur: 0.28, vol: 0.05, attack: 0.1 });
-        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 600, freqEnd: 2900, q: 3, dur: 0.28, vol: 0.085, attack: 0.13 });
+        this._tone({ at: t, type: 'sawtooth', freq: 220, freqEnd: 880, dur: 0.28, vol: 0.065, attack: 0.1, dest });
+        this._tone({ at: t, type: 'sine', freq: 440, freqEnd: 1320, dur: 0.28, vol: 0.05, attack: 0.1, dest });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 600, freqEnd: 2900, q: 3, dur: 0.28, vol: 0.085, attack: 0.13, dest });
         break;
       case 'combo':
         // 3e coup du combo : impact accentué, plus dense et plus bas que 'hit'.
-        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 1500, freqEnd: 580, dur: 0.13, vol: 0.4 });
-        this._tone({ at: t, type: 'triangle', freq: 265, freqEnd: 108, dur: 0.15, vol: 0.36 });
-        this._tone({ at: t, type: 'sine', freq: 150, freqEnd: 52, dur: 0.24, vol: 0.42 });
-        this._noiseBurst({ at: t, delay: 0.02, filterType: 'highpass', freq: 5200, dur: 0.07, vol: 0.1 });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 1500, freqEnd: 580, dur: 0.13, vol: 0.4, dest });
+        this._tone({ at: t, type: 'triangle', freq: 265, freqEnd: 108, dur: 0.15, vol: 0.36, dest });
+        this._tone({ at: t, type: 'sine', freq: 150, freqEnd: 52, dur: 0.24, vol: 0.42, dest });
+        this._noiseBurst({ at: t, delay: 0.02, filterType: 'highpass', freq: 5200, dur: 0.07, vol: 0.1, dest });
         break;
       default:
         break;
     }
   }
 
-  // --- Musique de fond ---------------------------------------------------
-  // Boucle discrète : basse + nappe d'accord + arpège léger, planifiée
-  // en avance (lookahead) pour rester régulière.
+  // --- Signatures élémentaires (spécial / ultime) --------------------------
+  // Chaque élément a une matière reconnaissable à l'oreille. L'ultime
+  // reprend la matière du spécial, amplifiée (durées ×~1,8, couche sub,
+  // densité doublée). Paramètres par élément dans les commentaires.
+
+  _elementSignature(element, ult, t, bus) {
+    const dest = bus.dest;
+    const k = ult ? 1.8 : 1; // facteur de durée / densité de l'ultime
+    switch (element) {
+      case 'feu': {
+        // Rugissement : bruit bandpass qui s'ouvre 300→1400 Hz, grondement
+        // saw 95→48 Hz, crépitements highpass 5 kHz en stéréo alternée.
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 300, freqEnd: 1400, q: 0.7, dur: 0.55 * k, vol: 0.34, attack: 0.09, dest });
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 900, freqEnd: 160, dur: 0.6 * k, vol: 0.3, attack: 0.05, dest });
+        this._tone({ at: t, type: 'sawtooth', freq: 95, freqEnd: 48, dur: 0.5 * k, vol: 0.16, attack: 0.06, dest });
+        this._crackle(t, bus, { count: ult ? 16 : 8, span: 0.5 * k, vol: 0.09, freq: 5200 });
+        if (ult) {
+          this._tone({ at: t, delay: 0.3, type: 'sine', freq: 88, freqEnd: 30, dur: 0.9, vol: 0.55, dest });
+          this._tone({ at: t, type: 'sawtooth', freq: 180, freqEnd: 720, dur: 0.45, vol: 0.07, attack: 0.3, dest });
+        }
+        break;
+      }
+      case 'eau': {
+        // Gouttes : sine 700→380 Hz (« bloop »), bulles montantes
+        // 300..900 Hz ×1,8, ressac lowpass 1500→350 Hz.
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 1500, freqEnd: 350, dur: 0.55 * k, vol: 0.28, attack: 0.12, dest });
+        [720, 540, 880, 460].forEach((f, i) => {
+          this._tone({
+            at: t, delay: i * 0.09, type: 'sine', freq: f, freqEnd: f * 0.52,
+            dur: 0.16, vol: 0.13, dest: this._panDest(bus, i % 2 ? 0.3 : -0.3),
+          });
+        });
+        const bubbles = ult ? 12 : 6;
+        for (let i = 0; i < bubbles; i++) {
+          const f = 300 + Math.random() * 600;
+          this._tone({
+            at: t, delay: 0.05 + Math.random() * 0.45 * k, type: 'sine',
+            freq: f, freqEnd: f * 1.8, dur: 0.09, vol: 0.06,
+            dest: this._panDest(bus, Math.random() * 0.8 - 0.4),
+          });
+        }
+        if (ult) {
+          this._noiseBurst({ at: t, delay: 0.25, filterType: 'lowpass', freq: 2200, freqEnd: 220, dur: 1.0, vol: 0.5, attack: 0.3, dest });
+          this._tone({ at: t, delay: 0.35, type: 'sine', freq: 75, freqEnd: 34, dur: 0.9, vol: 0.5, dest });
+        }
+        break;
+      }
+      case 'terre': {
+        // Choc sub sine 70→35 Hz, gravier lowpass 600→120 Hz en 3 vagues,
+        // cognements triangle 185→92 Hz décalés en stéréo.
+        this._tone({ at: t, type: 'sine', freq: 70, freqEnd: 35, dur: 0.45 * k, vol: 0.52, dest });
+        for (let i = 0; i < 3; i++) {
+          this._noiseBurst({
+            at: t, delay: i * 0.11, filterType: 'lowpass', freq: 600 - i * 120,
+            freqEnd: 120, dur: 0.3, vol: 0.34 - i * 0.07,
+            dest: this._panDest(bus, (i - 1) * 0.3),
+          });
+          this._tone({
+            at: t, delay: i * 0.11 + 0.02, type: 'triangle',
+            freq: 185 - i * 25, freqEnd: 92 - i * 12, dur: 0.18, vol: 0.22,
+            dest: this._panDest(bus, (1 - i) * 0.3),
+          });
+        }
+        if (ult) {
+          this._noiseBurst({ at: t, delay: 0.2, filterType: 'lowpass', freq: 500, freqEnd: 60, dur: 1.1, vol: 0.55, attack: 0.15, dest });
+          this._tone({ at: t, delay: 0.45, type: 'sine', freq: 58, freqEnd: 26, dur: 0.9, vol: 0.6, dest });
+        }
+        break;
+      }
+      case 'air': {
+        // Souffles bandpass Q=2,2 balayés 450→1900→600 Hz, placés en
+        // stéréo opposée (traversée), sifflement sine glissé 950→1650 Hz.
+        this._noiseBurst({
+          at: t, filterType: 'bandpass', freq: 450, freqEnd: 1900, q: 2.2,
+          dur: 0.34 * k, vol: 0.24, attack: 0.12, dest: this._panDest(bus, -0.4),
+        });
+        this._noiseBurst({
+          at: t, delay: 0.16, filterType: 'bandpass', freq: 1900, freqEnd: 600, q: 2.2,
+          dur: 0.38 * k, vol: 0.2, attack: 0.14, dest: this._panDest(bus, 0.4),
+        });
+        this._tone({ at: t, delay: 0.05, type: 'sine', freq: 950, freqEnd: 1650, dur: 0.3 * k, vol: 0.045, attack: 0.1, dest });
+        if (ult) {
+          // Vortex : 4 balayages de plus en plus courts, côtés alternés.
+          for (let i = 0; i < 4; i++) {
+            this._noiseBurst({
+              at: t, delay: 0.35 + i * 0.16, filterType: 'bandpass',
+              freq: i % 2 ? 2100 : 500, freqEnd: i % 2 ? 650 : 2100, q: 2.6,
+              dur: 0.3 - i * 0.04, vol: 0.22, attack: 0.08,
+              dest: this._panDest(bus, i % 2 ? 0.55 : -0.55),
+            });
+          }
+          this._tone({ at: t, delay: 0.4, type: 'sine', freq: 1200, freqEnd: 2400, dur: 0.55, vol: 0.05, attack: 0.25, dest });
+        }
+        break;
+      }
+      case 'foudre': {
+        // Claquements square 1600..3000 Hz chute ×0,15 en 50 ms, bruit
+        // highpass 3,5 kHz, tonnerre lowpass retardé 0,18 s.
+        const zaps = ult ? 8 : 4;
+        for (let i = 0; i < zaps; i++) {
+          const f = 1600 + Math.random() * 1400;
+          this._tone({
+            at: t, delay: i * 0.05, type: 'square', freq: f, freqEnd: f * 0.15,
+            dur: 0.055, vol: 0.12, dest: this._panDest(bus, (i % 3 - 1) * 0.35),
+          });
+        }
+        this._noiseBurst({ at: t, filterType: 'highpass', freq: 3500, dur: 0.2, vol: 0.16, dest });
+        this._noiseBurst({
+          at: t, delay: 0.18, filterType: 'lowpass', freq: 700, freqEnd: 70,
+          dur: 0.55 * k, vol: 0.38, attack: 0.06, dest,
+        });
+        if (ult) {
+          this._noiseBurst({ at: t, filterType: 'lowpass', freq: 3000, freqEnd: 90, dur: 0.35, vol: 0.55, dest });
+          this._tone({ at: t, delay: 0.1, type: 'sine', freq: 95, freqEnd: 32, dur: 1.0, vol: 0.55, dest });
+        }
+        break;
+      }
+      case 'glace': {
+        // Pings sine inharmoniques 2093/2637/3520/4186 Hz chute ×0,85,
+        // éclats highpass 7 kHz en stéréo, scintillement désaccordé.
+        [2093, 2637, 3520, 4186].forEach((f, i) => {
+          this._tone({
+            at: t, delay: i * 0.06, type: 'sine', freq: f, freqEnd: f * 0.85,
+            dur: 0.4, vol: 0.1, dest: this._panDest(bus, (i % 2 ? 0.35 : -0.35)),
+          });
+          this._tone({
+            at: t, delay: i * 0.06, type: 'triangle', freq: f * 1.005,
+            freqEnd: f * 0.855, dur: 0.34, vol: 0.04, dest,
+          });
+        });
+        this._crackle(t, bus, {
+          count: ult ? 18 : 9, span: 0.4 * k, vol: 0.06, freq: 7000, dur: 0.045, width: 0.5,
+        });
+        if (ult) {
+          // Cascade descendante + drone de gel grave.
+          [4186, 3520, 2637, 2093, 1568].forEach((f, i) => {
+            this._tone({
+              at: t, delay: 0.3 + i * 0.09, type: 'sine', freq: f, freqEnd: f * 0.8,
+              dur: 0.5, vol: 0.11, dest: this._panDest(bus, (i % 2 ? -0.45 : 0.45)),
+            });
+          });
+          this._tone({ at: t, delay: 0.25, type: 'triangle', freq: 130, freqEnd: 65, dur: 1.0, vol: 0.3, attack: 0.2, dest });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  // --- Musique de fond en couches -----------------------------------------
+  // Boucle 32 croches à 112 BPM, planifiée en avance (lookahead). Les
+  // trois couches sont toujours planifiées ; leur gain (piloté par
+  // l'intensité) décide de ce qu'on entend — transitions sans coupure.
+  //   base    : basse + nappe d'accord + arpège (toujours audible)
+  //   rythme  : kick temps 1/3, snare 2/4, hats croches (intensité > ~0,12)
+  //   tension : nappe triton, sub-pulses, arpège aigu (intensité > ~0,5)
+  // À intensité > 0,65, un kick d'anticipation s'ajoute sur la dernière
+  // croche de la mesure (lu au moment de la planification, ~0,28 s avant).
 
   _scheduleMusic() {
     if (!this.musicPlaying || !this.ctx) return;
@@ -6745,28 +7523,58 @@ class SoundEngine {
     const bar = Math.floor(step / 8); // 8 croches par mesure
     const chord = CHORDS[bar % CHORDS.length];
     const inBar = step % 8;
-    const dest = this.musicGain;
+    const base = this.baseGain || this.musicGain;
+    const rhythm = this.rhythmGain || this.musicGain;
+    const tension = this.tensionGain || this.musicGain;
 
+    // Couche base.
     if (inBar === 0) {
       // Basse sur le temps 1, nappe d'accord tenue toute la mesure.
-      this._tone({ at: t, type: 'triangle', freq: chord.root, dur: STEP_DURATION * 7, vol: 0.3, attack: 0.02, dest });
+      this._tone({ at: t, type: 'triangle', freq: chord.root, dur: STEP_DURATION * 7, vol: 0.3, attack: 0.02, dest: base });
       chord.notes.forEach((f) => {
-        this._tone({ at: t, type: 'triangle', freq: f, dur: STEP_DURATION * 8, vol: 0.055, attack: 0.35, dest });
+        this._tone({ at: t, type: 'triangle', freq: f, dur: STEP_DURATION * 8, vol: 0.055, attack: 0.35, dest: base });
       });
     }
     if (inBar === 4) {
-      this._tone({ at: t, type: 'triangle', freq: chord.root * 1.5, dur: STEP_DURATION * 3, vol: 0.16, attack: 0.02, dest });
+      this._tone({ at: t, type: 'triangle', freq: chord.root * 1.5, dur: STEP_DURATION * 3, vol: 0.16, attack: 0.02, dest: base });
     }
     const arp = ARP_PATTERN[step];
     if (arp >= 0) {
       this._tone({
         at: t, type: 'sine', freq: chord.notes[arp] * 2,
-        dur: STEP_DURATION * 1.8, vol: 0.075, attack: 0.01, dest,
+        dur: STEP_DURATION * 1.8, vol: 0.075, attack: 0.01, dest: base,
       });
     }
-    if (inBar % 2 === 1) {
-      // Souffle rythmique très discret sur les contretemps.
-      this._noiseBurst({ at: t, filterType: 'highpass', freq: 7000, dur: 0.035, vol: 0.018, dest });
+
+    // Couche rythmique.
+    if (inBar === 0 || inBar === 4 || (inBar === 7 && this.musicIntensity > 0.65)) {
+      // Kick : sine 125→45 Hz, 0,13 s.
+      this._tone({ at: t, type: 'sine', freq: 125, freqEnd: 45, dur: 0.13, vol: 0.5, dest: rhythm });
+    }
+    if (inBar === 2 || inBar === 6) {
+      // Snare : bruit bandpass 1900 Hz + corps triangle 190 Hz.
+      this._noiseBurst({ at: t, filterType: 'bandpass', freq: 1900, q: 0.8, dur: 0.11, vol: 0.22, dest: rhythm });
+      this._tone({ at: t, type: 'triangle', freq: 190, freqEnd: 120, dur: 0.08, vol: 0.12, dest: rhythm });
+    }
+    // Hats : croches highpass 7,5 kHz, accent sur les contretemps.
+    this._noiseBurst({
+      at: t, filterType: 'highpass', freq: 7500, dur: 0.035,
+      vol: inBar % 2 === 1 ? 0.05 : 0.028, dest: rhythm,
+    });
+
+    // Couche tension.
+    if (inBar === 0) {
+      // Nappe triton (root × √2) + octave-quinte désaccordée, tenue 1 mesure.
+      this._tone({ at: t, type: 'triangle', freq: chord.root * Math.SQRT2, dur: STEP_DURATION * 8, vol: 0.035, attack: 0.4, dest: tension });
+      this._tone({ at: t, type: 'sine', freq: chord.root * 3.01, dur: STEP_DURATION * 8, vol: 0.02, attack: 0.4, dest: tension });
+    }
+    if (inBar % 2 === 0) {
+      // Sub-pulse sur chaque temps : sine root/2, 0,18 s.
+      this._tone({ at: t, type: 'sine', freq: chord.root / 2, dur: 0.18, vol: 0.16, attack: 0.01, dest: tension });
+    }
+    if (inBar % 4 === 2) {
+      // Pointe aiguë : note haute de l'accord, deux octaves au-dessus.
+      this._tone({ at: t, type: 'sine', freq: chord.notes[2] * 4, dur: STEP_DURATION * 1.5, vol: 0.03, attack: 0.01, dest: tension });
     }
   }
 }
@@ -6932,17 +7740,86 @@ const game = {
   screen: 'menu', time: 0, shake: 0, hitstop: 0, slowmo: 0,
   cursors: [0, 3], locked: [false, false], choices: ['feu', 'glace'],
   fighters: [], projectiles: [], effects: [], timer: 300, countdown: 0,
-  winner: null, stats: null, cam: { x: 0, y: -90, scale: 0.92 },
+  winner: null, stats: null,
+  cam: { x: 0, y: -90, scale: 0.92, vx: 0, vy: 0, vLog: 0, weights: [1, 1],
+    shakeX: 0, shakeY: 0, shakeT: 0, tx: 0, ty: -90, tScale: 0.92 },
   suddenDeath: false, matchOver: false,
   mode: 'match', // 'match' | 'training' | 'tournament'
-  matchElapsed: 0,
+  matchElapsed: 0, initialStocks: 3, // vies au départ du match (intensité musicale)
   training: { playerElement: 'feu', dummyElement: 'glace', dummyMode: 'idle', percent: 0, showHitboxes: true },
   tournament: null,
   names: ['Joueur 1', 'Joueur 2'],
 };
 
+// ---------- Hooks audio (branche audio) ----------
+// Intensité musicale, calculée chaque frame (updateMusicIntensity, appelée
+// en tête de frameInner) et poussée vers sound.setMusicIntensity quand elle
+// bouge d'au moins 0,0005 (évite 60 événements d'automatisation WebAudio/s
+// pour un changement inaudible ; l'audio lisse en fondu tau ~0,35 s).
+// Formule en combat, bornée 0..1 :
+//   intensité = 0,22                                  (base de combat)
+//             + 0,48 × clamp(% max vivant / 150)      (danger d'éjection)
+//             + 0,30 × (vies perdues / vies initiales totales)
+// Exemples (3 vies) : départ 0,22 ; 75 % -> 0,46 ; 150 % -> 0,70 ;
+// 150 % et 2 vies perdues au total -> 0,80 ; dernière vie des deux côtés
+// à 150 % -> 0,90. Mort subite = 1. Entraînement : vies ignorées (aucune
+// perte), seul le % du mannequin compte. Hors combat (menus, résultat,
+// compte à rebours) : retour au calme 0,15. Pause : valeur conservée
+// (musique arrêtée), la reprise repart sans creux.
+const AUDIO_HOOKS = {
+  calm: 0.15, base: 0.22, percentWeight: 0.48, percentFull: 150,
+  stocksWeight: 0.30, panMax: 0.85, // jamais de panoramique dur ±1
+};
+const clamp01 = (v) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
+function musicIntensityFor(fighters) {
+  if (!fighters || fighters.length < 2) return AUDIO_HOOKS.calm;
+  if (game.suddenDeath) return 1;
+  const maxPercent = Math.max(0, ...fighters.filter(f => !f.dead)
+    .map(f => f.percent || 0));
+  let lostRatio = 0;
+  if (game.mode !== 'training') {
+    const initial = Math.max(1, game.initialStocks || settings.stocks || 3);
+    const lost = fighters.reduce((sum, f) => sum + Math.max(0, initial - (f.stocks ?? initial)), 0);
+    lostRatio = clamp01(lost / (initial * fighters.length));
+  }
+  return clamp01(AUDIO_HOOKS.base
+    + AUDIO_HOOKS.percentWeight * clamp01(maxPercent / AUDIO_HOOKS.percentFull)
+    + AUDIO_HOOKS.stocksWeight * lostRatio);
+}
+let lastMusicIntensity = null; // dernière valeur poussée vers l'audio
+function updateMusicIntensity() {
+  if (game.screen === 'pause') return; // conservée, reprise sans creux
+  const target = (game.screen === 'fight' && game.countdown <= 0)
+    ? musicIntensityFor(game.fighters) : AUDIO_HOOKS.calm;
+  if (lastMusicIntensity === null || Math.abs(target - lastMusicIntensity) >= 0.0005) {
+    lastMusicIntensity = target;
+    sound.setMusicIntensity(target);
+  }
+}
+// Panoramique stéréo depuis la position horizontale écran (même projection
+// que drawFight, sans le shake) : centre = 0, bords = ±0,85, hors champ
+// clampé. La source est le combattant (ou le point d'impact) qui émet.
+function panForX(worldX) {
+  const screenX = (worldX - game.cam.x) * game.cam.scale + W / 2;
+  return Math.min(1, Math.max(-1, (screenX / W) * 2 - 1)) * AUDIO_HOOKS.panMax;
+}
+const panForFighter = (f) => panForX(f.x);
+// Joue un effet localisé : source = combattant, ou abscisse monde (impact,
+// clash) quand aucun combattant unique n'émet.
+function playAt(name, source) {
+  const pan = typeof source === 'number' ? panForX(source) : panForFighter(source);
+  return sound.play(name, { pan });
+}
+
+// Fondu canvas bref aux transitions d'écran (masque le saut backdrop <->
+// combat) ; jamais sur pause/reprise, où l'image doit rester figée puis
+// repartir sans voile. Les panneaux DOM, eux, basculent d'un bloc.
+const FADE_TIME = 0.14;
+let fadeT = 0;
 function show(name) {
-  const changed = name !== game.screen;
+  const prev = game.screen;
+  const changed = name !== prev;
+  if (changed && name !== 'pause' && !(name === 'fight' && prev === 'pause')) fadeT = FADE_TIME;
   game.screen = name;
   for (const [k, el] of Object.entries(screens)) el.classList.toggle('hidden', k !== name);
   $('hud').classList.toggle('hidden', !(name === 'fight' || name === 'pause'));
@@ -7360,8 +8237,8 @@ function startMatch() {
   game.projectiles = []; game.effects = []; particles.clear();
   game.timer = settings.time; game.winner = null; game.countdown = 3.2; game.hitstop = 0; game.shake = 0;
   game.slowmo = 0; game.suddenDeath = false; game.matchOver = false;
-  game.matchElapsed = 0;
-  game.cam = { x: 0, y: -90, scale: 0.92 };
+  game.matchElapsed = 0; game.initialStocks = settings.stocks;
+  resetCamera(game.fighters); // cadre de départ exact : aucune dérive pendant le compte à rebours
   clearTimeout(announce._t); $('announce').classList.add('hidden');
   // Journal : l'entraînement ne compte pas dans les statistiques.
   journal.cancelMatch();
@@ -7464,8 +8341,8 @@ function applyHit(attacker, target, hit) {
     target.shieldStun = 0.12 + hit.damage * 0.008;
     target.shieldRegenDelay = 1;
     target.vx += (hit.dir || attacker.facing) * (120 + hit.knockback * 0.25);
-    sound.play('shield');
-    game.hitstop = Math.max(game.hitstop, hit.damage >= 10 ? 2 : 1);
+    playAt('shield', target);
+    game.hitstop = Math.max(game.hitstop, (hit.damage >= 10 ? 2 : 1) * STEP); // secondes, pas frames rAF
     particles.spawn(target.x, target.y - 52, {
       count: 10, color: '#7dd3fc', color2: '#ffffff', shape: 'spark',
       angle: (hit.dir || attacker.facing) > 0 ? 0 : Math.PI, spread: 1.1,
@@ -7473,7 +8350,7 @@ function applyHit(attacker, target, hit) {
     });
     if (target.shieldHp <= 0) {
       target.shieldHp = 0; target.shielding = false; target.stun = 2.2;
-      announce('BOUCLIER BRISÉ', 650); sound.play('heavy');
+      announce('BOUCLIER BRISÉ', 650); playAt('heavy', target);
     }
     return 'shield';
   }
@@ -7508,7 +8385,7 @@ function applyHit(attacker, target, hit) {
     }
     if (target.ulting <= 0) target.ultGauge = clamp(target.ultGauge + hit.damage * 0.55, 0, ULT_MAX);
     particles.burst(target.x, target.y - 52, '#e2e8f0', 8, 240);
-    sound.play('shield'); updateHud();
+    playAt('shield', target); updateHud(); // armure : même retour que le bouclier
     return 'armor';
   }
   target.percent += hit.damage;
@@ -7562,7 +8439,7 @@ function applyHit(attacker, target, hit) {
     target.frozen = Math.min(hit.freeze.duration, 0.9);
     target.freezeImmune = 3;
     target.freezeGauge = 0;
-    sound.play('freeze');
+    playAt('freeze', target);
   }
   // Jauge de gel (Glace, branche D) : chaque coup non bloqué ajoute des
   // points ; à 100, gel bref 0,75 s puis immunité 3,5 s (pas d'accumulation
@@ -7575,17 +8452,19 @@ function applyHit(attacker, target, hit) {
       target.frozen = 0.75;
       target.freezeImmune = 3.5;
       announce('GELÉ', 500);
-      sound.play('freeze');
+      playAt('freeze', target);
       particles.burst(target.x, target.y - 52, '#bae6fd', 24, 300);
     }
   }
   // Hitstop calibré par force du coup : sec sur les jabs (le combo respire),
   // marqué sur les gros coups, jamais assez long pour rendre le jeu mou.
+  // Stocké en secondes (frames/60) : à 120/144 Hz, un compteur en frames
+  // rAF durait 2 à 2,4 fois moins longtemps qu'à 60 Hz.
   const hitstopFrames = hit.damage >= 16 ? 7 : hit.damage >= 12 ? 6 : hit.damage >= 9 ? 4
     : hit.damage >= 6 ? 3 : 2;
-  game.hitstop = Math.max(game.hitstop, hitstopFrames);
+  game.hitstop = Math.max(game.hitstop, hitstopFrames * STEP);
   game.shake = Math.min(4 + hit.damage * 0.55, 13);
-  sound.play(hit.damage >= 11 ? 'heavy' : 'hit');
+  playAt(hit.damage >= 11 ? 'heavy' : 'hit', target);
   input.rumble(target.playerIndex, 90 + hit.damage * 6, 0.55, 0.35);
   // Étincelles projetées dans la direction d'éjection + halo élémentaire.
   const launchAngle = Math.atan2(target.vy, target.vx);
@@ -7611,7 +8490,7 @@ function resolveGrab(entry) {
   foe.shielding = false; clearAttack(foe);
   foe.state = 'grabbed'; foe.stateTime = 0;
   foe.x = f.x + f.facing * 38; foe.y = f.y; foe.vx = 0; foe.vy = 0;
-  sound.play('hit');
+  playAt('hit', foe);
   particles.burst(foe.x, foe.y - 52, f.color, 10, 240);
   return 'grab';
 }
@@ -7698,7 +8577,7 @@ function resolvePendingHits() {
       e.attacker.hitbox = null;
       particles.burst(e.attacker.x + e.attacker.facing * 30, e.attacker.y - 60, '#e2e8f0', 10, 260);
     }
-    sound.play('shield');
+    playAt('shield', (grabs[0].attacker.x + grabs[1].attacker.x) / 2);
   } else if (grabs.length === 1) {
     // Grab contre hitbox active : la hitbox gagne, le grab whiff.
     const g = grabs[0], foe = g.target;
@@ -7725,7 +8604,7 @@ function resolvePendingHits() {
       if (!overlap(box, swept)) continue;
       f.attack._clashed.add(p);
       const pp = clashPowerOf(p, true);
-      particles.burst(p.x, p.y, '#e2e8f0', 14, 320); sound.play('shield');
+      particles.burst(p.x, p.y, '#e2e8f0', 14, 320); playAt('shield', p.x);
       if (power >= pp) {
         p.life = 0;
         for (const e of pendingHits) if (e.source === p) e.cancelled = true;
@@ -7883,7 +8762,7 @@ function releaseCharge(f, at, auto) {
         + (at.def.recovery ?? 0.25);
       f.cooldowns.special = at.def.cooldown;
       f.attackAnim = at.def.kind === 'pillar' ? 'up' : 'forward';
-      sound.play('charge');
+      playAt('charge', f);
     }
     return;
   }
@@ -7900,7 +8779,7 @@ function releaseCharge(f, at, auto) {
   if (at.kind === 'special') f.cooldowns.special = Math.max(f.cooldowns.special, at.def.cooldown ?? 0);
   else f.cooldowns.attack = Math.max(0, at.totalOverride - at.t) + (at.comboStep === 2 ? 0.12 : 0);
   if (at.key === 'jab') f.comboWindow = active + (at.def.recovery ?? 0.25) + 0.24;
-  sound.play(r >= 1 ? 'charge' : 'swingHeavy');
+  playAt(r >= 1 ? 'charge' : 'swingHeavy', f);
 }
 function startGrab(f, inp) {
   if (!f.onGround) return false;
@@ -7911,7 +8790,7 @@ function startGrab(f, inp) {
   f.state = 'grab'; f.stateTime = 0; f.attackAnim = 'grab';
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null; setAttackTiming(f, def);
   f.cooldowns.attack = def.startup + def.active + def.recovery;
-  sound.play('swing');
+  playAt('swing', f);
   return true;
 }
 function startCommonAttack(f, inp) {
@@ -7940,7 +8819,7 @@ function startCommonAttack(f, inp) {
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null; setAttackTiming(f, a);
   f.cooldowns.attack = a.startup + a.active + a.recovery + (comboStep === 2 ? 0.12 : 0);
   if (a.lunge) f.vx = f.facing * Math.max(f.vx * f.facing, a.lunge);
-  sound.play(a.damage >= 8 || comboStep === 2 ? 'swingHeavy' : 'swing');
+  playAt(a.damage >= 8 || comboStep === 2 ? 'swingHeavy' : 'swing', f);
   return true;
 }
 function specialDirection(f, inp) {
@@ -7949,7 +8828,6 @@ function specialDirection(f, inp) {
   if (Math.abs(inp.axisX) > 0.4) { f.facing = Math.sign(inp.axisX); return 'forward'; }
   return 'neutral';
 }
-const ELEMENT_SOUND = { feu: 'explosion', eau: 'splash', terre: 'rock', air: 'wind', foudre: 'zap', glace: 'freeze' };
 function startSpecial(f, inp) {
   const dirKey = specialDirection(f, inp);
   const def = ELEMENTS[f.element].specials[dirKey];
@@ -7968,11 +8846,12 @@ function startSpecial(f, inp) {
   f.attackAnim = dirKey === 'up' ? 'up' : dirKey === 'down' ? 'down' : 'forward';
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null; setAttackTiming(f, def);
   // Startup long : on entend la charge ; sinon le geste part tout de suite.
-  sound.play((def.startup ?? 0.1) >= 0.17 ? 'charge' : 'swingHeavy');
+  playAt((def.startup ?? 0.1) >= 0.17 ? 'charge' : 'swingHeavy', f);
   return true;
 }
 function spawnSpecial(f, def, dirKey) {
-  sound.play(ELEMENT_SOUND[f.element] || 'projectile');
+  // Signature élémentaire dédiée (branche audio), pan sur le lanceur.
+  playAt('special-' + f.element, f);
   const foe = game.fighters[1 - f.playerIndex];
   const base = { owner: f.playerIndex, element: f.element, color: f.color, color2: f.color2, glow: f.glow, def, hitDone: false, age: 0, damageMul: 1, damageBonus: 0 };
   // Pleine charge : +1 catégorie de clash pour l'entité spawnée, plafond 3.
@@ -8069,7 +8948,7 @@ function startUlt(f) {
   f.attackAnim = 'ult'; f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null;
   setAttackTiming(f, def, def.startup ?? 0.4);
   announce(def.name.toUpperCase(), 800);
-  sound.play('ult'); game.shake = Math.max(game.shake, 7);
+  playAt('ult-' + f.element, f); game.shake = Math.max(game.shake, 7); // signature ultime
   particles.burst(f.x, f.y - 60, f.color, 42, 460);
   // Le startup retarde réellement le spawn ; un coup reçu pendant cette
   // fenêtre annule l'ultime (jauge perdue, contre-jeu possible).
@@ -8260,7 +9139,7 @@ function updateFighter(f, inp, dt) {
       if (shieldCancel && !dodgeCancel) {
         f.landingLag = CHARGE.cancelLag; f.landingLagTotal = CHARGE.cancelLag;
       }
-      sound.play('dodge');
+      playAt('dodge', f);
     }
   }
 
@@ -8361,7 +9240,7 @@ function updateFighter(f, inp, dt) {
           at.wallHitDone = true;
           wall.hp -= 1;
           particles.burst(wall.x, wall.y - wall.h / 2, '#bae6fd', 14, 300);
-          sound.play('hit');
+          playAt('hit', wall.x);
           if (wall.hp <= 0) wall.life = 0;
         }
       }
@@ -8450,7 +9329,7 @@ function updateFighter(f, inp, dt) {
         if (!f.onGround) f.airDodgeLeft--;
         const dir = Math.abs(binp.axisX) > 0.3 ? Math.sign(binp.axisX) : f.facing;
         f.vx = dir * 560; if (!f.onGround) f.vy = Math.min(f.vy, 60);
-        f.state = 'dodge'; f.stateTime = 0; sound.play('dodge');
+        f.state = 'dodge'; f.stateTime = 0; playAt('dodge', f);
         acted = true;
       }
       if (acted) break;
@@ -8485,7 +9364,7 @@ function updateFighter(f, inp, dt) {
         if (f._jumpTap) applyTapImpulse(f, slowMul);
         f.jumpHold = true; f._tapJumpHold = f._jumpTap; f.jumpHeldTime = 0;
         f.fastFalling = false; f.dashTime = 0;
-        sound.play('jump');
+        playAt('jump', f);
       }
       f.jumpBuffer = 0; f._jumpTap = false;
     } else if (f.jumpsLeft > 0) {
@@ -8495,7 +9374,7 @@ function updateFighter(f, inp, dt) {
       if (f._jumpTap) applyTapImpulse(f, slowMul);
       f._jumpTap = false;
       f.jumpHold = false; f._tapJumpHold = false; f.fastFalling = false;
-      sound.play('jump');
+      playAt('jump', f);
       particles.burst(f.x, f.y, f.color, 10, 180);
     }
   }
@@ -8686,7 +9565,7 @@ function updateFighter(f, inp, dt) {
         speed: 90 + f.landingStrength * 190, life: 0.45, size: 6, gravity: -60, drag: 2.4,
       });
     }
-    if (landedSpeed > 520) sound.play('land');
+    if (landedSpeed > 520) playAt('land', f);
   }
   if (f.onGround) {
     const supported = allPlatforms().some(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8 && !dropImmune(f, p));
@@ -8734,7 +9613,7 @@ function updateFighter(f, inp, dt) {
     f.grabbedBy = null;
     if (foe.attack?.grabbedFoe === f) foe.attack.grabbedFoe = null;
     particles.burst(clamp(f.x, BLAST.left + 60, BLAST.right - 60), clamp(f.y, BLAST.top + 60, BLAST.bottom - 60), f.color, 60, 620);
-    sound.play('ko'); game.shake = 16; game.slowmo = 0.35;
+    playAt('ko', f); game.shake = 16; game.slowmo = 0.35; // pan clampé au bord d'éjection
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
     announce('K.O. !', 800);
     f.dead = true; f.respawn = 1.1; clearAttack(f); f.ulting = 0; f._ultPending = null; f.shielding = false;
@@ -8843,7 +9722,7 @@ function applyInteractionFx(fx, att, def, attIsProj, defIsProj) {
   showInteractionMsg(fx.message);
   const cx = (att.x + def.x) / 2, cy = (att.y + def.y) / 2 - 30;
   particles.burst(cx, cy, '#e2e8f0', 22, 340);
-  sound.play('heavy');
+  playAt('heavy', cx);
   att._interactionDone = true;
   if (fx.consumeAttacker) att.life = 0;
   if (fx.consumeDefender) def.life = 0;
@@ -8960,7 +9839,7 @@ function resolveGenericClash() {
       if (!overlap(a._swept || entityBox(a, true), b._swept || entityBox(b, true))) continue;
       const pa = clashPowerOf(a, true), pb = clashPowerOf(b, true);
       particles.burst((a.x + b.x) / 2, (a.y + b.y) / 2, '#e2e8f0', 16, 340);
-      sound.play('shield');
+      playAt('shield', (a.x + b.x) / 2);
       if (pa === pb) { a.life = 0; b.life = 0; }
       else if (pa > pb) { b.life = 0; a.clashPower = pa - pb; }
       else { a.life = 0; b.clashPower = pb - pa; }
@@ -8975,7 +9854,7 @@ function resolveGenericClash() {
       if (e.owner === p.owner || e._interactionDone) continue;
       if (!overlap(p._swept || entityBox(p, true), entityBox(e, false))) continue;
       const pp = clashPowerOf(p, true), ep = clashPowerOf(e, false);
-      particles.burst(p.x, p.y, '#e2e8f0', 12, 300); sound.play('shield');
+      particles.burst(p.x, p.y, '#e2e8f0', 12, 300); playAt('shield', p.x);
       if (pp <= ep) {
         p.life = 0;
         for (const en of pendingHits) if (en.source === p) en.cancelled = true;
@@ -9079,7 +9958,7 @@ function updateEntities(dt) {
           def, type: 'pillar', x: foe.x + (Math.random() - 0.5) * 90, y: groundAt(foe.x, foe.y) ?? foe.y,
           w: def.radius * 1.4, h: 420, life: 0.22, hitOnce: true, age: 0, hitDone: false,
           damage: def.damage, knockback: def.knockback, angle: def.angle, damageMul: 1, damageBonus: 0, ult: true, ultUid: e.ultUid });
-        sound.play('zap');
+        playAt('zap', foe.x); // impact de foudre sur la cible
       }
     } else if (e.type === 'wave' || e.type === 'beam') {
       e.x += (e.vx || 0) * dt;
@@ -9271,25 +10150,160 @@ function displayEntity(e) {
   const p = interpPos(prevPos.get(e), e, renderAlpha);
   return p.x === e.x && p.y === e.y ? e : { ...e, x: p.x, y: p.y };
 }
-function drawFight() {
+// ---------- Caméra prédictive ----------
+// Cible = positions prédites à lookahead secondes (vitesses des deux
+// combattants, décalage borné), donc le retard de poursuite d'une éjection
+// est compensé avant qu'elle ne sorte du cadre. Poursuite par ressort
+// critiquement amorti intégré exactement (stable à tout framerate) :
+// vitesse continue, bornée en translation comme en zoom (log-échelle,
+// taux relatif borné) — aucun à-coup, même quand la cible saute (coup
+// reçu, KO, réapparition). Le poids de cadrage d'un mort décroît en
+// ~0,45 s (transition vers le survivant) et remonte avant sa réapparition
+// (point de respawn connu 1,1 s à l'avance) : la caméra est déjà placée
+// quand il réapparaît. Dernier filet : clamp de confinement qui déplace
+// le centre au minimum pour garder les vivants dans le cadre (marge
+// resserrée avec le poids), prioritaire sur la douceur en cas extrême.
+const CAM = {
+  lookahead: 0.26, lookX: 340, lookY: 220,
+  omega: 7, omegaZoom: 6, maxSpeed: 3000, maxZoomRate: 1.7, // px/s, log-échelle/s
+  minScale: 0.46, maxScale: 1.02,
+  marginX: 40, feetTop: 150, feetBottom: H - 36, // cadre écran des pieds (tête ~115 px au-dessus)
+  boundX: 640, boundYMin: -580, boundYMax: 440,
+  weightDown: 2.4, weightUp: 3.0, respawnLead: 0.6,
+};
+function camPoint(f) {
+  // Mort en attente de réapparition : viser le point de respawn dès
+  // respawnLead secondes avant, pour pré-positionner le cadre.
+  if (f.dead && f.stocks > 0 && f.respawn < CAM.respawnLead)
+    return { x: 0, y: -340, px: 0, py: -340 };
+  return {
+    x: f.x, y: f.y,
+    px: f.x + clamp((f.vx || 0) * CAM.lookahead, -CAM.lookX, CAM.lookX),
+    py: f.y + clamp((f.vy || 0) * CAM.lookahead, -CAM.lookY, CAM.lookY),
+  };
+}
+function cameraTarget(fighters, weights = [1, 1]) {
+  const pts = fighters.map(camPoint);
+  // Cadrage deux combattants : milieu prédit, zoom historique sur la
+  // distance prédite, plafonné par le zoom qui contient positions
+  // actuelles ET prédites (boîte englobante + marges tête/pieds).
+  let t2 = { x: 0, y: -90, scale: 0.8 };
+  if (pts.length === 2) {
+    const dist = Math.hypot(pts[0].px - pts[1].px, pts[0].py - pts[1].py);
+    const minX = Math.min(pts[0].x, pts[1].x, pts[0].px, pts[1].px);
+    const maxX = Math.max(pts[0].x, pts[1].x, pts[0].px, pts[1].px);
+    const minY = Math.min(pts[0].y, pts[1].y, pts[0].py, pts[1].py);
+    const maxY = Math.max(pts[0].y, pts[1].y, pts[0].py, pts[1].py);
+    const fit = Math.min(W / (maxX - minX + 2 * CAM.marginX + 60),
+      H / (maxY - minY + (CAM.feetTop - 36) + (H - CAM.feetBottom) + 60));
+    t2 = {
+      x: clamp((pts[0].px + pts[1].px) / 2, -CAM.boundX, CAM.boundX),
+      y: clamp((pts[0].py + pts[1].py) / 2 - 60, CAM.boundYMin, CAM.boundYMax),
+      scale: clamp(Math.min(980 / (dist + 620), fit), CAM.minScale, CAM.maxScale),
+    };
+  }
+  const w = Math.min(weights[0] ?? 1, weights[1] ?? 1);
+  if (w >= 1 || pts.length < 2) return t2;
+  // Cadrage survivant seul, fondu avec le cadrage double selon le poids
+  // du combattant en transition (KO ou réapparition).
+  const si = (weights[0] ?? 1) >= (weights[1] ?? 1) ? 0 : 1;
+  const s = fighters[si], sp = pts[si];
+  const speed = Math.hypot(s.vx || 0, s.vy || 0);
+  const t1 = {
+    x: clamp(sp.px, -CAM.boundX, CAM.boundX),
+    y: clamp(sp.py - 80, CAM.boundYMin, CAM.boundYMax),
+    scale: clamp(0.88 - speed * 0.00012, 0.62, 0.88),
+  };
+  return {
+    x: t1.x + (t2.x - t1.x) * w,
+    y: t1.y + (t2.y - t1.y) * w,
+    scale: Math.exp(Math.log(t1.scale) + (Math.log(t2.scale) - Math.log(t1.scale)) * w),
+  };
+}
+// Un pas de ressort critiquement amorti, intégration exacte : la vitesse
+// ne saute jamais, le déplacement d'une frame est borné par maxVel*dt.
+function springStep(cur, vel, target, omega, dt, maxVel) {
+  const d = cur - target, e = Math.exp(-omega * dt);
+  let next = target + (d + (vel + omega * d) * dt) * e;
+  let v = (vel - omega * (vel + omega * d) * dt) * e;
+  const maxStep = maxVel * dt;
+  if (Math.abs(next - cur) > maxStep) {
+    next = cur + Math.sign(next - cur) * maxStep;
+    v = clamp(v, -maxVel, maxVel);
+  }
+  return [next, v];
+}
+function updateCamera(dt, fighters) {
+  const cam = game.cam;
+  if (!(dt > 0) || !fighters.length) return cam;
+  fighters.forEach((f, i) => {
+    const want = !f.dead ? 1
+      : (f.stocks > 0 && f.respawn < CAM.respawnLead)
+        ? clamp(1 - f.respawn / CAM.respawnLead, 0, 1) : 0;
+    const rate = want > cam.weights[i] ? CAM.weightUp : CAM.weightDown;
+    cam.weights[i] += clamp(want - cam.weights[i], -rate * dt, rate * dt);
+  });
+  const t = cameraTarget(fighters, cam.weights);
+  cam.tx = t.x; cam.ty = t.y; cam.tScale = t.scale;
+  [cam.x, cam.vx] = springStep(cam.x, cam.vx, t.x, CAM.omega, dt, CAM.maxSpeed);
+  [cam.y, cam.vy] = springStep(cam.y, cam.vy, t.y, CAM.omega, dt, CAM.maxSpeed);
+  const speed = Math.hypot(cam.vx, cam.vy);
+  if (speed > CAM.maxSpeed) { cam.vx *= CAM.maxSpeed / speed; cam.vy *= CAM.maxSpeed / speed; }
+  let logS;
+  [logS, cam.vLog] = springStep(Math.log(cam.scale), cam.vLog, Math.log(t.scale),
+    CAM.omegaZoom, dt, CAM.maxZoomRate);
+  cam.scale = clamp(Math.exp(logS), CAM.minScale, CAM.maxScale);
+  // Confinement : intervalle de centre gardant chaque vivant dans le
+  // cadre ; marge relâchée tant que son poids de cadrage remonte.
+  let loX = -Infinity, hiX = Infinity, loY = -Infinity, hiY = Infinity;
+  fighters.forEach((f, i) => {
+    if (f.dead) return;
+    const slack = (1 - cam.weights[i]) * 260; // px écran tolérés hors cadre en transition
+    const mx = (W / 2 - CAM.marginX + slack) / cam.scale;
+    loX = Math.max(loX, f.x - mx); hiX = Math.min(hiX, f.x + mx);
+    loY = Math.max(loY, f.y - (CAM.feetBottom - H / 2 + slack) / cam.scale);
+    hiY = Math.min(hiY, f.y + (H / 2 - CAM.feetTop + slack) / cam.scale);
+  });
+  if (loX <= hiX) { const c = clamp(cam.x, loX, hiX); if (c !== cam.x) { cam.x = c; cam.vx = 0; } }
+  else cam.x = (loX + hiX) / 2;
+  if (loY <= hiY) { const c = clamp(cam.y, loY, hiY); if (c !== cam.y) { cam.y = c; cam.vy = 0; } }
+  else cam.y = (loY + hiY) / 2;
+  return cam;
+}
+function resetCamera(fighters) {
+  const cam = game.cam;
+  cam.weights = [1, 1]; cam.vx = 0; cam.vy = 0; cam.vLog = 0;
+  cam.shakeX = 0; cam.shakeY = 0; cam.shakeT = 0;
+  const t = cameraTarget(fighters, cam.weights);
+  cam.x = cam.tx = t.x; cam.y = cam.ty = t.y; cam.scale = cam.tScale = t.scale;
+  return cam;
+}
+function drawFade() {
+  if (fadeT <= 0) return;
+  baseTransform();
+  ctx.fillStyle = `rgba(7,11,22,${(0.55 * fadeT / FADE_TIME).toFixed(3)})`;
+  ctx.fillRect(0, 0, W, H);
+}
+function drawFight(opts = {}) {
   baseTransform();
   ctx.fillStyle = '#070b16'; ctx.fillRect(0, 0, W, H);
   const dispFighters = game.fighters.map(displayEntity);
-  const alive = dispFighters.filter(f => !f.dead);
-  let tx = 0, ty = -90, ts = 0.92;
-  if (alive.length === 2) {
-    tx = clamp((alive[0].x + alive[1].x) / 2, -330, 330);
-    ty = clamp((alive[0].y + alive[1].y) / 2 - 60, -330, 60);
-    const dist = Math.hypot(alive[0].x - alive[1].x, alive[0].y - alive[1].y);
-    ts = clamp(980 / (dist + 620), 0.52, 1.02);
-  } else if (alive.length === 1) { tx = clamp(alive[0].x, -330, 330); ty = clamp(alive[0].y - 80, -330, 60); ts = 0.85; }
-  const camK = 1 - Math.exp(-frameDt * 5);   // ≈ 0,08 à 60 fps, stable à 120/144 Hz
-  const zoomK = 1 - Math.exp(-frameDt * 3.7); // ≈ 0,06 à 60 fps
-  game.cam.x += (tx - game.cam.x) * camK;
-  game.cam.y += (ty - game.cam.y) * camK;
-  game.cam.scale += (ts - game.cam.scale) * zoomK;
-  const shakeX = game.shake > 0 ? (Math.random() - 0.5) * game.shake : 0;
-  const shakeY = game.shake > 0 ? (Math.random() - 0.5) * game.shake : 0;
+  // Pause/hitstop : image figée, caméra et alpha d'interpolation gelés
+  // (avant : alpha forcé à 1 = saut d'affichage, caméra qui dérivait).
+  if (!opts.freezeCam) updateCamera(frameDt, dispFighters);
+  // Shake rééchantillonné à 60 Hz quelle que soit la fréquence d'écran,
+  // figé en pause avec le reste de l'image.
+  const cam = game.cam;
+  if (!opts.freezeShake) {
+    cam.shakeT -= frameDt;
+    if (game.shake <= 0) { cam.shakeX = 0; cam.shakeY = 0; }
+    else if (cam.shakeT <= 0) {
+      cam.shakeX = (Math.random() - 0.5) * game.shake;
+      cam.shakeY = (Math.random() - 0.5) * game.shake;
+      cam.shakeT = STEP;
+    }
+  }
+  const shakeX = cam.shakeX, shakeY = cam.shakeY;
   ctx.translate(W / 2 + shakeX, H / 2 + shakeY);
   ctx.scale(game.cam.scale, game.cam.scale);
   ctx.translate(-game.cam.x, -game.cam.y);
@@ -9327,6 +10341,7 @@ function drawFight() {
     ];
     drawTrainingOverlay(ctx, dispFighters.filter(f => !f.dead), { boxes });
   }
+  drawFade();
 }
 function drawBackdrop() {
   baseTransform();
@@ -9340,6 +10355,7 @@ function drawBackdrop() {
   for (const f of demo) drawStickman(ctx, f, game.time);
   particles.draw(ctx);
   if (Math.random() < 0.25) particles.spawn((Math.random() - 0.5) * 900, -320, { count: 1, color: '#38bdf8', speed: 26, life: 2.4, size: 3, gravity: -14 });
+  drawFade();
 }
 
 // ---------- Boucle ----------
@@ -9363,7 +10379,11 @@ function frameInner(now) {
   else dt = Math.min(rawDt, 0.1);
   frameDt = dt > 0 ? dt : STEP;
   game.time += dt;
-  game.shake = Math.max(0, game.shake - dt * 42);
+  updateMusicIntensity(); // chaque frame, y compris menus (retour au calme)
+  // Shake et fondu ne vivent qu'en combat / hors pause : en pause, l'image
+  // figée ne doit ni perdre son shake ni avancer son fondu.
+  if (game.screen === 'fight') game.shake = Math.max(0, game.shake - dt * 42);
+  if (game.screen !== 'pause') fadeT = Math.max(0, fadeT - dt);
   input.update();
   if (input.players.some(p => Object.values(p.pressed).some(Boolean))) perf.inputStamp(now);
   // Hors combat (menus, pause, compte à rebours) : le verrou tap jump suit
@@ -9442,7 +10462,7 @@ function frameInner(now) {
       navPoll(now); // après _refresh : réapplique le focus effacé par className
       if (game.screen !== 'pause') { drawBackdrop(); particles.update(dt); return; }
     }
-    renderAlpha = 1; drawFight(); return; // retour immédiat : le même appui ne re-pause pas
+    drawFight({ freezeCam: true, freezeShake: true }); return; // image figée ; retour immédiat : le même appui ne re-pause pas
   }
   if (game.screen === 'gamepads') {
     // Capture de remappage en cours : aucune navigation cette frame, y
@@ -9466,14 +10486,14 @@ function frameInner(now) {
     const after = Math.ceil(game.countdown);
     if (after !== before && after > 0) announce(String(after), 620);
     if (game.countdown <= 0) announce('GO !', 620);
-    renderAlpha = 1; drawFight(); particles.update(dt);
+    drawFight(); particles.update(dt); // caméra déjà au cadre de départ, alpha inchangé
     return;
   }
   if (game.hitstop > 0) {
-    game.hitstop--;
+    game.hitstop -= dt; // secondes réelles : même durée à 60, 120 et 144 Hz
     // Les pressions pendant le gel d'impact entrent dans le buffer.
     game.fighters.forEach((f, i) => { if (!f.dead) captureBuffers(f, input.players[i]); });
-    renderAlpha = 1; drawFight(); return;
+    drawFight({ freezeCam: true }); return; // gel d'impact : ni caméra ni alpha ne sautent, le shake vit
   }
   const timeScale = game.slowmo > 0 ? 0.35 : 1;
   if (game.slowmo > 0) game.slowmo -= dt;
@@ -9641,6 +10661,7 @@ function resetTraining() {
   Object.assign(b, { x: 190, y: -2, vx: 0, vy: 0, percent: t.percent, dead: false, attack: null,
     hitstun: 0, burn: 0, slow: 0, frozen: 0, stun: 0, grabbedBy: null, shieldHp: 60 });
   a.facing = 1; b.facing = -1;
+  resetCamera(game.fighters); // reset explicite = coupe franche au cadre de départ
   updateHud();
 }
 
@@ -9664,6 +10685,23 @@ function openSettings() {
     toggleBtn(settings.perfOverlay, () => { settings.perfOverlay = !settings.perfOverlay; saveSettings(); openSettings(); })));
   list.appendChild(settingsRow('Saut au stick', 'Pousser le stick vers le haut pour sauter, diagonales incluses (tap jump)',
     toggleBtn(settings.tapJump, () => { settings.tapJump = !settings.tapJump; saveSettings(); openSettings(); })));
+  // Volume maître par pas de 10 % : le 'select' joué après coup donne le
+  // retour audible au nouveau niveau (anti-spam audio si la nav en rejoue un).
+  const stepVolume = (dir) => {
+    const v = Math.round((sound.getMasterVolume() + dir * 0.1) * 10) / 10;
+    sound.setMasterVolume(Math.min(1, Math.max(0, v))); // persisté côté audio
+    openSettings();
+    sound.play('select');
+  };
+  list.appendChild(settingsRow('Volume maître', 'Musique et effets, par pas de 10 %',
+    stepper(Math.round(sound.getMasterVolume() * 100) + ' %',
+      () => stepVolume(-1), () => stepVolume(1))));
+  list.appendChild(settingsRow('Son activé', 'Désactiver = muet, le volume est conservé',
+    toggleBtn(!sound.isMuted(), () => {
+      sound.setMuted(!sound.isMuted()); // persisté côté audio
+      openSettings();
+      sound.play('select'); // audible seulement si on vient de réactiver
+    })));
   scr.appendChild(list);
   const actions = mkEl('div', 'panel-actions');
   actions.appendChild(mkButton('Retour', () => show('menu'), 'primary'));
@@ -10123,7 +11161,9 @@ document.addEventListener('visibilitychange', () => {
 // Crochet de test automatisé (invisible pour les joueurs)
 window.__stick = {
   game, input, startMatch, openSelect, show, settings, journal, perf,
+  sound, AUDIO_HOOKS, musicIntensityFor, updateMusicIntensity, panForX, panForFighter,
   interpPos, displayEntity, getRenderAlpha: () => renderAlpha,
+  CAM, cameraTarget, updateCamera, resetCamera, getFade: () => fadeT,
   getRenderScale: () => ({ x: renderScaleX, y: renderScaleY }),
   openTraining, startTraining, resetTraining, openSettings, openStats,
   entityBox, meleeBoxOf, clashPowerOf, meleeClashPower, hurtbox, CHARGE,
