@@ -534,14 +534,26 @@ function parseAnim(f, state) {
     progress = clamp(num(f.stateTime, 0) / dur, 0, 1);
   }
   progress = clamp(progress, 0, 1);
+  // Bornes réelles du moteur (attackTiming en secondes) : la courbe visuelle
+  // suit les phases du gameplay, pas un 30 %/55 % supposé (D6).
+  let startFrac = 0.3, endFrac = 0.55;
+  const timing = f.attackTiming;
+  if (timing && timing.total > 0) {
+    startFrac = clamp(timing.startup / timing.total, 0.01, 0.95);
+    endFrac = clamp((timing.startup + timing.active) / timing.total, startFrac + 0.01, 1);
+  }
   let phase = typeof f.attackPhase === 'string' ? f.attackPhase.toLowerCase() : '';
   if (phase !== 'startup' && phase !== 'active' && phase !== 'recovery') {
-    phase = progress < 0.3 ? 'startup' : progress < 0.55 ? 'active' : 'recovery';
+    phase = progress < startFrac ? 'startup' : progress < endFrac ? 'active' : 'recovery';
   }
   const charge = typeof f.charge === 'number' && Number.isFinite(f.charge)
     ? clamp(f.charge, 0, 1)
-    : (phase === 'startup' ? clamp(progress / 0.3, 0, 1) : 1);
-  return { kind: kind.toLowerCase(), progress, phase, charge };
+    : (phase === 'startup' ? clamp(progress / startFrac, 0, 1) : 1);
+  // Charge maintenue (branche G) : 'charge' | 'full' | 'variant' (spécial
+  // neutre au-delà du seuil, variante en préparation), null sinon.
+  const chargeState = ['charge', 'full', 'variant'].includes(f.chargeState)
+    ? f.chargeState : null;
+  return { kind: kind.toLowerCase(), progress, phase, charge, chargeState, startFrac, endFrac };
 }
 
 // Easings d'animation : anticipation lente, frappe explosive, retour amorti.
@@ -557,30 +569,31 @@ function easeOutBack(p) {
 // lentement (recovery). Renvoie s dans [-0.5 .. 1.12].
 function strikeCurve(anim) {
   const p = typeof anim === 'number' ? anim : anim.progress;
-  const phase = typeof anim === 'number' ? null : anim.phase;
-  if (phase === 'startup') {
-    // Anticipation : on arme en arrière, de plus en plus vite.
-    const q = clamp(p / 0.3, 0, 1);
-    return -0.5 * easeInCubic(q) - 0.06 * Math.sin(q * Math.PI);
+  const startFrac = typeof anim === 'number' ? 0.3 : (anim.startFrac ?? 0.3);
+  const endFrac = typeof anim === 'number' ? 0.55 : (anim.endFrac ?? 0.55);
+  // Startup : anticipation sur les 65 % initiaux, puis le membre part
+  // (s -> 0,92) avant l'ouverture de la hitbox : à la première frame
+  // active, le visuel est déjà à ~90 % de l'extension, la hitbox ne le
+  // dépasse plus de plus de ~10 % (D6).
+  if (p < startFrac) {
+    const q = clamp(p / startFrac, 0, 1);
+    if (q < 0.65) return -0.45 * easeInCubic(q / 0.65) - 0.05 * Math.sin((q / 0.65) * Math.PI);
+    return lerp(-0.45, 0.92, easeOutCubic((q - 0.65) / 0.35));
   }
-  if (phase === 'active') {
-    const q = clamp((p - 0.3) / 0.25, 0, 1);
-    return lerp(-0.5, 1.12, easeOutCubic(q));
+  if (p < endFrac) {
+    const q = clamp((p - startFrac) / Math.max(0.01, endFrac - startFrac), 0, 1);
+    return lerp(0.92, 1.08, easeOutCubic(q));
   }
-  if (phase === 'recovery') {
-    const q = clamp((p - 0.55) / 0.45, 0, 1);
-    return lerp(1.12, 0, easeOutBack(q) * 0.92 + q * 0.08);
-  }
-  if (p < 0.3) return -0.5 * easeInCubic(p / 0.3);
-  if (p < 0.55) return lerp(-0.5, 1.12, easeOutCubic((p - 0.3) / 0.25));
-  return lerp(1.12, 0, easeOutCubic((p - 0.55) / 0.45));
+  const q = clamp((p - endFrac) / Math.max(0.01, 1 - endFrac), 0, 1);
+  return lerp(1.08, 0, easeOutBack(q) * 0.92 + q * 0.08);
 }
 // Intensité du swoosh : invisible en anticipation, plein en phase active,
 // fondu pendant le follow-through.
 function swooshAlpha(anim) {
-  if (anim.phase === 'startup') return 0;
-  if (anim.phase === 'active') return clamp((anim.progress - 0.3) / 0.12, 0, 1);
-  return clamp(1 - (anim.progress - 0.55) / 0.4, 0, 1) * 0.85;
+  const startFrac = anim.startFrac ?? 0.3, endFrac = anim.endFrac ?? 0.55;
+  if (anim.progress < startFrac * 0.65) return 0;
+  if (anim.progress < endFrac) return clamp((anim.progress - startFrac * 0.65) / Math.max(0.01, startFrac * 0.35), 0, 1);
+  return clamp(1 - (anim.progress - endFrac) / Math.max(0.01, (1 - endFrac) * 0.9), 0, 1) * 0.85;
 }
 
 // Pose en coordonnées locales : x vers l'avant du personnage, pieds en (0,0),
@@ -684,11 +697,15 @@ function computePose(f, time) {
       break;
     }
     case 'attack': {
-      const s = strikeCurve(anim);
+      // En charge maintenue, la pose reste en anticipation (s gelé) :
+      // l'orbe croissante aux mains porte la lecture, pas le membre.
+      const charging = !!anim.chargeState;
+      const s = charging ? -0.45 : strikeCurve(anim);
       const kind = anim.kind;
       const airborne = Math.abs(vy) > 60 || kind.includes('air');
-      const swA = swooshAlpha(anim);
-      pose.aura = anim.phase === 'active' ? 0.55 : 0.3;
+      const swA = charging ? 0 : swooshAlpha(anim);
+      pose.aura = charging ? 0.35 + 0.65 * anim.charge
+        : anim.phase === 'active' ? 0.55 : 0.3;
       // Anticipation : le corps recule et s'écrase ; frappe : il se projette.
       pose.lean = s * 0.16;
       pose.squashY = 1 - Math.max(0, -s) * 0.10 + Math.max(0, s) * 0.03;
@@ -700,7 +717,7 @@ function computePose(f, time) {
         pose.hip = [s * 2, -47];
         pose.chest = [2 + s * 3, -73 - Math.max(0, s) * 3];
         pose.head = [3 + s * 3, -86 - Math.max(0, s) * 3];
-        pose.armF = [[3, -71], [11 + s * 6, -72 - s * 20], [12 + s * 7, -68 - s * 42]];
+        pose.armF = [[3, -71], [11 + s * 6, -72 - s * 34], [12 + s * 7, -68 - s * 68]]; // main ~-141 à pleine extension, boîte -150
         pose.armB = [[1, -71], [-10 - s * 3, -57], [-5, -44]];
         pose.legF = airborne ? [[1, -47], [13, -31], [8, -13]] : [[1, -47], [12, -24], [15, 0]];
         pose.legB = airborne ? [[-1, -47], [-12, -33], [-16, -17]] : [[-1, -47], [-10, -24], [-14, 0]];
@@ -720,7 +737,7 @@ function computePose(f, time) {
           pose.hip = [-3 + s * 4, -35 - Math.max(0, -s) * 3];
           pose.chest = [3 + s * 5, -57];
           pose.head = [7 + s * 5, -69];
-          pose.legF = [[-2, -35], [13 + s * 15, -19], [15 + s * 30, -2]];
+          pose.legF = [[-2, -35], [13 + s * 24, -19], [15 + s * 52, -2]]; // pied ~71, boîte avant 66
           pose.legB = [[-4, -35], [-14, -19], [-17, 0]];
           pose.armF = [[4, -55], [15 + s * 4, -43], [22 + s * 5, -32]];
           pose.armB = [[2, -55], [-11 - s * 3, -45], [-18, -37]];
@@ -730,23 +747,40 @@ function computePose(f, time) {
         pose.hip = [-3 + s * 5, -46];
         pose.chest = [-2 + s * 4, -71];
         pose.head = [0 + s * 4, -84];
-        pose.legF = [[-2, -46], [7 + s * 20, -43 - s * 6], [11 + s * 38, -40 - s * 9]];
+        pose.legF = [[-2, -46], [7 + s * 32, -43 - s * 6], [11 + s * 62, -40 - s * 9]]; // pied ~78, boîte avant 72
         pose.legB = [[-4, -46], [-9, -24], [-12, 0]];
         pose.armF = [[-1, -69], [-9 - s * 8, -55], [-16 - s * 10, -64]];
         pose.armB = [[-3, -69], [8 + s * 3, -56], [16 + s * 4, -49]];
         pose.swoosh = mkSwoosh(7, -46, 50, -0.95, 0.45, 11);
       } else {
-        const alt = kind.includes('2') || kind.includes('b');
+        const alt = kind.includes('2'); // 'jab' contient un b : pas d'alternance fantôme
         pose.hip = [2 + s * 3, -46];
         pose.chest = [6 + s * 5, -71];
         pose.head = [9 + s * 5, -84];
-        const punch = [[7, -69], [15 + s * 13, -67], [19 + s * 27, -68]];
+        const punch = [[7, -69], [15 + s * 26, -67], [22 + s * 52, -68]]; // poing ~78, boîte avant 72
         const guard = [[5, -69], [10, -54], [15, -59]];
         pose.armF = alt ? guard : punch;
         pose.armB = alt ? punch : guard;
         pose.legF = airborne ? [[3, -46], [14, -29], [10, -12]] : [[3, -46], [13, -24], [16, 0]];
         pose.legB = airborne ? [[1, -46], [-10, -31], [-15, -16]] : [[1, -46], [-9, -24], [-13, 0]];
         pose.swoosh = mkSwoosh(13, -68, 36, -0.85, 0.65, 8);
+      }
+      if (charging) {
+        // Orbe au membre qui frappera : poing (jab/haut), pied
+        // (avant/bas au sol). Tremblement croissant vers la pleine charge.
+        const end = kind.includes('up') || (!kind.includes('down') && !kind.includes('forward'))
+          ? pose.armF[2] : pose.legF[2];
+        const tremble = anim.charge > 0.85 ? (anim.charge - 0.85) / 0.15 : 0;
+        pose.orb = {
+          x: end[0] + 5 + Math.sin(time * 47) * 2.2 * tremble,
+          y: end[1] + Math.cos(time * 53) * 2.2 * tremble,
+          r: 4 + 15 * easeOutCubic(anim.charge),
+          charge: anim.charge,
+          variant: anim.chargeState === 'variant',
+          full: anim.chargeState === 'full' || tremble > 0.6,
+        };
+        pose.squashY *= 1 - anim.charge * 0.05;
+        pose.squashX *= 1 + anim.charge * 0.04;
       }
       applyLanding();
       break;
@@ -791,15 +825,21 @@ function computePose(f, time) {
           pose.swoosh = { x: 16, y: -67, r: 34, a0: -0.8, a1: 0.6, alpha: swooshAlpha(anim), width: 8 };
         }
       }
-      // Orbe : grossit avec la charge, tremble à pleine charge, part au tir.
+      // Orbe : grossit avec la charge, tremble à l'approche de la pleine
+      // charge, part au tir. Variante neutre prête : orbe plus grosse,
+      // anneaux et pointes doublés au dessin (voir pose.orb.variant).
+      const variant = anim.chargeState === 'variant';
+      const tremble = !released && charge > 0.85 ? (charge - 0.85) / 0.15 : 0;
       const orbR = released
-        ? Math.max(2.5, 15 * (1 - clamp((anim.progress - 0.3) / 0.3, 0, 1)))
-        : 4 + 13 * easeOutCubic(charge);
+        ? Math.max(2.5, 15 * (1 - clamp((anim.progress - anim.startFrac) / Math.max(0.01, anim.endFrac - anim.startFrac), 0, 1)))
+        : (4 + 13 * easeOutCubic(charge)) * (variant ? 1.3 : 1);
       pose.orb = {
-        x: hand[0] + 6 + (charge > 0.92 && !released ? Math.sin(time * 47) * 1.4 : 0),
-        y: hand[1] + (charge > 0.92 && !released ? Math.cos(time * 53) * 1.4 : 0),
+        x: hand[0] + 6 + Math.sin(time * 47) * 2.2 * tremble,
+        y: hand[1] + Math.cos(time * 53) * 2.2 * tremble,
         r: orbR,
         charge,
+        variant,
+        full: anim.chargeState === 'full' || tremble > 0.6,
       };
       applyLanding();
       break;
@@ -809,10 +849,10 @@ function computePose(f, time) {
       // loin devant. attackProgress est utilisé s'il existe, sinon la
       // durée nominale de parseAnim donne une progression lisible.
       const p = anim.progress;
-      const reach = p < 0.32
-        ? lerp(0.18, -0.28, easeInCubic(p / 0.32))
-        : lerp(-0.28, 1.08, easeOutCubic(clamp((p - 0.32) / 0.3, 0, 1)));
-      const settle = p > 0.62 ? 1 - clamp((p - 0.62) / 0.38, 0, 1) * 0.16 : 1;
+      // Reach piloté par la fenêtre active réelle : mains à ~90 % de
+      // l'extension dès l'ouverture (boîte +4..+60, mains ~+54..+62).
+      const reach = strikeCurve(anim) * 0.95;
+      const settle = p > anim.endFrac ? 1 - clamp((p - anim.endFrac) / Math.max(0.01, 1 - anim.endFrac), 0, 1) * 0.16 : 1;
       const r = reach * settle;
       pose.lean = 0.05 + r * 0.17;
       pose.squashY = 1 - Math.max(0, -r) * 0.08;
@@ -820,8 +860,8 @@ function computePose(f, time) {
       pose.hip = [r * 3, -45];
       pose.chest = [5 + r * 7, -70];
       pose.head = [8 + r * 7, -83];
-      pose.armF = [[6 + r * 6, -68], [18 + r * 15, -66], [27 + r * 24, -65]];
-      pose.armB = [[4 + r * 6, -68], [15 + r * 14, -73], [24 + r * 23, -72]];
+      pose.armF = [[6 + r * 6, -68], [18 + r * 18, -66], [27 + r * 34, -65]];
+      pose.armB = [[4 + r * 6, -68], [15 + r * 17, -73], [24 + r * 33, -72]];
       pose.legF = [[2, -45], [13 + Math.max(0, r) * 4, -23], [17 + Math.max(0, r) * 5, 0]];
       pose.legB = [[0, -45], [-12, -23], [-18, 0]];
       pose.aura = 0.22 + Math.max(0, r) * 0.28;
@@ -1179,7 +1219,7 @@ function springHead(pose, cache, dt) {
 
 // Crochets de test numérique (IK, démarche, colonne) : purs, sans effet de bord.
 export const __animTest = {
-  solveIK, gaitFoot, spinePoints, blendDurationFor,
+  solveIK, gaitFoot, spinePoints, blendDurationFor, strikeCurve, parseAnim, computePose,
   footAnchorOf: (f) => {
     const c = renderCache.get(f);
     return c && c.footAnchor
@@ -2384,11 +2424,12 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.beginPath();
     ctx.arc(o[0], o[1], r * 2.1, 0, TAU);
     ctx.fill();
-    // Anneaux de charge qui se resserrent vers l'orbe.
+    // Anneaux de charge qui se resserrent vers l'orbe. Variante neutre :
+    // anneau supplémentaire et pointes doublées, lisible de loin.
     const chargeK = clamp(num(pose.orb.charge, 0.6), 0, 1);
     ctx.strokeStyle = rgba(cols.color2, 0.55 * chargeK);
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 2; i++) {
+    ctx.lineWidth = pose.orb.variant ? 2.8 : 2;
+    for (let i = 0; i < (pose.orb.variant ? 3 : 2); i++) {
       const ringR = r * (2.6 - chargeK * 0.9) + i * 7;
       ctx.setLineDash([10, 9]);
       ctx.lineDashOffset = (i ? 1 : -1) * t * 60;
@@ -2399,11 +2440,28 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.setLineDash([]);
     ctx.strokeStyle = rgba(cols.color2, 0.8);
     ctx.lineWidth = 2;
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * TAU - t * 7;
+    const spikes = pose.orb.variant ? 10 : 6;
+    for (let i = 0; i < spikes; i++) {
+      const a = (i / spikes) * TAU - t * 7;
+      const tip = pose.orb.variant ? 2.05 : 1.75;
       line(ctx,
         o[0] + Math.cos(a) * r * 1.25, o[1] + Math.sin(a) * r * 1.25,
-        o[0] + Math.cos(a) * r * 1.75, o[1] + Math.sin(a) * r * 1.75);
+        o[0] + Math.cos(a) * r * tip, o[1] + Math.sin(a) * r * tip);
+    }
+    if (pose.orb.variant) {
+      // Cœur blanc franc : la variante est prête, ce n'est plus le neutre.
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
+      ctx.beginPath();
+      ctx.arc(o[0], o[1], r * 0.42, 0, TAU);
+      ctx.fill();
+    }
+    if (pose.orb.full) {
+      // Pleine charge : halo pulsant en plus du tremblement de pose.
+      ctx.strokeStyle = rgba('#ffffff', 0.35 + 0.3 * Math.sin(t * 26));
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(o[0], o[1], r * 2.3, 0, TAU);
+      ctx.stroke();
     }
     ctx.globalCompositeOperation = 'source-over';
   }
@@ -2669,7 +2727,7 @@ export function drawEffect(ctx, e, time = 0) {
 
   if (kind.includes('pillar') || kind.includes('pilier') || kind.includes('geyser')) {
     // Colonne verticale : (x, y) = base au sol, monte de e.h (défaut 190).
-    const h = Math.abs(num(e.h, num(e.height, 190))) * (0.25 + 0.75 * grow);
+    const h = Math.abs(num(e.h, num(e.height, 190))) * (e.riseTime > 0 ? clamp(num(e.age, 0) / e.riseTime, 0.08, 1) : (0.25 + 0.75 * grow));
     const w = num(e.w, num(e.width, 54));
     const grad = ctx.createLinearGradient(0, y - h, 0, y);
     grad.addColorStop(0, rgba(cols.color2, 0.95));
@@ -2759,12 +2817,14 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.globalCompositeOperation = 'source-over';
   } else if (kind.includes('tornado') || kind.includes('cyclone') || kind.includes('tourbillon')) {
     // Colonne tourbillonnante : ellipses empilées qui tournent.
-    const h = Math.abs(num(e.h, num(e.height, 260))) * grow;
-    const w = num(e.w, num(e.width, 120));
+    const hFull = Math.abs(num(e.h, num(e.height, 260)));
+    const h = hFull * grow;
+    const w = num(e.w, num(e.width, num(e.radius, 60) * 2)); // largeur = diamètre de la zone
+    const baseY = y + hFull / 2; // y = centre de la zone, colonne centrée dessus
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 11; i++) {
       const f01 = i / 10;
-      const ey = y - f01 * h;
+      const ey = baseY - f01 * h;
       const ew = w * (0.32 + 0.68 * f01) * (0.9 + 0.1 * Math.sin(t * 8 + i));
       ctx.strokeStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.16 + 0.5 * (1 - f01 * 0.55));
       ctx.lineWidth = 5.5 - f01 * 2.5;
@@ -2847,13 +2907,14 @@ export function drawEffect(ctx, e, time = 0) {
   } else if (kind.includes('freeze') || kind.includes('gel') || kind.includes('blizzard')) {
     // Zone de gel : voile glacé + cristaux.
     const r = num(e.radius, num(e.r, 150)) * grow;
+    const ry = (num(e.h, num(e.height, r * 2)) / 2) * grow; // ellipse = zone moteur
     const grad = ctx.createRadialGradient(x, y, 8, x, y, r);
     grad.addColorStop(0, rgba(cols.color2, 0.30));
     grad.addColorStop(0.75, rgba(cols.color, 0.16));
     grad.addColorStop(1, rgba(cols.color, 0));
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, TAU);
+    ctx.ellipse(x, y, r, ry, 0, 0, TAU);
     ctx.fill();
     ctx.strokeStyle = rgba(cols.color2, 0.75);
     ctx.lineWidth = 2;
@@ -2872,6 +2933,7 @@ export function drawEffect(ctx, e, time = 0) {
     // Zone générique (zone, dash, teleport, recovery, ult...) :
     // disque élémentaire pulsant, anneau rotatif, étincelles déterministes.
     const r = num(e.radius, num(e.r, num(e.w, 190) / 2)) * (0.35 + 0.65 * grow);
+    const ry = (num(e.h, num(e.height, num(e.radius, 95) * 2)) / 2) * (0.35 + 0.65 * grow);
     const pulse = 0.9 + 0.1 * Math.sin(t * 6);
     const grad = ctx.createRadialGradient(x, y, 6, x, y, r * pulse);
     grad.addColorStop(0, rgba(cols.color2, 0.34));
@@ -2879,7 +2941,7 @@ export function drawEffect(ctx, e, time = 0) {
     grad.addColorStop(1, rgba(cols.color, 0));
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(x, y, r * pulse, 0, TAU);
+    ctx.ellipse(x, y, r * pulse, ry * pulse, 0, 0, TAU);
     ctx.fill();
     ctx.strokeStyle = rgba(cols.color2, 0.8);
     ctx.lineWidth = 2.6;
@@ -2888,7 +2950,7 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.setLineDash([26, 16]);
     ctx.lineDashOffset = -t * 46;
     ctx.beginPath();
-    ctx.arc(x, y, r * 0.92 * pulse, 0, TAU);
+    ctx.ellipse(x, y, r * 0.92 * pulse, ry * 0.92 * pulse, 0, 0, TAU);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.shadowBlur = 0;
@@ -2989,15 +3051,15 @@ function fallbackHitbox(f) {
   const x = num(f.x, 0);
   const y = num(f.y, 0);
   if (state === 'grab') {
-    return { x: facing > 0 ? x + 18 : x - 78, y: y - 86, w: 60, h: 42, circle: false };
+    return { x: facing > 0 ? x + 4 : x - 60, y: y - 88, w: 56, h: 56, circle: false };
   }
-  if (kind.includes('up')) return { x: x - 34, y: y - 132, w: 68, h: 62, circle: false };
-  if (kind.includes('down')) return { x: x - 42, y: y - 48, w: 84, h: 48, circle: false };
+  if (kind.includes('up')) return { x: x - 30, y: y - 150, w: 60, h: 66, circle: false };
+  if (kind.includes('down')) return { x: facing > 0 ? x + 6 : x - 66, y: y - 34, w: 60, h: 34, circle: false };
   return {
-    x: facing > 0 ? x + 12 : x - 82,
-    y: y - 92,
-    w: 70,
-    h: 58,
+    x: facing > 0 ? x + 8 : x - 72,
+    y: y - 84,
+    w: 64,
+    h: 48,
     circle: false,
   };
 }
@@ -3075,6 +3137,14 @@ export function drawTrainingOverlay(ctx, fighters, options) {
   const showVelocity = opts.showVelocity !== false && opts.showVectors !== false;
   const showLabels = opts.showLabels !== false && opts.showText !== false;
   const list = Array.isArray(fighters) ? fighters : [fighters];
+  // Boîtes projectiles/effets fournies par le moteur (options.boxes).
+  if (showHitboxes && Array.isArray(opts.boxes)) {
+    for (const raw of opts.boxes) {
+      const box = trainingBox(raw, { x: 0, y: 0 });
+      if (box) drawTrainingBox(ctx, { ...box, circle: !!raw.circle },
+        'rgba(251,191,36,0.95)', 'rgba(251,191,36,0.12)');
+    }
+  }
 
   ctx.save();
   ctx.lineCap = 'round';
@@ -3090,8 +3160,8 @@ export function drawTrainingOverlay(ctx, fighters, options) {
 
     if (showHitboxes) {
       // Hurtbox : dimensions moteur si fournies, sinon gabarit du stickman.
-      const hurtW = Math.max(8, num(f.hurtW, num(f.width, num(f.w, 48))));
-      const hurtH = Math.max(8, num(f.hurtH, num(f.height, num(f.h, 96))));
+      const hurtW = Math.max(8, num(f.hurtW, 34)); // hurtbox moteur réelle
+      const hurtH = Math.max(8, num(f.hurtH, 92));
       const hurt = trainingBox(
         f.hurtbox || { x: x - hurtW / 2, y: y - hurtH, w: hurtW, h: hurtH }, f);
       if (hurt) {

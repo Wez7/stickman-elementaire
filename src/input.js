@@ -12,6 +12,14 @@
 //   input.update();            // recalcule players[2], gamepads, anyConfirmPressed
 //   input.pollJoin();          // écran d'attribution 2 joueurs (ou assignSolo())
 //   // puis lire input.players[0] / input.players[1]
+//   input.menuPads             // toutes les manettes connectées, attribuées
+//                              // ou non, pour naviguer dans les menus :
+//                              // [{ index, assignedTo, axisX, axisY,
+//                              //    dirs: {left,right,up,down} (tenues),
+//                              //    confirmPressed, backPressed,
+//                              //    confirmHeld, backHeld }]
+//                              // confirm/back suivent le remappage du
+//                              // joueur attribué, sinon A/Croix et B/Rond.
 
 const ACTIONS = [
   'jump', 'attack', 'special', 'shield', 'dodge', 'grab', 'ult', 'pause', 'confirm', 'back',
@@ -158,6 +166,7 @@ export class InputManager {
     // avant tout filtre : ligne de diagnostic de l'écran d'attribution.
     this.rawGamepadCount = 0;
     this.anyConfirmPressed = false;
+    this.menuPads = []; // voir l'en-tête : navigation des menus
     this.onDisconnect = null; // (playerIndex, gamepad) => {}
     this.onConnect = null;    // (gamepad) => {} — bonus hors contrat
 
@@ -619,6 +628,7 @@ export class InputManager {
     this._padSeen = new Set(pads.map((g) => g.index));
 
     // Fronts montants : pressed = vrai uniquement la frame de l'appui.
+    const menuPads = [];
     for (const [id, input] of sources) {
       const prev = this._prev.get(id);
       for (const a of ACTIONS) {
@@ -652,6 +662,29 @@ export class InputManager {
         anyButton: !!input._anyButton,
         stickActive: !!input._stickActive,
       });
+      // Vue menus : chaque manette connectée, même non attribuée (le menu
+      // principal se navigue avant l'attribution). dirs = directions
+      // tenues (stick seuillé avec hystérésis + croix), confirm/back en
+      // front montant, remappage du joueur attribué respecté. La frame
+      // d'apparition supprime les fronts : l'appui de réveil ne confirme
+      // ni ne fait retour dans un menu.
+      if (id.startsWith('gamepad:')) {
+        const index = Number(id.slice('gamepad:'.length));
+        const assignedTo = this.joinState.findIndex(
+          (j) => j.source === 'gamepad' && j.gamepadIndex === index,
+        );
+        menuPads.push({
+          index,
+          assignedTo: assignedTo === -1 ? null : assignedTo,
+          axisX: input.axisX,
+          axisY: input.axisY,
+          dirs: { ...input._dirs },
+          confirmPressed: input.pressed.confirm,
+          backPressed: input.pressed.back,
+          confirmHeld: input.held.confirm,
+          backHeld: input.held.back,
+        });
+      }
       delete input._dirs;
       delete input._isNewPad;
       delete input._forcePressed;
@@ -665,6 +698,7 @@ export class InputManager {
     }
     this._sources = sources;
 
+    this.menuPads = menuPads;
     this.anyConfirmPressed = [...sources.values()].some((i) => i.pressed.confirm);
     this.players = this.joinState.map((join) => {
       const input = sources.get(this._sourceId(join));

@@ -12,6 +12,25 @@
 //   PARTAGÉ entre les 4 spéciaux : utiliser un spécial bloque aussi le "up"
 //   pendant ce cooldown. oncePerAirtime: true = une récupération par
 //   temps d'air, réarmée à l'atterrissage.
+// - lights : attaques légères PROPRES à chaque élément (branche D, identités
+//   DeepSeek + ChatGPT convergentes). Mêmes entrées pour tous (jab combo 3
+//   coups, avant/haut/bas, aériennes, grab), profils différents : portée
+//   (box), startup, recovery (endlag), angle, effet secondaire.
+//   Champs optionnels moteur : burn/slow/stun (statuts), push (impulsion
+//   horizontale ajoutée à l'éjection, Eau), armor (seuil d'armure, Terre),
+//   freezeGauge (points de jauge de gel, Glace ; 100 = gel 0,75 s),
+//   Jab 1 : startup uniforme 0,06 s pour tous (ancre d'équité D4 : trade et
+//   bouclier à frame d'actif identiques) ; la différenciation porte sur
+//   jab 2/3, avant/haut/bas et aériennes.
+//   hits/hitInterval/finalKnockback/finalAngle (multi-hit, Air : damage =
+//   dégâts PAR coup, le dernier coup éjecte avec finalKnockback).
+// - specials.neutral.charged : variante du spécial neutre quand le bouton
+//   est maintenu >= 0,35 s puis relâché (branche G). Attaque distincte,
+//   fonction propre à l'identité de l'élément, recharge plus longue ;
+//   son startup court après la relâche (la charge est le télégraphe).
+//   Tap ou relâche avant le seuil = spécial neutre de base, timing intact.
+// - ult : plafond moteur de 32 % de dégâts par activation et par cible
+//   (l'éjection et les statuts restent appliqués au-delà).
 
 export const ELEMENT_ORDER = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
 
@@ -23,7 +42,7 @@ export const ELEMENTS = {
     color2: '#ffb347',
     glow: 'rgba(255, 90, 38, 0.55)',
     description:
-      'Agressif : gros dégâts et éjections précoces, brûlure sur la boule de feu. Récupération moyenne.',
+      'Rushdown : court, rapide, brûlure et éjections précoces ; endlag punissable au whiff.',
     stats: { speed: 3, weight: 3, power: 5, jump: 3, range: 5 },
     physics: {
       runSpeed: 360,
@@ -32,6 +51,22 @@ export const ELEMENTS = {
       doubleJumpVel: 760,
       gravityScale: 1.0,
       weightKg: 1.0,
+    },
+    // Rushdown : court, rapide, dégâts/éjection précoces, endlag long
+    // (punissable au whiff), brûlure légère sur les coups de fin.
+    lights: {
+      jabs: [
+        { name: 'Jab de braise', damage: 3, knockback: 180, angle: 30, startup: 0.06, active: 0.07, recovery: 0.16, box: [8, -78, 54, 40], anim: 'jab', lunge: 230 },
+        { name: 'Jab de braise', damage: 3, knockback: 200, angle: 32, startup: 0.05, active: 0.07, recovery: 0.17, box: [8, -80, 54, 42], anim: 'jab', lunge: 255 },
+        { name: 'Jab de braise', damage: 7, knockback: 380, angle: 38, startup: 0.09, active: 0.09, recovery: 0.38, box: [8, -84, 56, 48], anim: 'forward', lunge: 330, burn: { dps: 1, duration: 1.0 } },
+      ],
+      forward: { name: 'Poing de braise', damage: 10, knockback: 390, angle: 34, startup: 0.11, active: 0.10, recovery: 0.36, box: [8, -84, 56, 48], anim: 'forward', lunge: 360, burn: { dps: 1, duration: 1.0 } },
+      up: { name: 'Uppercut de flamme', damage: 9, knockback: 370, angle: 72, startup: 0.09, active: 0.11, recovery: 0.34, box: [-26, -146, 52, 62], anim: 'up' },
+      down: { name: 'Balayage ardent', damage: 8, knockback: 350, angle: 48, startup: 0.10, active: 0.10, recovery: 0.34, box: [6, -34, 54, 34], anim: 'down', lunge: 170, burn: { dps: 1, duration: 0.8 } },
+      air: { name: 'Coup de pied ardent', damage: 7, knockback: 330, angle: 32, startup: 0.07, active: 0.11, recovery: 0.30, box: [8, -80, 56, 46], anim: 'forward', lunge: 300 },
+      airUp: { name: 'Montée de flamme', damage: 8, knockback: 350, angle: 76, startup: 0.08, active: 0.11, recovery: 0.32, box: [-26, -146, 52, 62], anim: 'up' },
+      airDown: { name: 'Plongeon ardent', damage: 10, knockback: 410, angle: -58, startup: 0.11, active: 0.11, recovery: 0.40, box: [-24, -40, 54, 52], anim: 'down', burn: { dps: 1, duration: 1.0 } },
+      grab: { name: 'Saisie brûlante', damage: 6, knockback: 440, angle: 42, startup: 0.22, active: 0.10, recovery: 0.48, range: 54, burn: { dps: 1.5, duration: 1.0 } },
     },
     specials: {
       neutral: {
@@ -48,6 +83,24 @@ export const ELEMENTS = {
         life: 0.95,
         gravity: 0,
         burn: { dps: 2.5, duration: 2.0 },
+        // Rushdown : au lieu du projectile de zoning, une explosion de
+        // proximité qui finit les combos et tue près du bord.
+        charged: {
+          name: 'Explosion de braise',
+          desc: 'Explosion de proximité devant soi : finisher de combo, tue près du bord, whiff punissable.',
+          kind: 'zone',
+          damage: 14,
+          knockback: 460,
+          angle: 40,
+          cooldown: 1.5,
+          startup: 0.10,
+          duration: 0.22,
+          recovery: 0.42,
+          radius: 95,
+          height: 110,
+          bothSides: false,
+          burn: { dps: 2.5, duration: 2.0 },
+        },
       },
       forward: {
         name: 'Charge enflammée',
@@ -89,14 +142,15 @@ export const ELEMENTS = {
         radius: 120,
         height: 46,
         bothSides: true,
+        burn: { dps: 2, duration: 1.5 },
       },
     },
     ult: {
       name: 'Pluie de météorites',
       kind: 'zone',
       pattern: 'meteors',
-      damage: 12,
-      knockback: 520,
+      damage: 9,
+      knockback: 500,
       angle: 45,
       cooldown: 0,
       startup: 0.4,
@@ -105,7 +159,7 @@ export const ELEMENTS = {
       radius: 46,
       fallSpeed: 760,
       spread: 640,
-      burn: { dps: 3, duration: 2.0 },
+      burn: { dps: 1.5, duration: 2.0 },
     },
   },
 
@@ -116,7 +170,7 @@ export const ELEMENTS = {
     color2: '#7fe7ff',
     glow: 'rgba(33, 150, 255, 0.55)',
     description:
-      'Équilibré : repousse fort et contrôle l\'espace, dégâts modérés. Bonne récupération en geyser.',
+      'Zoner : contrôle et poussée anti-projectile, kill près des bords. Bonne récupération en geyser.',
     stats: { speed: 3, weight: 3, power: 3, jump: 3, range: 4 },
     physics: {
       runSpeed: 355,
@@ -125,6 +179,22 @@ export const ELEMENTS = {
       doubleJumpVel: 770,
       gravityScale: 0.98,
       weightKg: 1.0,
+    },
+    // Zoner : longue portée, angles bas, push = déplacement sans éjection
+    // (kill près du bord, pas au centre), dégâts modestes.
+    lights: {
+      jabs: [
+        { name: 'Jab de marée', damage: 2.5, knockback: 150, angle: 18, startup: 0.06, active: 0.08, recovery: 0.15, box: [8, -78, 66, 40], anim: 'jab', lunge: 190, push: 60 },
+        { name: 'Jab de marée', damage: 2.5, knockback: 170, angle: 20, startup: 0.06, active: 0.08, recovery: 0.16, box: [8, -80, 66, 42], anim: 'jab', lunge: 210, push: 70 },
+        { name: 'Jab de marée', damage: 5, knockback: 300, angle: 26, startup: 0.10, active: 0.10, recovery: 0.30, box: [8, -84, 68, 48], anim: 'forward', lunge: 280, push: 120 },
+      ],
+      forward: { name: 'Paume de marée', damage: 8, knockback: 350, angle: 30, startup: 0.13, active: 0.12, recovery: 0.28, box: [8, -84, 70, 48], anim: 'forward', lunge: 320, push: 90 },
+      up: { name: 'Vague montante', damage: 7, knockback: 330, angle: 68, startup: 0.11, active: 0.12, recovery: 0.26, box: [-32, -150, 64, 66], anim: 'up', push: 80 },
+      down: { name: 'Balayage de courant', damage: 6, knockback: 300, angle: 30, startup: 0.11, active: 0.11, recovery: 0.26, box: [6, -34, 68, 34], anim: 'down', lunge: 140, push: 150 },
+      air: { name: 'Paume de courant', damage: 5, knockback: 280, angle: 22, startup: 0.09, active: 0.12, recovery: 0.24, box: [8, -80, 70, 46], anim: 'forward', lunge: 260, push: 140 },
+      airUp: { name: 'Remontée de marée', damage: 6, knockback: 310, angle: 72, startup: 0.10, active: 0.12, recovery: 0.24, box: [-30, -148, 60, 62], anim: 'up', push: 60 },
+      airDown: { name: 'Plongeon de cascade', damage: 7, knockback: 340, angle: -45, startup: 0.12, active: 0.12, recovery: 0.32, box: [-26, -40, 60, 52], anim: 'down', push: 100 },
+      grab: { name: 'Saisie de courant', damage: 5, knockback: 400, angle: 30, startup: 0.22, active: 0.10, recovery: 0.46, range: 60, push: 140 },
     },
     specials: {
       neutral: {
@@ -142,13 +212,34 @@ export const ELEMENTS = {
         life: 0.7,
         tickInterval: 0.12,
         pushForce: 460,
+        beam: true,
+        // Zoner : un mur d'eau lent et haut qui ferme l'espace et emporte,
+        // au lieu du jet de poussée en tics.
+        charged: {
+          name: 'Mur d\'eau',
+          desc: 'Mur d\'eau lent et haut qui emporte : ferme l\'espace, tue par carry près du bord.',
+          kind: 'wave',
+          damage: 12,
+          knockback: 430,
+          angle: 30,
+          cooldown: 1.7,
+          startup: 0.16,
+          duration: 1.05,
+          recovery: 0.40,
+          speed: 300,
+          width: 110,
+          height: 150,
+          life: 1.05,
+          carry: true,
+          pushForce: 520,
+        },
       },
       forward: {
         name: 'Vague déferlante',
         kind: 'wave',
         damage: 9,
         knockback: 360,
-        angle: 30,
+        angle: 22,
         cooldown: 1.5,
         startup: 0.2,
         duration: 0.8,
@@ -157,7 +248,7 @@ export const ELEMENTS = {
         height: 78,
         life: 0.85,
         carry: true,
-        pushForce: 380,
+        pushForce: 430,
       },
       up: {
         name: 'Geyser',
@@ -192,9 +283,9 @@ export const ELEMENTS = {
       name: 'Tsunami',
       kind: 'wave',
       pattern: 'tsunami',
-      damage: 18,
-      knockback: 640,
-      angle: 35,
+      damage: 22,
+      knockback: 560,
+      angle: 42,
       cooldown: 0,
       startup: 0.45,
       duration: 1.6,
@@ -203,7 +294,7 @@ export const ELEMENTS = {
       height: 260,
       life: 1.8,
       carry: true,
-      pushForce: 700,
+      pushForce: 180,
     },
   },
 
@@ -214,7 +305,7 @@ export const ELEMENTS = {
     color2: '#d9b380',
     glow: 'rgba(176, 122, 69, 0.55)',
     description:
-      'Tank lent et très lourd, difficile à éjecter, gros dégâts. Récupération faible : ne tombe pas.',
+      'Tank/grappler : armure, dégâts bruts, saisie longue ; lent, récupération faible : ne tombe pas.',
     stats: { speed: 2, weight: 5, power: 4, jump: 2, range: 2 },
     physics: {
       runSpeed: 300,
@@ -224,12 +315,29 @@ export const ELEMENTS = {
       gravityScale: 1.12,
       weightKg: 1.22,
     },
+    // Tank/grappler : lent, dégâts bruts, armure sur avant/bas/haut et
+    // sur la saisie (seuil 6 : encaisse jab et aérienne légère, pas un
+    // forward adverse ; le grab adverse ignore l'armure).
+    lights: {
+      jabs: [
+        { name: 'Jab de roc', damage: 4, knockback: 200, angle: 35, startup: 0.06, active: 0.08, recovery: 0.20, box: [8, -78, 60, 42], anim: 'jab', lunge: 170 },
+        { name: 'Jab de roc', damage: 4, knockback: 220, angle: 38, startup: 0.09, active: 0.08, recovery: 0.21, box: [8, -80, 60, 44], anim: 'jab', lunge: 190 },
+        { name: 'Jab de roc', damage: 8, knockback: 400, angle: 45, startup: 0.14, active: 0.11, recovery: 0.42, box: [8, -86, 62, 50], anim: 'forward', lunge: 260, armor: 4 },
+      ],
+      forward: { name: 'Poing de roc', damage: 12, knockback: 405, angle: 42, startup: 0.19, active: 0.12, recovery: 0.40, box: [8, -86, 62, 52], anim: 'forward', lunge: 300, armor: 6 },
+      up: { name: 'Uppercut de roc', damage: 10, knockback: 390, angle: 80, startup: 0.15, active: 0.12, recovery: 0.36, box: [-30, -150, 60, 66], anim: 'up', armor: 5 },
+      down: { name: 'Balayage sismique', damage: 9, knockback: 380, angle: 60, startup: 0.16, active: 0.12, recovery: 0.38, box: [6, -36, 64, 36], anim: 'down', lunge: 130, armor: 6 },
+      air: { name: 'Coup de roc aérien', damage: 8, knockback: 350, angle: 40, startup: 0.12, active: 0.12, recovery: 0.34, box: [8, -82, 62, 48], anim: 'forward', lunge: 240 },
+      airUp: { name: 'Montée de roc', damage: 9, knockback: 370, angle: 82, startup: 0.13, active: 0.12, recovery: 0.36, box: [-28, -148, 56, 62], anim: 'up' },
+      airDown: { name: 'Plongeon de roc', damage: 11, knockback: 430, angle: -65, startup: 0.16, active: 0.12, recovery: 0.44, box: [-26, -42, 58, 54], anim: 'down' },
+      grab: { name: 'Saisie de roc', damage: 8, knockback: 460, angle: 48, startup: 0.22, active: 0.10, recovery: 0.55, range: 64, armor: 6 },
+    },
     specials: {
       neutral: {
         name: 'Rocher en cloche',
         kind: 'projectile',
         damage: 13,
-        knockback: 440,
+        knockback: 400,
         angle: 40,
         cooldown: 1.1,
         startup: 0.24,
@@ -239,6 +347,25 @@ export const ELEMENTS = {
         radius: 24,
         life: 1.6,
         gravity: 1500,
+        // Tank/armure : un pilier massif devant soi, armuré dès le seuil
+        // de charge atteint (armure 8 pendant préparation et startup).
+        charged: {
+          name: 'Mur de roc',
+          desc: 'Pilier de pierre massif devant soi, armure 8 dès la variante prête : tient la position.',
+          kind: 'pillar',
+          damage: 15,
+          knockback: 500,
+          angle: 55,
+          cooldown: 1.9,
+          startup: 0.20,
+          duration: 0.6,
+          recovery: 0.45,
+          offsetX: 76,
+          width: 84,
+          height: 210,
+          riseTime: 0.12,
+          armor: 8,
+        },
       },
       forward: {
         name: 'Pilier de pierre',
@@ -266,6 +393,7 @@ export const ELEMENTS = {
         riseVel: 640,
         driftSpeed: 190,
         radius: 48,
+        armor: 5,
         oncePerAirtime: true,
       },
       down: {
@@ -281,14 +409,15 @@ export const ELEMENTS = {
         height: 40,
         groundOnly: true,
         bothSides: true,
+        armor: 6,
       },
     },
     ult: {
       name: 'Avalanche de rochers',
       kind: 'zone',
       pattern: 'boulders',
-      damage: 16,
-      knockback: 600,
+      damage: 12,
+      knockback: 580,
       angle: 50,
       cooldown: 0,
       startup: 0.5,
@@ -307,7 +436,7 @@ export const ELEMENTS = {
     color2: '#6fe3b5',
     glow: 'rgba(111, 227, 181, 0.5)',
     description:
-      'Rapide et léger, meilleure récupération du jeu, déplace l\'adversaire. Dégâts faibles, éjecté tôt.',
+      'Juggle multi-hit et mobilité, meilleure récupération ; éjection faible, éjecté tôt.',
     stats: { speed: 4, weight: 2, power: 2, jump: 5, range: 5 },
     physics: {
       runSpeed: 415,
@@ -316,6 +445,22 @@ export const ELEMENTS = {
       doubleJumpVel: 855,
       gravityScale: 0.9,
       weightKg: 0.88,
+    },
+    // Juggle multi-hit : petits coups qui soulèvent (angles hauts),
+    // éjection finale faible ; il gagne en accumulant et en edgeguard.
+    lights: {
+      jabs: [
+        { name: 'Jab de brise', damage: 1.5, knockback: 120, angle: 50, startup: 0.06, active: 0.18, recovery: 0.12, box: [8, -80, 62, 44], anim: 'jab', lunge: 240, hits: 2, hitInterval: 0.06, finalKnockback: 170, finalAngle: 50 },
+        { name: 'Jab de brise', damage: 1.5, knockback: 120, angle: 52, startup: 0.05, active: 0.18, recovery: 0.13, box: [8, -82, 62, 44], anim: 'jab', lunge: 260, hits: 2, hitInterval: 0.06, finalKnockback: 190, finalAngle: 52 },
+        { name: 'Jab de brise', damage: 2, knockback: 130, angle: 55, startup: 0.08, active: 0.24, recovery: 0.28, box: [8, -86, 64, 50], anim: 'forward', lunge: 320, hits: 3, hitInterval: 0.06, finalKnockback: 350, finalAngle: 55 },
+      ],
+      forward: { name: 'Rafale de coups', damage: 2.5, knockback: 130, angle: 50, startup: 0.10, active: 0.24, recovery: 0.24, box: [8, -84, 64, 48], anim: 'forward', lunge: 340, hits: 3, hitInterval: 0.06, finalKnockback: 360, finalAngle: 52 },
+      up: { name: 'Tourbillon montant', damage: 2, knockback: 120, angle: 82, startup: 0.09, active: 0.24, recovery: 0.22, box: [-30, -150, 60, 66], anim: 'up', hits: 3, hitInterval: 0.06, finalKnockback: 360, finalAngle: 82 },
+      down: { name: 'Balayage ascendant', damage: 3, knockback: 160, angle: 65, startup: 0.10, active: 0.18, recovery: 0.24, box: [6, -36, 64, 38], anim: 'down', lunge: 160, hits: 2, hitInterval: 0.06, finalKnockback: 330, finalAngle: 65 },
+      air: { name: 'Rafale aérienne', damage: 2, knockback: 120, angle: 48, startup: 0.07, active: 0.24, recovery: 0.20, box: [8, -82, 64, 48], anim: 'forward', lunge: 320, hits: 3, hitInterval: 0.06, finalKnockback: 320, finalAngle: 48 },
+      airUp: { name: 'Spirale montante', damage: 2, knockback: 120, angle: 84, startup: 0.08, active: 0.24, recovery: 0.20, box: [-28, -148, 56, 62], anim: 'up', hits: 3, hitInterval: 0.06, finalKnockback: 350, finalAngle: 84 },
+      airDown: { name: 'Plongeon de bourrasque', damage: 8, knockback: 380, angle: -55, startup: 0.11, active: 0.12, recovery: 0.32, box: [-24, -40, 56, 52], anim: 'down' },
+      grab: { name: 'Saisie de brise', damage: 5, knockback: 410, angle: 68, startup: 0.22, active: 0.10, recovery: 0.44, range: 56 },
     },
     specials: {
       neutral: {
@@ -331,13 +476,31 @@ export const ELEMENTS = {
         radius: 18,
         life: 0.7,
         gravity: 0,
+        // Juggle : une colonne ascendante qui aspire et soulève, départ
+        // de juggle, au lieu de la lame horizontale rapide.
+        charged: {
+          name: 'Colonne ascendante',
+          desc: 'Colonne de vent qui aspire et soulève à 85° : départ de juggle et anti-air.',
+          kind: 'zone',
+          damage: 8,
+          knockback: 380,
+          angle: 85,
+          cooldown: 1.3,
+          startup: 0.12,
+          duration: 0.45,
+          recovery: 0.35,
+          radius: 100,
+          height: 220,
+          bothSides: true,
+          pullForce: 520,
+        },
       },
       forward: {
         name: 'Tornade horizontale',
         kind: 'wave',
         damage: 7,
-        knockback: 300,
-        angle: 40,
+        knockback: 270,
+        angle: 68,
         cooldown: 1.35,
         startup: 0.16,
         duration: 0.9,
@@ -346,7 +509,7 @@ export const ELEMENTS = {
         height: 110,
         life: 0.95,
         carry: true,
-        pushForce: 340,
+        pushForce: 260,
       },
       up: {
         name: 'Courant ascendant',
@@ -381,7 +544,7 @@ export const ELEMENTS = {
       name: 'Cyclone',
       kind: 'zone',
       pattern: 'cyclone',
-      damage: 4,
+      damage: 2,
       knockback: 620,
       angle: 70,
       cooldown: 0,
@@ -403,7 +566,7 @@ export const ELEMENTS = {
     color2: '#fff3a0',
     glow: 'rgba(255, 217, 26, 0.55)',
     description:
-      'Le plus rapide : dash traversant et téléportation. Fragile, portée courte, punit les erreurs.',
+      'Hit-and-run glass cannon : téléportation, stun, le plus rapide ; fragile, portée courte.',
     stats: { speed: 5, weight: 2, power: 3, jump: 4, range: 2 },
     physics: {
       runSpeed: 470,
@@ -412,6 +575,22 @@ export const ELEMENTS = {
       doubleJumpVel: 810,
       gravityScale: 1.02,
       weightKg: 0.9,
+    },
+    // Hit-and-run glass cannon : startup le plus court, portée la plus
+    // courte, recovery faible, micro-stun ; fragile (poids 0,9).
+    lights: {
+      jabs: [
+        { name: 'Jab éclair', damage: 2.5, knockback: 160, angle: 28, startup: 0.06, active: 0.07, recovery: 0.11, box: [8, -78, 50, 40], anim: 'jab', lunge: 260 },
+        { name: 'Jab éclair', damage: 2.5, knockback: 180, angle: 30, startup: 0.04, active: 0.07, recovery: 0.12, box: [8, -80, 50, 42], anim: 'jab', lunge: 285 },
+        { name: 'Jab éclair', damage: 5, knockback: 330, angle: 36, startup: 0.07, active: 0.09, recovery: 0.24, box: [8, -84, 52, 46], anim: 'forward', lunge: 360, stun: 0.12 },
+      ],
+      forward: { name: 'Frappe éclair', damage: 7, knockback: 380, angle: 36, startup: 0.08, active: 0.09, recovery: 0.22, box: [8, -82, 50, 44], anim: 'forward', lunge: 390, stun: 0.15 },
+      up: { name: 'Uppercut éclair', damage: 7, knockback: 340, angle: 78, startup: 0.07, active: 0.11, recovery: 0.20, box: [-24, -144, 48, 60], anim: 'up' },
+      down: { name: 'Balayage éclair', damage: 6, knockback: 310, angle: 50, startup: 0.08, active: 0.10, recovery: 0.20, box: [6, -34, 52, 34], anim: 'down', lunge: 180, stun: 0.10 },
+      air: { name: 'Frappe aérienne éclair', damage: 5, knockback: 300, angle: 34, startup: 0.06, active: 0.11, recovery: 0.18, box: [8, -80, 52, 44], anim: 'forward', lunge: 340, stun: 0.08 },
+      airUp: { name: 'Montée éclair', damage: 6, knockback: 320, angle: 80, startup: 0.07, active: 0.11, recovery: 0.20, box: [-24, -146, 48, 60], anim: 'up' },
+      airDown: { name: 'Plongeon éclair', damage: 8, knockback: 380, angle: -60, startup: 0.10, active: 0.11, recovery: 0.30, box: [-22, -40, 52, 50], anim: 'down', stun: 0.12 },
+      grab: { name: 'Saisie éclair', damage: 6, knockback: 420, angle: 40, startup: 0.22, active: 0.10, recovery: 0.42, range: 48, stun: 0.15 },
     },
     specials: {
       neutral: {
@@ -427,7 +606,26 @@ export const ELEMENTS = {
         radius: 14,
         life: 0.13,
         gravity: 0,
-        stun: 0.3,
+        stun: 0.25,
+        // Hit-and-run : une ruée traversante invulnérable qui repositionne
+        // en frappant, au lieu de l'éclair à distance.
+        charged: {
+          name: 'Ruée foudroyante',
+          desc: 'Ruée traversante invulnérable avec stun : entre, frappe, ressort de l\'autre côté.',
+          kind: 'dash',
+          damage: 11,
+          knockback: 420,
+          angle: 40,
+          cooldown: 1.6,
+          startup: 0.08,
+          duration: 0.26,
+          recovery: 0.38,
+          speed: 1150,
+          distance: 300,
+          pierce: true,
+          invuln: 0.22,
+          stun: 0.35,
+        },
       },
       forward: {
         name: 'Dash électrique',
@@ -442,7 +640,7 @@ export const ELEMENTS = {
         distance: 231,
         pierce: true,
         invuln: 0.18,
-        stun: 0.36,
+        stun: 0.30,
       },
       up: {
         name: 'Téléportation',
@@ -470,24 +668,24 @@ export const ELEMENTS = {
         radius: 110,
         height: 95,
         bothSides: true,
-        stun: 0.38,
+        stun: 0.32,
       },
     },
     ult: {
       name: 'Orage ciblé',
       kind: 'zone',
       pattern: 'lightningStrikes',
-      damage: 9,
-      knockback: 480,
+      damage: 5,
+      knockback: 400,
       angle: 60,
       cooldown: 0,
       startup: 0.35,
       duration: 1.8,
-      count: 6,
+      count: 5,
       radius: 62,
       strikeInterval: 0.28,
       targeted: true,
-      stun: 0.4,
+      stun: 0.25,
     },
   },
 
@@ -498,7 +696,7 @@ export const ELEMENTS = {
     color2: '#dff6ff',
     glow: 'rgba(127, 212, 255, 0.55)',
     description:
-      'Contrôle : ralentit et rend le sol glissant, son blizzard peut geler. Dégâts modérés, plutôt lourde.',
+      'Trapper : zones, slow et jauge de gel qui fige à 100. Plutôt lourde, dégâts modérés.',
     stats: { speed: 3, weight: 4, power: 3, jump: 3, range: 4 },
     physics: {
       runSpeed: 345,
@@ -507,6 +705,22 @@ export const ELEMENTS = {
       doubleJumpVel: 750,
       gravityScale: 1.05,
       weightKg: 1.12,
+    },
+    // Trapper : portée longue, startup moyen-lent, slow + jauge de gel
+    // sur chaque coup (100 points = gel bref, voir moteur).
+    lights: {
+      jabs: [
+        { name: 'Jab de givre', damage: 3, knockback: 160, angle: 30, startup: 0.06, active: 0.08, recovery: 0.17, box: [8, -78, 62, 40], anim: 'jab', lunge: 200, slow: { factor: 0.7, duration: 0.7 }, freezeGauge: 8 },
+        { name: 'Jab de givre', damage: 3, knockback: 180, angle: 32, startup: 0.07, active: 0.08, recovery: 0.18, box: [8, -80, 62, 42], anim: 'jab', lunge: 220, slow: { factor: 0.7, duration: 0.7 }, freezeGauge: 8 },
+        { name: 'Jab de givre', damage: 6, knockback: 340, angle: 42, startup: 0.11, active: 0.10, recovery: 0.34, box: [8, -84, 64, 48], anim: 'forward', lunge: 290, slow: { factor: 0.6, duration: 1.0 }, freezeGauge: 14 },
+      ],
+      forward: { name: 'Poing de givre', damage: 8, knockback: 365, angle: 40, startup: 0.15, active: 0.11, recovery: 0.32, box: [8, -84, 66, 48], anim: 'forward', lunge: 310, slow: { factor: 0.65, duration: 1.0 }, freezeGauge: 18 },
+      up: { name: 'Uppercut de givre', damage: 8, knockback: 350, angle: 78, startup: 0.12, active: 0.12, recovery: 0.30, box: [-30, -150, 60, 66], anim: 'up', slow: { factor: 0.7, duration: 0.8 }, freezeGauge: 14 },
+      down: { name: 'Balayage gelé', damage: 7, knockback: 330, angle: 55, startup: 0.13, active: 0.11, recovery: 0.32, box: [6, -34, 66, 34], anim: 'down', lunge: 150, slow: { factor: 0.6, duration: 1.1 }, freezeGauge: 16 },
+      air: { name: 'Coup de givre aérien', damage: 6, knockback: 300, angle: 38, startup: 0.10, active: 0.12, recovery: 0.26, box: [8, -80, 66, 46], anim: 'forward', lunge: 270, slow: { factor: 0.7, duration: 0.8 }, freezeGauge: 12 },
+      airUp: { name: 'Montée de givre', damage: 7, knockback: 330, angle: 80, startup: 0.11, active: 0.12, recovery: 0.28, box: [-28, -148, 56, 62], anim: 'up', slow: { factor: 0.7, duration: 0.8 }, freezeGauge: 12 },
+      airDown: { name: 'Plongeon de givre', damage: 9, knockback: 390, angle: -60, startup: 0.14, active: 0.12, recovery: 0.36, box: [-24, -40, 58, 52], anim: 'down', slow: { factor: 0.65, duration: 0.9 }, freezeGauge: 16 },
+      grab: { name: 'Saisie de givre', damage: 6, knockback: 410, angle: 45, startup: 0.22, active: 0.10, recovery: 0.50, range: 58, slow: { factor: 0.6, duration: 1.0 }, freezeGauge: 20 },
     },
     specials: {
       neutral: {
@@ -523,6 +737,26 @@ export const ELEMENTS = {
         life: 0.85,
         gravity: 350,
         slow: { factor: 0.55, duration: 1.6 },
+        freezeGauge: 28,
+        // Trapper : une zone de givre persistante qui contrôle l'espace
+        // et remplit la jauge de gel, au lieu du pic unique.
+        charged: {
+          name: 'Prison de givre',
+          desc: 'Zone de givre des deux côtés : slow fort et +45 jauge de gel, contrôle d\'espace.',
+          kind: 'zone',
+          damage: 10,
+          knockback: 360,
+          angle: 60,
+          cooldown: 1.8,
+          startup: 0.18,
+          duration: 0.5,
+          recovery: 0.42,
+          radius: 130,
+          height: 140,
+          bothSides: true,
+          slow: { factor: 0.55, duration: 1.4 },
+          freezeGauge: 45,
+        },
       },
       forward: {
         name: 'Glissade gelée',
@@ -537,6 +771,7 @@ export const ELEMENTS = {
         distance: 274,
         pierce: false,
         slow: { factor: 0.6, duration: 1.2 },
+        freezeGauge: 22,
         trailDuration: 1.6,
       },
       up: {
@@ -555,6 +790,7 @@ export const ELEMENTS = {
         riseVel: 760,
         driftSpeed: 240,
         recovery: true,
+        freezeGauge: 22,
         oncePerAirtime: true,
       },
       down: {
@@ -570,6 +806,7 @@ export const ELEMENTS = {
         trapDuration: 4.0,
         frictionScale: 0.18,
         slow: { factor: 0.75, duration: 0.8 },
+        freezeGauge: 18,
         groundOnly: true,
       },
     },
@@ -577,8 +814,9 @@ export const ELEMENTS = {
       name: 'Blizzard',
       kind: 'zone',
       pattern: 'blizzard',
-      damage: 3,
+      damage: 2.5,
       knockback: 560,
+      freezeGauge: 20,
       angle: 55,
       cooldown: 0,
       startup: 0.45,
