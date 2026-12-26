@@ -496,7 +496,9 @@ function drawMainPlatform(ctx, t) {
 // ---------------------------------------------------------------------------
 
 // attackAnim peut être une chaîne, un objet {kind|type|name, t|progress} ou
-// un nombre (progression). On normalise défensivement.
+// un nombre (progression). Le moteur peut aussi fournir attackProgress,
+// attackPhase ('startup'|'active'|'recovery') et charge (0..1) : on les
+// utilise quand ils existent, repli complet sur stateTime sinon.
 function parseAnim(f, state) {
   const a = f.attackAnim;
   let kind = '';
@@ -508,237 +510,351 @@ function parseAnim(f, state) {
     if (typeof a.progress === 'number') progress = a.progress;
     else if (typeof a.t === 'number') progress = a.t;
   }
+  if (typeof f.attackProgress === 'number' && Number.isFinite(f.attackProgress)) {
+    progress = f.attackProgress;
+  }
   if (progress === null) {
     const dur = state === 'ult' ? 0.9 : state === 'special' ? 0.45 : 0.3;
     progress = clamp(num(f.stateTime, 0) / dur, 0, 1);
   }
-  return { kind: kind.toLowerCase(), progress: clamp(progress, 0, 1) };
+  progress = clamp(progress, 0, 1);
+  let phase = typeof f.attackPhase === 'string' ? f.attackPhase.toLowerCase() : '';
+  if (phase !== 'startup' && phase !== 'active' && phase !== 'recovery') {
+    phase = progress < 0.3 ? 'startup' : progress < 0.55 ? 'active' : 'recovery';
+  }
+  const charge = typeof f.charge === 'number' && Number.isFinite(f.charge)
+    ? clamp(f.charge, 0, 1)
+    : (phase === 'startup' ? clamp(progress / 0.3, 0, 1) : 1);
+  return { kind: kind.toLowerCase(), progress, phase, charge };
 }
 
-// Courbe d'un coup : armé en arrière, frappe nette, retour.
-function strikeCurve(p) {
-  if (p < 0.28) return -0.35 * (p / 0.28);
-  if (p < 0.48) return lerp(-0.35, 1, (p - 0.28) / 0.2);
-  return lerp(1, 0, (p - 0.48) / 0.52);
+// Easings d'animation : anticipation lente, frappe explosive, retour amorti.
+function easeOutCubic(p) { return 1 - Math.pow(1 - p, 3); }
+function easeInCubic(p) { return p * p * p; }
+function easeOutBack(p) {
+  const c = 1.9;
+  return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2);
+}
+
+// Courbe d'un coup : anticipation marquée en arrière (startup), frappe
+// nette avec léger dépassement (active), follow-through qui retombe
+// lentement (recovery). Renvoie s dans [-0.5 .. 1.12].
+function strikeCurve(anim) {
+  const p = typeof anim === 'number' ? anim : anim.progress;
+  const phase = typeof anim === 'number' ? null : anim.phase;
+  if (phase === 'startup') {
+    // Anticipation : on arme en arrière, de plus en plus vite.
+    const q = clamp(p / 0.3, 0, 1);
+    return -0.5 * easeInCubic(q) - 0.06 * Math.sin(q * Math.PI);
+  }
+  if (phase === 'active') {
+    const q = clamp((p - 0.3) / 0.25, 0, 1);
+    return lerp(-0.5, 1.12, easeOutCubic(q));
+  }
+  if (phase === 'recovery') {
+    const q = clamp((p - 0.55) / 0.45, 0, 1);
+    return lerp(1.12, 0, easeOutBack(q) * 0.92 + q * 0.08);
+  }
+  if (p < 0.3) return -0.5 * easeInCubic(p / 0.3);
+  if (p < 0.55) return lerp(-0.5, 1.12, easeOutCubic((p - 0.3) / 0.25));
+  return lerp(1.12, 0, easeOutCubic((p - 0.55) / 0.45));
+}
+// Intensité du swoosh : invisible en anticipation, plein en phase active,
+// fondu pendant le follow-through.
+function swooshAlpha(anim) {
+  if (anim.phase === 'startup') return 0;
+  if (anim.phase === 'active') return clamp((anim.progress - 0.3) / 0.12, 0, 1);
+  return clamp(1 - (anim.progress - 0.55) / 0.4, 0, 1) * 0.85;
 }
 
 // Pose en coordonnées locales : x vers l'avant du personnage, pieds en (0,0),
 // y vers le bas (donc valeurs négatives vers le haut). ~92 px de haut.
+// Champs bonus : squashX/squashY (déformation autour des pieds), lean
+// (cisaillement du haut du corps), swoosh {x,y,r,a0,a1,alpha,width}.
 function computePose(f, time) {
   const state = f.state || 'idle';
   const t = num(f.stateTime, 0);
   const vx = num(f.vx, 0);
   const vy = num(f.vy, 0);
+  const facing = f.facing < 0 ? -1 : 1;
+  const localVx = vx * facing; // >0 : avance dans le sens du regard
+  const landing = clamp(num(f.landing, 0), 0, 1);
   const anim = parseAnim(f, state);
+  const seed = f.playerIndex === 1 ? 1.7 : 0;
 
   const pose = {
     bob: 0,
     roll: 0,
+    squashX: 1,
+    squashY: 1,
+    lean: 0,
     hip: [0, -46],
     chest: [2, -71],
     head: [4, -84],
-    // Bras avant (côté regard) et arrière : [épaule, coude, main]
     armF: [[3, -69], [12, -55], [19, -63]],
     armB: [[1, -69], [-7, -55], [2, -48]],
-    // Jambes avant et arrière : [hanche, genou, pied]
     legF: [[1, -46], [11, -24], [13, 0]],
     legB: [[-1, -46], [-9, -24], [-13, 0]],
-    swoosh: null, // {x,y,r,a0,a1} arc de frappe, coordonnées locales
-    orb: null,    // {x,y,r} orbe d'énergie (spécial / ultime)
-    aura: 0,      // intensité d'aura élémentaire 0..1
+    swoosh: null,
+    orb: null,
+    aura: 0,
+  };
+
+  // Écrasement d'atterrissage : prioritaire sur les poses au sol.
+  const applyLanding = () => {
+    if (landing <= 0.01) return;
+    const k = Math.sin(clamp(landing, 0, 1) * Math.PI); // pic au milieu
+    pose.squashY *= 1 - 0.24 * k;
+    pose.squashX *= 1 + 0.20 * k;
+    pose.hip[1] += 7 * k;
+    pose.chest[1] += 9 * k;
+    pose.head[1] += 10 * k;
+    pose.armF[2][1] += 7 * k;
+    pose.armB[2][1] += 7 * k;
   };
 
   switch (state) {
     case 'run': {
-      const speedF = clamp(Math.abs(vx) / 330, 0.35, 1.35);
-      const ph = t * 11 * speedF;
+      const speedF = clamp(Math.abs(vx) / 330, 0.35, 1.5);
+      const ph = t * 12.5 * speedF + seed;
       const s = Math.sin(ph);
       const c = Math.cos(ph);
-      pose.bob = -Math.abs(Math.sin(ph)) * 3.5;
-      pose.hip = [3, -45];
-      pose.chest = [9, -69];
-      pose.head = [13, -82];
-      pose.legF = [[4, -45], [4 + s * 17 + 6, -24 - Math.max(0, c) * 7], [4 + s * 24, -Math.max(0, -c) * 13]];
-      pose.legB = [[2, -45], [2 - s * 17 + 4, -24 - Math.max(0, -c) * 7], [2 - s * 24, -Math.max(0, c) * 13]];
-      pose.armF = [[10, -67], [10 - s * 13, -53], [14 - s * 19, -60]];
-      pose.armB = [[8, -67], [8 + s * 13, -53], [12 + s * 19, -60]];
+      const stride = 26 + speedF * 7;
+      pose.bob = -Math.abs(Math.sin(ph)) * 4.6;
+      pose.squashY = 1 + Math.sin(ph * 2) * 0.045;
+      pose.squashX = 1 - Math.sin(ph * 2) * 0.035;
+      pose.lean = 0.10 + speedF * 0.13; // torse penché dans la course
+      pose.hip = [4, -44];
+      pose.chest = [11, -68];
+      pose.head = [16, -81];
+      // Jambes : grande amplitude, genou levé, pied qui griffe le sol.
+      pose.legF = [[5, -44], [5 + s * 20 + 8, -23 - Math.max(0, c) * 11], [5 + s * stride, -Math.max(0, -c) * 16]];
+      pose.legB = [[3, -44], [3 - s * 20 + 5, -23 - Math.max(0, -c) * 11], [3 - s * stride, -Math.max(0, c) * 16]];
+      // Bras strictement opposés aux jambes, coudes pliés façon sprinteur.
+      pose.armF = [[12, -66], [12 - s * 16 - 3, -52], [17 - s * 24, -58 - Math.max(0, s) * 5]];
+      pose.armB = [[10, -66], [10 + s * 16 - 3, -52], [15 + s * 24, -58 - Math.max(0, -s) * 5]];
+      applyLanding();
       break;
     }
     case 'jump': {
-      const stretch = clamp(-vy / 900, 0, 0.5);
-      pose.hip = [0, -48 - stretch * 6];
-      pose.chest = [3, -74 - stretch * 6];
-      pose.head = [5, -87 - stretch * 6];
-      pose.armF = [[4, -72], [14, -84], [18, -97]];
-      pose.armB = [[2, -72], [-12, -80], [-17, -90]];
-      pose.legF = [[1, -48], [13, -34], [7, -16]];
-      pose.legB = [[-1, -48], [-11, -36], [-16, -20]];
+      const stretch = clamp(-vy / 850, 0, 0.55);
+      pose.squashY = 1 + stretch * 0.34;
+      pose.squashX = 1 - stretch * 0.20;
+      pose.lean = clamp(localVx / 2600, -0.12, 0.2);
+      pose.hip = [0, -49 - stretch * 7];
+      pose.chest = [4, -76 - stretch * 7];
+      pose.head = [6, -90 - stretch * 7];
+      pose.armF = [[5, -74], [16, -88], [21, -103]];
+      pose.armB = [[3, -74], [-14, -84], [-20, -96]];
+      pose.legF = [[1, -49], [15, -35], [8, -15]];
+      pose.legB = [[-1, -49], [-13, -38], [-19, -21]];
       break;
     }
     case 'fall': {
-      const sway = Math.sin(time * 7) * 3;
+      const sway = Math.sin(time * 7.5 + seed) * 3.5;
+      const stretch = clamp(vy / 1100, 0, 0.4);
+      pose.squashY = 1 + stretch * 0.22;
+      pose.squashX = 1 - stretch * 0.13;
+      pose.lean = clamp(localVx / 2400, -0.16, 0.22);
       pose.hip = [0, -46];
-      pose.chest = [1, -71];
-      pose.head = [3, -84];
-      pose.armF = [[2, -69], [17, -76 + sway], [27, -70 + sway]];
-      pose.armB = [[0, -69], [-16, -74 - sway], [-26, -66 - sway]];
-      pose.legF = [[1, -46], [12, -28], [16, -9]];
-      pose.legB = [[-1, -46], [-12, -30], [-9, -13]];
+      pose.chest = [2, -72];
+      pose.head = [4, -85];
+      // Bras en balancier, jambes pédalent légèrement.
+      const pedal = Math.sin(time * 10 + seed) * 5;
+      pose.armF = [[3, -70], [19, -79 + sway], [30, -71 + sway]];
+      pose.armB = [[1, -70], [-18, -76 - sway], [-29, -67 - sway]];
+      pose.legF = [[1, -46], [13, -28 + pedal * 0.4], [17, -9 + pedal]];
+      pose.legB = [[-1, -46], [-13, -30 - pedal * 0.4], [-10, -13 - pedal]];
       break;
     }
     case 'attack': {
-      const s = strikeCurve(anim.progress);
+      const s = strikeCurve(anim);
       const kind = anim.kind;
       const airborne = Math.abs(vy) > 60 || kind.includes('air');
-      pose.aura = 0.35;
+      const swA = swooshAlpha(anim);
+      pose.aura = anim.phase === 'active' ? 0.55 : 0.3;
+      // Anticipation : le corps recule et s'écrase ; frappe : il se projette.
+      pose.lean = s * 0.16;
+      pose.squashY = 1 - Math.max(0, -s) * 0.10 + Math.max(0, s) * 0.03;
+      pose.squashX = 1 + Math.max(0, -s) * 0.07;
+      const mkSwoosh = (x, y, r, a0, a1, width) =>
+        swA > 0.02 ? { x, y, r, a0, a1, alpha: swA, width } : null;
       if (kind.includes('up')) {
-        // Uppercut / coup anti-aérien.
-        pose.bob = -s * 5;
-        pose.hip = [0, -47];
-        pose.chest = [2, -73];
-        pose.head = [3, -86];
-        pose.armF = [[3, -71], [12 + s * 4, -74 - s * 16], [13 + s * 5, -72 - s * 34]];
-        pose.armB = [[1, -71], [-9, -58], [-4, -46]];
-        pose.legF = airborne ? [[1, -47], [12, -32], [8, -14]] : [[1, -47], [11, -24], [14, 0]];
-        pose.legB = airborne ? [[-1, -47], [-11, -34], [-15, -18]] : [[-1, -47], [-9, -24], [-13, 0]];
-        if (s > 0.1) pose.swoosh = { x: 8, y: -78, r: 34, a0: -0.4, a1: -1.9 };
+        pose.bob = -Math.max(0, s) * 7 + Math.min(0, s) * 4;
+        pose.hip = [s * 2, -47];
+        pose.chest = [2 + s * 3, -73 - Math.max(0, s) * 3];
+        pose.head = [3 + s * 3, -86 - Math.max(0, s) * 3];
+        pose.armF = [[3, -71], [11 + s * 6, -72 - s * 20], [12 + s * 7, -68 - s * 42]];
+        pose.armB = [[1, -71], [-10 - s * 3, -57], [-5, -44]];
+        pose.legF = airborne ? [[1, -47], [13, -31], [8, -13]] : [[1, -47], [12, -24], [15, 0]];
+        pose.legB = airborne ? [[-1, -47], [-12, -33], [-16, -17]] : [[-1, -47], [-10, -24], [-14, 0]];
+        pose.swoosh = mkSwoosh(9, -80, 40, -0.25, -2.05, 9);
       } else if (kind.includes('down')) {
         if (airborne) {
-          // Plongeon : pied tendu vers le bas.
-          pose.hip = [0, -52];
-          pose.chest = [2, -76];
-          pose.head = [4, -89];
-          pose.legF = [[1, -52], [6, -30], [7, -4 + s * 12]];
-          pose.legB = [[-1, -52], [-10, -38], [-14, -24]];
-          pose.armF = [[3, -74], [15, -82], [22, -92]];
-          pose.armB = [[1, -74], [-13, -80], [-20, -88]];
-          if (s > 0.1) pose.swoosh = { x: 4, y: -30, r: 30, a0: 0.6, a1: 1.7 };
+          pose.hip = [0, -53];
+          pose.chest = [2, -77];
+          pose.head = [4, -90];
+          pose.squashY = 1 + Math.max(0, s) * 0.10;
+          pose.legF = [[1, -53], [6 + s * 3, -29], [7 + s * 4, -2 + s * 16]];
+          pose.legB = [[-1, -53], [-11, -39], [-15, -25]];
+          pose.armF = [[3, -75], [16, -84], [24, -95]];
+          pose.armB = [[1, -75], [-14, -82], [-22, -90]];
+          pose.swoosh = mkSwoosh(5, -28, 36, 0.45, 1.85, 9);
         } else {
-          // Balayage au sol, accroupi.
-          pose.hip = [-3, -36];
-          pose.chest = [3, -58];
-          pose.head = [6, -70];
-          pose.legF = [[-2, -36], [14 + s * 12, -20], [16 + s * 24, -3]];
-          pose.legB = [[-4, -36], [-13, -20], [-16, 0]];
-          pose.armF = [[4, -56], [14, -44], [20, -34]];
-          pose.armB = [[2, -56], [-10, -46], [-16, -38]];
-          if (s > 0.1) pose.swoosh = { x: 6, y: -22, r: 36, a0: 0.9, a1: 0.05 };
+          pose.hip = [-3 + s * 4, -35 - Math.max(0, -s) * 3];
+          pose.chest = [3 + s * 5, -57];
+          pose.head = [7 + s * 5, -69];
+          pose.legF = [[-2, -35], [13 + s * 15, -19], [15 + s * 30, -2]];
+          pose.legB = [[-4, -35], [-14, -19], [-17, 0]];
+          pose.armF = [[4, -55], [15 + s * 4, -43], [22 + s * 5, -32]];
+          pose.armB = [[2, -55], [-11 - s * 3, -45], [-18, -37]];
+          pose.swoosh = mkSwoosh(7, -20, 44, 1.0, -0.1, 10);
         }
       } else if (kind.includes('forward') || kind.includes('strong') || kind.includes('kick')) {
-        // Coup puissant avant : coup de pied tendu.
-        pose.hip = [-2, -46];
-        pose.chest = [-1, -71];
-        pose.head = [1, -84];
-        pose.legF = [[-1, -46], [8 + s * 16, -44 - s * 4], [12 + s * 30, -42 - s * 6]];
-        pose.legB = [[-3, -46], [-8, -24], [-11, 0]];
-        pose.armF = [[0, -69], [-8 - s * 6, -56], [-14 - s * 8, -64]];
-        pose.armB = [[-2, -69], [8, -57], [15, -50]];
-        if (s > 0.1) pose.swoosh = { x: 6, y: -46, r: 42, a0: -0.85, a1: 0.35 };
+        pose.hip = [-3 + s * 5, -46];
+        pose.chest = [-2 + s * 4, -71];
+        pose.head = [0 + s * 4, -84];
+        pose.legF = [[-2, -46], [7 + s * 20, -43 - s * 6], [11 + s * 38, -40 - s * 9]];
+        pose.legB = [[-4, -46], [-9, -24], [-12, 0]];
+        pose.armF = [[-1, -69], [-9 - s * 8, -55], [-16 - s * 10, -64]];
+        pose.armB = [[-3, -69], [8 + s * 3, -56], [16 + s * 4, -49]];
+        pose.swoosh = mkSwoosh(7, -46, 50, -0.95, 0.45, 11);
       } else {
-        // Jab / coup neutre : poing rapide, bras alterné selon le combo.
         const alt = kind.includes('2') || kind.includes('b');
-        pose.hip = [2, -46];
-        pose.chest = [6, -71];
-        pose.head = [9, -84];
-        const punch = [[7, -69], [16 + s * 10, -67], [20 + s * 20, -68]];
-        const guard = [[5, -69], [10, -55], [14, -60]];
+        pose.hip = [2 + s * 3, -46];
+        pose.chest = [6 + s * 5, -71];
+        pose.head = [9 + s * 5, -84];
+        const punch = [[7, -69], [15 + s * 13, -67], [19 + s * 27, -68]];
+        const guard = [[5, -69], [10, -54], [15, -59]];
         pose.armF = alt ? guard : punch;
         pose.armB = alt ? punch : guard;
-        pose.legF = airborne ? [[3, -46], [13, -30], [10, -13]] : [[3, -46], [12, -24], [15, 0]];
-        pose.legB = airborne ? [[1, -46], [-9, -32], [-14, -17]] : [[1, -46], [-8, -24], [-12, 0]];
-        if (s > 0.1) pose.swoosh = { x: 12, y: -68, r: 30, a0: -0.75, a1: 0.55 };
+        pose.legF = airborne ? [[3, -46], [14, -29], [10, -12]] : [[3, -46], [13, -24], [16, 0]];
+        pose.legB = airborne ? [[1, -46], [-10, -31], [-15, -16]] : [[1, -46], [-9, -24], [-13, 0]];
+        pose.swoosh = mkSwoosh(13, -68, 36, -0.85, 0.65, 8);
       }
+      applyLanding();
       break;
     }
     case 'special': {
-      const p = anim.progress;
-      const charge = p < 0.35 ? p / 0.35 : 1 - (p - 0.35) / 0.65 * 0.55;
-      pose.aura = 0.55 + 0.45 * charge;
+      const charge = anim.charge;
+      const released = anim.phase !== 'startup';
+      const thrust = released ? strikeCurve(anim) : -0.45 * easeInCubic(charge);
+      pose.aura = 0.5 + 0.5 * charge;
+      pose.lean = thrust * 0.13;
+      pose.squashY = 1 - charge * 0.07 + Math.max(0, thrust) * 0.04;
+      pose.squashX = 1 + charge * 0.05;
       let hand;
       if (anim.kind.includes('up')) {
         pose.hip = [0, -48];
-        pose.chest = [2, -74];
-        pose.head = [4, -87];
-        hand = [8, -100];
-        pose.armF = [[3, -72], [10, -88], hand];
-        pose.armB = [[1, -72], [-6, -88], [3, -98]];
-        pose.legF = [[1, -48], [11, -32], [8, -14]];
-        pose.legB = [[-1, -48], [-11, -34], [-15, -18]];
+        pose.chest = [2, -75];
+        pose.head = [4, -88];
+        hand = [8, -102 - charge * 4];
+        pose.armF = [[3, -73], [10, -90], hand];
+        pose.armB = [[1, -73], [-6, -90], [3, -100]];
+        pose.legF = [[1, -48], [12, -31], [8, -13]];
+        pose.legB = [[-1, -48], [-12, -33], [-16, -17]];
       } else if (anim.kind.includes('down')) {
-        pose.hip = [0, -40];
-        pose.chest = [4, -63];
-        pose.head = [7, -75];
-        hand = [16, -26];
-        pose.armF = [[5, -61], [14, -44], hand];
-        pose.armB = [[3, -61], [6, -42], [11, -27]];
-        pose.legF = [[1, -40], [13, -21], [16, 0]];
-        pose.legB = [[-1, -40], [-12, -21], [-16, 0]];
+        pose.hip = [0, -39 - charge * 3];
+        pose.chest = [4 + thrust * 4, -62];
+        pose.head = [7 + thrust * 4, -74];
+        hand = [17 + thrust * 5, -24];
+        pose.armF = [[5, -60], [15, -42], hand];
+        pose.armB = [[3, -60], [6, -40], [12, -25]];
+        pose.legF = [[1, -39], [14, -20], [17, 0]];
+        pose.legB = [[-1, -39], [-13, -20], [-17, 0]];
       } else {
-        // Neutre / avant : mains jointes devant, orbe qui charge puis part.
-        pose.hip = [1, -46];
-        pose.chest = [6, -71];
-        pose.head = [9, -84];
-        hand = [26, -66];
-        pose.armF = [[7, -69], [17, -60], hand];
-        pose.armB = [[5, -69], [14, -74], [24, -70]];
-        pose.legF = [[2, -46], [12, -24], [15, 0]];
-        pose.legB = [[0, -46], [-10, -24], [-15, 0]];
+        pose.hip = [1 + thrust * 3, -46];
+        pose.chest = [6 + thrust * 5, -71];
+        pose.head = [9 + thrust * 5, -84];
+        hand = [25 + thrust * 8, -66];
+        pose.armF = [[7, -69], [16 + thrust * 4, -59], hand];
+        pose.armB = [[5, -69], [13 + thrust * 4, -75], [23 + thrust * 8, -71]];
+        pose.legF = [[2, -46], [13, -24], [16, 0]];
+        pose.legB = [[0, -46], [-11, -24], [-16, 0]];
+        if (released && swooshAlpha(anim) > 0.02) {
+          pose.swoosh = { x: 16, y: -67, r: 34, a0: -0.8, a1: 0.6, alpha: swooshAlpha(anim), width: 8 };
+        }
       }
-      pose.orb = { x: hand[0] + 5, y: hand[1], r: 5 + 11 * charge };
+      // Orbe : grossit avec la charge, tremble à pleine charge, part au tir.
+      const orbR = released
+        ? Math.max(2.5, 15 * (1 - clamp((anim.progress - 0.3) / 0.3, 0, 1)))
+        : 4 + 13 * easeOutCubic(charge);
+      pose.orb = {
+        x: hand[0] + 6 + (charge > 0.92 && !released ? Math.sin(time * 47) * 1.4 : 0),
+        y: hand[1] + (charge > 0.92 && !released ? Math.cos(time * 53) * 1.4 : 0),
+        r: orbR,
+        charge,
+      };
+      applyLanding();
       break;
     }
     case 'hurt': {
-      const flail = Math.sin(t * 26) * 5;
-      pose.hip = [-2, -45];
-      pose.chest = [-9, -69];
-      pose.head = [-14, -81];
-      pose.armF = [[-8, -67], [2, -82 + flail], [12, -88 + flail]];
-      pose.armB = [[-10, -67], [-22, -78 - flail], [-28, -64 - flail]];
-      pose.legF = [[-1, -45], [9, -30], [4, -12]];
-      pose.legB = [[-3, -45], [-14, -32], [-19, -15]];
+      // Pose orientée par la vélocité d'éjection : le corps suit la trajectoire.
+      const speed = Math.hypot(vx, vy);
+      const flailAmp = clamp(speed / 130, 2, 11);
+      const flail = Math.sin(t * 27 + seed) * flailAmp;
+      const back = clamp(-localVx / 260, -1.4, 1.4); // éjecté en arrière : torse renversé
+      pose.lean = clamp(-localVx / 1500, -0.42, 0.42);
+      pose.roll = clamp(Math.atan2(vy, Math.abs(vx) + 160) * 0.35, -0.4, 0.4) * (localVx < 0 ? 1 : -1) * clamp(speed / 700, 0, 1);
+      pose.squashY = 1 + clamp(speed / 4200, 0, 0.16);
+      pose.squashX = 1 - clamp(speed / 5600, 0, 0.12);
+      pose.hip = [-2 - back * 3, -45];
+      pose.chest = [-9 - back * 7, -69 + clamp(vy / 90, -5, 7)];
+      pose.head = [-15 - back * 9, -80 + clamp(vy / 80, -6, 8)];
+      pose.armF = [[-8, -67], [3, -84 + flail], [14, -91 + flail * 1.3]];
+      pose.armB = [[-10, -67], [-24, -79 - flail], [-31, -63 - flail]];
+      pose.legF = [[-1, -45], [10, -29 + flail * 0.5], [4, -11 + flail * 0.7]];
+      pose.legB = [[-3, -45], [-15, -31 - flail * 0.5], [-21, -14 - flail * 0.7]];
       break;
     }
     case 'shield': {
-      pose.hip = [0, -39];
-      pose.chest = [4, -62];
-      pose.head = [7, -74];
-      pose.armF = [[5, -60], [15, -52], [17, -66]];
-      pose.armB = [[3, -60], [12, -70], [16, -56]];
-      pose.legF = [[1, -39], [13, -20], [16, 0]];
-      pose.legB = [[-1, -39], [-12, -20], [-16, 0]];
+      const breathe = Math.sin(time * 4.2 + seed) * 1.4;
+      pose.squashY = 0.94 + breathe * 0.008;
+      pose.squashX = 1.05;
+      pose.hip = [0, -38];
+      pose.chest = [5, -61 + breathe * 0.5];
+      pose.head = [8, -73 + breathe * 0.5];
+      pose.armF = [[6, -59], [17, -51], [19, -67]];
+      pose.armB = [[4, -59], [13, -71], [18, -55]];
+      pose.legF = [[1, -38], [14, -19], [17, 0]];
+      pose.legB = [[-1, -38], [-13, -19], [-17, 0]];
+      applyLanding();
       break;
     }
     case 'dodge': {
-      // Roulade : pose ramassée, rotation complète autour du centre du corps.
-      const p = clamp(t / 0.32, 0, 1);
-      pose.roll = p * TAU;
-      pose.hip = [0, -40];
-      pose.chest = [7, -60];
-      pose.head = [12, -68];
-      pose.armF = [[8, -58], [16, -46], [10, -34]];
-      pose.armB = [[6, -58], [-4, -48], [-8, -36]];
-      pose.legF = [[1, -40], [14, -28], [6, -14]];
-      pose.legB = [[-1, -40], [-10, -28], [-14, -13]];
-      pose.aura = 0.3;
+      const p = clamp(t / 0.36, 0, 1);
+      pose.roll = easeOutCubic(p) * TAU;
+      pose.squashY = 1 - Math.sin(p * Math.PI) * 0.14;
+      pose.squashX = 1 + Math.sin(p * Math.PI) * 0.10;
+      pose.hip = [0, -39];
+      pose.chest = [8, -59];
+      pose.head = [13, -67];
+      pose.armF = [[9, -57], [17, -45], [10, -32]];
+      pose.armB = [[7, -57], [-4, -47], [-9, -34]];
+      pose.legF = [[1, -39], [15, -27], [6, -13]];
+      pose.legB = [[-1, -39], [-11, -27], [-15, -12]];
+      pose.aura = 0.4;
       break;
     }
     case 'ult': {
       const p = anim.progress;
       const rise = Math.sin(clamp(p, 0, 1) * Math.PI);
-      pose.bob = -8 * rise + Math.sin(time * 9) * 1.6;
+      pose.bob = -10 * rise + Math.sin(time * 9) * 1.8;
+      pose.squashY = 1 + rise * 0.08;
       pose.hip = [0, -50];
-      pose.chest = [1, -76];
-      pose.head = [2, -90];
-      pose.armF = [[2, -74], [16, -90], [24, -108]];
-      pose.armB = [[0, -74], [-15, -90], [-23, -107]];
-      pose.legF = [[1, -50], [6, -28], [5, -6]];
-      pose.legB = [[-1, -50], [-6, -28], [-5, -7]];
+      pose.chest = [1, -77];
+      pose.head = [2, -91];
+      const tremble = Math.sin(time * 39) * 1.6 * rise;
+      pose.armF = [[2, -75], [17, -92], [25 + tremble, -110]];
+      pose.armB = [[0, -75], [-16, -92], [-24 - tremble, -109]];
+      pose.legF = [[1, -50], [7, -27], [6, -5]];
+      pose.legB = [[-1, -50], [-7, -27], [-6, -6]];
       pose.aura = 1;
-      pose.orb = { x: 0, y: -112, r: 9 + 15 * rise };
+      pose.orb = { x: 0, y: -114, r: 8 + 17 * easeOutCubic(rise), charge: rise };
       break;
     }
     case 'dead': {
-      pose.roll = -clamp(t / 0.5, 0, 1) * 1.35;
+      pose.roll = -easeOutCubic(clamp(t / 0.55, 0, 1)) * 1.4;
       pose.hip = [0, -44];
       pose.chest = [-4, -68];
       pose.head = [-8, -80];
@@ -750,16 +866,23 @@ function computePose(f, time) {
     }
     case 'idle':
     default: {
-      const breathe = Math.sin(time * 2.3 + (f.playerIndex ? 1.7 : 0));
-      pose.bob = breathe * 1.6;
-      pose.hip = [0, -46];
-      pose.chest = [3, -71 + breathe * 0.8];
-      pose.head = [5, -84 + breathe * 0.8];
-      const sway = Math.sin(time * 2.3 + 0.6) * 2;
-      pose.armF = [[4, -69], [13, -55 + sway * 0.4], [20, -62 + sway]];
-      pose.armB = [[2, -69], [-6, -55 - sway * 0.4], [3, -47 - sway]];
-      pose.legF = [[1, -46], [11, -24], [14, 0]];
-      pose.legB = [[-1, -46], [-10, -24], [-14, 0]];
+      // Respiration, transfert de poids lent, micro-mouvements de garde.
+      const breathe = Math.sin(time * 2.3 + seed);
+      const shift = Math.sin(time * 0.9 + seed) * 2.6;
+      const guard = Math.sin(time * 3.1 + seed * 2) * 2.2;
+      const headTilt = Math.sin(time * 1.4 + seed) * 1.6;
+      pose.bob = breathe * 1.7;
+      pose.squashY = 1 + breathe * 0.018;
+      pose.squashX = 1 - breathe * 0.012;
+      pose.lean = shift * 0.008;
+      pose.hip = [shift * 0.5, -46];
+      pose.chest = [3 + shift * 0.7, -71 + breathe * 0.9];
+      pose.head = [5 + shift * 0.8 + headTilt, -84 + breathe * 0.9];
+      pose.armF = [[4 + shift * 0.7, -69], [13, -54 + guard * 0.5], [20 + guard * 0.4, -61 + guard]];
+      pose.armB = [[2 + shift * 0.7, -69], [-6, -54 - guard * 0.5], [3 - guard * 0.4, -46 - guard]];
+      pose.legF = [[1 + shift * 0.4, -46], [11, -24], [14, 0]];
+      pose.legB = [[-1 + shift * 0.4, -46], [-10, -24], [-14, 0]];
+      applyLanding();
       break;
     }
   }
@@ -784,6 +907,8 @@ function drawLimb(ctx, pts, coreColor, width) {
   ctx.fill();
 }
 
+function seedPhase(f) { return f && f.playerIndex === 1 ? 1.7 : 0; }
+
 export function drawStickman(ctx, f, time = 0) {
   if (!ctx || !f) return;
   const t = num(time, 0);
@@ -802,8 +927,9 @@ export function drawStickman(ctx, f, time = 0) {
 
   // Transformation locale -> monde (miroir selon facing, roulade éventuelle).
   const toWorld = ([lx, ly]) => {
-    let px = lx;
-    let py = ly + pose.bob;
+    // Squash & stretch autour des pieds, lean = haut du corps décalé.
+    let px = lx * pose.squashX + (-ly) * pose.lean;
+    let py = ly * pose.squashY + pose.bob;
     if (pose.roll) {
       const cx = 0;
       const cy = -44;
@@ -832,6 +958,72 @@ export function drawStickman(ctx, f, time = 0) {
   ctx.globalAlpha = alpha;
 
   const center = toWorld([0, -46]);
+
+  // Traînée de lancement : à haut % et forte vélocité, le corps laisse
+  // des silhouettes élémentaires derrière lui, d'autant plus longues
+  // que l'éjection est violente.
+  const speedNow = Math.hypot(num(f.vx, 0), num(f.vy, 0));
+  const trailK = clamp((percent - 55) / 110, 0, 1) * clamp(speedNow / 950, 0, 1);
+  if ((state === 'hurt' || trailK > 0.25) && speedNow > 420) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const ux = num(f.vx, 0) / speedNow;
+    const uy = num(f.vy, 0) / speedNow;
+    const ghosts = 3 + Math.floor(trailK * 4);
+    for (let i = ghosts; i >= 1; i--) {
+      const d = i * (13 + trailK * 15);
+      const gx = center[0] - ux * d;
+      const gy = center[1] - uy * d;
+      const ga = 0.30 * (1 - i / (ghosts + 1)) * (0.35 + trailK);
+      ctx.strokeStyle = rgba(cols.color, ga);
+      ctx.lineWidth = 7 - i * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(gx - uy * 26, gy + ux * 26);
+      ctx.lineTo(gx + uy * 30, gy - ux * 30);
+      ctx.stroke();
+      ctx.fillStyle = rgba(cols.color2, ga * 0.8);
+      ctx.beginPath();
+      ctx.arc(gx + uy * 34, gy - ux * 34, 8.5 - i * 0.7, 0, TAU);
+      ctx.fill();
+    }
+    // Lignes de vitesse.
+    ctx.strokeStyle = rgba(cols.color2, 0.35 * trailK + 0.12);
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 5; i++) {
+      const off = (hash(i * 163) - 0.5) * 74;
+      const len = 42 + trailK * 85;
+      const sx = center[0] - uy * off;
+      const sy = center[1] + ux * off;
+      line(ctx, sx, sy, sx - ux * len, sy - uy * len);
+    }
+    ctx.restore();
+  }
+
+  // Afterimages d'esquive : silhouettes translucides de la pose, décalées
+  // en arrière du déplacement, fondues selon l'avancement de la roulade.
+  if (state === 'dodge') {
+    const dp = clamp(stateTime / 0.36, 0, 1);
+    const dirX = Math.abs(num(f.vx, 0)) > 40 ? Math.sign(num(f.vx, 0)) : facing;
+    ctx.save();
+    for (let i = 3; i >= 1; i--) {
+      const off = -dirX * i * 21 * (0.5 + dp);
+      ctx.globalAlpha = alpha * 0.30 * (1 - i / 4);
+      const ghostColor = rgba(cols.color, 0.9);
+      const shift = (pts) => mapPts(pts).map(([px, py]) => [px + off, py + i * 1.5]);
+      drawLimb(ctx, shift(pose.legB), ghostColor, 4.6);
+      drawLimb(ctx, shift(pose.armB), ghostColor, 4.2);
+      drawLimb(ctx, shift(pose.legF), ghostColor, 5);
+      drawLimb(ctx, shift(pose.armF), ghostColor, 4.6);
+      const gh = shift([pose.head])[0];
+      ctx.strokeStyle = ghostColor;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(gh[0], gh[1], 11.5, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.globalAlpha = alpha;
+  }
 
   // Aura élémentaire (spécial, ultime, esquive, % élevé).
   const dangerAura = percent >= 100 ? clamp((percent - 100) / 120, 0, 0.55) : 0;
@@ -1012,32 +1204,63 @@ export function drawStickman(ctx, f, time = 0) {
     line(ctx, eyeX - 3, eyeY - 3, eyeX + 3, eyeY + 3);
     line(ctx, eyeX + 3, eyeY - 3, eyeX - 3, eyeY + 3);
   } else {
+    const blink = state === 'idle' && ((t + seedPhase(f)) % 3.4) > 3.28;
     ctx.strokeStyle = cols.color2;
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = blink ? 1.4 : 2.8;
     ctx.shadowColor = cols.glow;
     ctx.shadowBlur = 6;
     line(ctx, eyeX - facing * 2.6, eyeY, eyeX + facing * 3.4, eyeY - 0.6);
     ctx.shadowBlur = 0;
   }
 
-  // Arc de frappe.
+  // Arc de frappe : croissant élémentaire rempli, bord vif + halo,
+  // étincelles le long de l'arc. Alpha piloté par la phase d'attaque.
   if (pose.swoosh) {
     const sw = pose.swoosh;
+    const swAlpha = clamp(num(sw.alpha, 0.8), 0, 1);
     const c = toWorld([sw.x, sw.y]);
     const a0 = facing > 0 ? sw.a0 : Math.PI - sw.a0;
     const a1 = facing > 0 ? sw.a1 : Math.PI - sw.a1;
+    const anti = facing < 0;
+    ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = rgba(cols.color2, 0.75);
-    ctx.lineWidth = 6;
+    // Corps du croissant : secteur annulaire dégradé.
+    const grad = ctx.createRadialGradient(c[0], c[1], sw.r * 0.45, c[0], c[1], sw.r * 1.12);
+    grad.addColorStop(0, rgba(cols.color, 0));
+    grad.addColorStop(0.72, rgba(cols.color, 0.42 * swAlpha));
+    grad.addColorStop(0.94, rgba(cols.color2, 0.78 * swAlpha));
+    grad.addColorStop(1, rgba(cols.color2, 0));
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(c[0], c[1], sw.r, a0, a1, facing < 0);
-    ctx.stroke();
-    ctx.strokeStyle = rgba(cols.color, 0.45);
-    ctx.lineWidth = 12;
+    ctx.arc(c[0], c[1], sw.r * 1.12, a0, a1, anti);
+    ctx.arc(c[0], c[1], sw.r * 0.45, a1, a0, !anti);
+    ctx.closePath();
+    ctx.fill();
+    // Bord d'attaque vif.
+    ctx.strokeStyle = rgba('#ffffff', 0.85 * swAlpha);
+    ctx.lineWidth = 2.6;
+    ctx.shadowColor = cols.glow;
+    ctx.shadowBlur = 12;
     ctx.beginPath();
-    ctx.arc(c[0], c[1], sw.r - 7, a0, a1, facing < 0);
+    ctx.arc(c[0], c[1], sw.r, a0, a1, anti);
     ctx.stroke();
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(cols.color2, 0.8 * swAlpha);
+    ctx.lineWidth = num(sw.width, 8);
+    ctx.beginPath();
+    ctx.arc(c[0], c[1], sw.r - 6, a0, a1, anti);
+    ctx.stroke();
+    // Étincelles déterministes le long de l'arc.
+    ctx.fillStyle = rgba(cols.color2, 0.9 * swAlpha);
+    for (let i = 0; i < 7; i++) {
+      const frac = hash(i * 167 + Math.floor(t * 24));
+      const a = a0 + (a1 - a0) * frac;
+      const rr2 = sw.r * (0.82 + hash(i * 173) * 0.3);
+      ctx.beginPath();
+      ctx.arc(c[0] + Math.cos(a) * rr2, c[1] + Math.sin(a) * rr2, 1.6 + hash(i * 179) * 2.4, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   // Orbe d'énergie (spécial / ultime).
@@ -1055,6 +1278,19 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.beginPath();
     ctx.arc(o[0], o[1], r * 2.1, 0, TAU);
     ctx.fill();
+    // Anneaux de charge qui se resserrent vers l'orbe.
+    const chargeK = clamp(num(pose.orb.charge, 0.6), 0, 1);
+    ctx.strokeStyle = rgba(cols.color2, 0.55 * chargeK);
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 2; i++) {
+      const ringR = r * (2.6 - chargeK * 0.9) + i * 7;
+      ctx.setLineDash([10, 9]);
+      ctx.lineDashOffset = (i ? 1 : -1) * t * 60;
+      ctx.beginPath();
+      ctx.arc(o[0], o[1], ringR, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     ctx.strokeStyle = rgba(cols.color2, 0.8);
     ctx.lineWidth = 2;
     for (let i = 0; i < 6; i++) {
@@ -1151,21 +1387,34 @@ export function drawProjectile(ctx, p, time = 0) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Traînée derrière le projectile.
+  // Traînée derrière le projectile : longueur et densité selon la vitesse,
+  // gouttelettes/étincelles déterministes qui s'écartent du sillage.
   if (speed > 30) {
     ctx.globalCompositeOperation = 'lighter';
-    for (let i = 1; i <= 5; i++) {
-      const d = i * r * 0.85;
-      ctx.fillStyle = rgba(cols.color, 0.20 * (1 - i / 6));
+    const trailN = 5 + Math.floor(clamp(speed / 260, 0, 6));
+    const stretch = clamp(speed / 900, 0.4, 1.9);
+    for (let i = 1; i <= trailN; i++) {
+      const d = i * r * 0.8 * stretch;
+      const wob = Math.sin(t * 22 + i * 1.9) * r * 0.22 * (i / trailN);
+      ctx.fillStyle = rgba(cols.color, 0.22 * (1 - i / (trailN + 1)));
       ctx.beginPath();
-      ctx.arc(x - Math.cos(angle) * d, y - Math.sin(angle) * d, r * (1 - i * 0.13), 0, TAU);
+      ctx.arc(
+        x - Math.cos(angle) * d - Math.sin(angle) * wob,
+        y - Math.sin(angle) * d + Math.cos(angle) * wob,
+        Math.max(1, r * (1 - i * 0.09)), 0, TAU);
       ctx.fill();
     }
+    // Ligne de cœur du sillage.
+    ctx.strokeStyle = rgba(cols.color2, 0.4);
+    ctx.lineWidth = Math.max(1.6, r * 0.34);
+    line(ctx, x, y, x - Math.cos(angle) * r * 3.4 * stretch, y - Math.sin(angle) * r * 3.4 * stretch);
     ctx.globalCompositeOperation = 'source-over';
   }
 
   ctx.translate(x, y);
   ctx.rotate(angle);
+  const stretchK = clamp(speed / 2600, 0, 0.42);
+  ctx.scale(1 + stretchK, 1 - stretchK * 0.55);
   ctx.shadowColor = cols.glow;
   ctx.shadowBlur = 14;
 
@@ -1551,6 +1800,36 @@ export function drawEffect(ctx, e, time = 0) {
     }
     ctx.globalCompositeOperation = 'source-over';
   }
+
+  // Couche d'impact commune : anneau d'onde qui s'étend à l'apparition,
+  // braises/éclats élémentaires qui montent pendant la vie de l'effet.
+  if (progress !== null && progress < 0.4) {
+    const rp = progress / 0.4;
+    const baseR = num(e.radius, num(e.w, num(e.width, 150)) / 2);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = fade * (1 - rp) * 0.8;
+    ctx.strokeStyle = rgba(cols.color2, 0.9);
+    ctx.lineWidth = 5 * (1 - rp) + 1.2;
+    ctx.beginPath();
+    ctx.ellipse(x, y, baseR * (0.35 + rp * 1.15), baseR * (0.35 + rp * 1.15) * 0.42, 0, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const emberBaseY = kind.includes('pillar') || kind.includes('wave') || kind.includes('trap') ? y : y + num(e.radius, 60) * 0.5;
+  const emberW = num(e.w, num(e.width, num(e.radius, 90) * 1.6));
+  for (let i = 0; i < 12; i++) {
+    const phase = (t * (0.55 + hash(i * 181) * 0.7) + hash(i * 191)) % 1;
+    const ex = x + (hash(i * 193) - 0.5) * emberW + Math.sin(t * 6 + i * 2.2) * 5;
+    const ey = emberBaseY - phase * (70 + hash(i * 197) * 80);
+    ctx.fillStyle = rgba(i % 3 ? cols.color : cols.color2, 0.75 * fade * (1 - phase));
+    ctx.beginPath();
+    ctx.arc(ex, ey, 1.7 + hash(i * 199) * 2.8, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
 
   ctx.restore();
 }

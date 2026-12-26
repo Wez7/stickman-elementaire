@@ -5,6 +5,7 @@
 const SOUND_NAMES = new Set([
   'jump', 'hit', 'heavy', 'shield', 'dodge', 'ko', 'select', 'confirm',
   'ult', 'projectile', 'explosion', 'freeze', 'zap', 'splash', 'rock', 'wind',
+  'swing', 'swingHeavy', 'land', 'charge', 'combo',
 ]);
 
 // Anti-spam : intervalle minimal (ms) entre deux lectures du même son.
@@ -12,6 +13,7 @@ const MIN_INTERVAL = {
   jump: 70, hit: 45, heavy: 90, shield: 90, dodge: 90, ko: 300,
   select: 40, confirm: 60, ult: 300, projectile: 60, explosion: 120,
   freeze: 120, zap: 70, splash: 90, rock: 90, wind: 120,
+  swing: 60, swingHeavy: 90, land: 90, charge: 120, combo: 70,
 };
 
 // Progression d'accords de la musique : Am – F – C – G (fréquences en Hz).
@@ -288,6 +290,38 @@ export class SoundEngine {
       case 'wind':
         this._noiseBurst({ at: t, filterType: 'bandpass', freq: 420, freqEnd: 1500, q: 1.8, dur: 0.5, vol: 0.2, attack: 0.14 });
         this._noiseBurst({ at: t, delay: 0.18, filterType: 'bandpass', freq: 1300, freqEnd: 520, q: 1.8, dur: 0.42, vol: 0.14, attack: 0.12 });
+        break;
+      case 'swing': {
+        // Souffle d'attaque légère : balayage bandpass rapide, pitch
+        // légèrement aléatoire pour éviter la répétition mécanique.
+        const r = 0.9 + Math.random() * 0.25;
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 720 * r, freqEnd: 2600 * r, q: 2.2, dur: 0.13, vol: 0.14, attack: 0.035 });
+        break;
+      }
+      case 'swingHeavy': {
+        // Souffle ample et grave des coups puissants, avec assise basse.
+        const r = 0.92 + Math.random() * 0.16;
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 360 * r, freqEnd: 1150 * r, q: 1.4, dur: 0.27, vol: 0.27, attack: 0.07 });
+        this._tone({ at: t, type: 'sine', freq: 165 * r, freqEnd: 68, dur: 0.24, vol: 0.13 });
+        break;
+      }
+      case 'land':
+        // Atterrissage : impact sourd, bruit grave + chute de fondamentale.
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 520, freqEnd: 95, dur: 0.16, vol: 0.32 });
+        this._tone({ at: t, type: 'sine', freq: 98, freqEnd: 45, dur: 0.19, vol: 0.34 });
+        break;
+      case 'charge':
+        // Montée brève avant un spécial : harmonique qui grimpe, souffle qui s'ouvre.
+        this._tone({ at: t, type: 'sawtooth', freq: 220, freqEnd: 880, dur: 0.28, vol: 0.065, attack: 0.1 });
+        this._tone({ at: t, type: 'sine', freq: 440, freqEnd: 1320, dur: 0.28, vol: 0.05, attack: 0.1 });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 600, freqEnd: 2900, q: 3, dur: 0.28, vol: 0.085, attack: 0.13 });
+        break;
+      case 'combo':
+        // 3e coup du combo : impact accentué, plus dense et plus bas que 'hit'.
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 1500, freqEnd: 580, dur: 0.13, vol: 0.4 });
+        this._tone({ at: t, type: 'triangle', freq: 265, freqEnd: 108, dur: 0.15, vol: 0.36 });
+        this._tone({ at: t, type: 'sine', freq: 150, freqEnd: 52, dur: 0.24, vol: 0.42 });
+        this._noiseBurst({ at: t, delay: 0.02, filterType: 'highpass', freq: 5200, dur: 0.07, vol: 0.1 });
         break;
       default:
         break;

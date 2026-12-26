@@ -116,7 +116,10 @@ function makeFighter(playerIndex, elementKey) {
     hitstun: 0, stun: 0, frozen: 0, freezeImmune: 0, slow: 0, slowFactor: 1,
     burn: 0, burnDps: 0, invuln: 0, shieldHp: 60, shielding: false, shieldStun: 0, shieldRegenDelay: 0,
     dodgeTime: 0, dodgeCooldown: 0, attack: null, cooldowns: { attack: 0, special: 0 },
-    ultGauge: 0, ulting: 0, coyote: 0, jumpBuffer: 0, dropThrough: 0, dead: false, respawn: 0,
+    // Ressenti : buffer d'entrées, combo jab, signaux pour le rendu.
+    inputBuffer: {}, bufferSeq: 0, nextComboStep: 0, comboWindow: 0, comboQueued: false,
+    attackProgress: 0, attackPhase: null, charge: 0, landing: 0, landingTime: 0, landingStrength: 0,
+    ultGauge: 0, ulting: 0, coyote: 0, jumpBuffer: 0, jumpAxisY: 0, dropThrough: 0, dead: false, respawn: 0,
     stats: { dealt: 0, taken: 0, kos: 0 },
   };
 }
@@ -158,7 +161,12 @@ function applyHit(attacker, target, hit) {
     target.shieldRegenDelay = 1;
     target.vx += (hit.dir || attacker.facing) * (120 + hit.knockback * 0.25);
     sound.play('shield');
-    particles.burst(target.x, target.y - 50, '#7dd3fc', 8, 220);
+    game.hitstop = Math.max(game.hitstop, hit.damage >= 10 ? 2 : 1);
+    particles.spawn(target.x, target.y - 52, {
+      count: 10, color: '#7dd3fc', color2: '#ffffff', shape: 'spark',
+      angle: (hit.dir || attacker.facing) > 0 ? 0 : Math.PI, spread: 1.1,
+      speed: 330 + hit.damage * 16, life: 0.28, size: 3.2,
+    });
     if (target.shieldHp <= 0) {
       target.shieldHp = 0; target.shielding = false; target.stun = 2.2;
       announce('BOUCLIER BRISÉ', 650); sound.play('heavy');
@@ -186,6 +194,7 @@ function applyHit(attacker, target, hit) {
   target.hitstun = clamp(5 + V / 30, 10, 50) / 60;
   target.onGround = false;
   target.state = 'hurt'; target.stateTime = 0;
+  target.nextComboStep = 0; target.comboWindow = 0; target.comboQueued = false; // un coup reçu casse le combo
   if (hit.burn) { target.burn = hit.burn.duration; target.burnDps = hit.burn.dps; }
   if (hit.slow) { target.slow = hit.slow.duration; target.slowFactor = hit.slow.factor; }
   if (hit.stun) target.stun = Math.max(target.stun, hit.stun);
@@ -194,35 +203,85 @@ function applyHit(attacker, target, hit) {
     target.freezeImmune = 3;
     sound.play('freeze');
   }
-  game.hitstop = hit.damage >= 14 ? 7 : hit.damage >= 9 ? 5 : hit.damage >= 5 ? 3 : 2;
+  // Hitstop calibré par force du coup : sec sur les jabs (le combo respire),
+  // marqué sur les gros coups, jamais assez long pour rendre le jeu mou.
+  const hitstopFrames = hit.damage >= 16 ? 7 : hit.damage >= 12 ? 6 : hit.damage >= 9 ? 4
+    : hit.damage >= 6 ? 3 : 2;
+  game.hitstop = Math.max(game.hitstop, hitstopFrames);
   game.shake = Math.min(4 + hit.damage * 0.55, 13);
   sound.play(hit.damage >= 11 ? 'heavy' : 'hit');
   input.rumble(target.playerIndex, 90 + hit.damage * 6, 0.55, 0.35);
-  particles.burst(target.x, target.y - 52, ELEMENTS[attacker.element].color, 10 + hit.damage, 300);
+  // Étincelles projetées dans la direction d'éjection + halo élémentaire.
+  const launchAngle = Math.atan2(target.vy, target.vx);
+  particles.spawn(target.x, target.y - 52, {
+    count: Math.round(9 + hit.damage * 1.4), color: ELEMENTS[attacker.element].color,
+    color2: '#ffffff', shape: 'spark', angle: launchAngle, spread: 0.85,
+    speed: 430 + hit.damage * 22, life: 0.34, size: 3.6,
+  });
+  particles.burst(target.x, target.y - 52, ELEMENTS[attacker.element].color, 6 + hit.damage * 0.6, 260);
   updateHud();
   return true;
 }
 
+// Combo jab en 3 coups : 3 / 3 / 6 dégâts, le troisième éjecte nettement plus.
+// Chaque coup avance d'un pas (lunge) pour rester au contact.
+const JABS = [
+  { damage: 3, knockback: 170, angle: 28, startup: 0.06, active: 0.08, recovery: 0.15, box: [26, -78, 54, 40], anim: 'jab', lunge: 205 },
+  { damage: 3, knockback: 190, angle: 30, startup: 0.06, active: 0.08, recovery: 0.16, box: [26, -80, 56, 42], anim: 'jab', lunge: 230 },
+  { damage: 6, knockback: 360, angle: 40, startup: 0.10, active: 0.10, recovery: 0.32, box: [24, -84, 64, 48], anim: 'forward', lunge: 300 },
+];
 const COMMON = {
-  jab:     { damage: 4,  knockback: 210, angle: 30, startup: 0.07, active: 0.09, recovery: 0.16, box: [26, -78, 52, 40], anim: 'jab' },
-  forward: { damage: 9,  knockback: 370, angle: 38, startup: 0.14, active: 0.11, recovery: 0.30, box: [24, -84, 66, 48], anim: 'forward' },
+  forward: { damage: 9,  knockback: 370, angle: 38, startup: 0.14, active: 0.11, recovery: 0.30, box: [24, -84, 66, 48], anim: 'forward', lunge: 340 },
   up:      { damage: 8,  knockback: 350, angle: 78, startup: 0.11, active: 0.12, recovery: 0.28, box: [-30, -150, 60, 66], anim: 'up' },
-  down:    { damage: 7,  knockback: 330, angle: 55, startup: 0.12, active: 0.11, recovery: 0.28, box: [18, -34, 62, 34], anim: 'down' },
-  air:     { damage: 6,  knockback: 300, angle: 35, startup: 0.09, active: 0.12, recovery: 0.24, box: [22, -80, 58, 46], anim: 'forward' },
+  down:    { damage: 7,  knockback: 330, angle: 55, startup: 0.12, active: 0.11, recovery: 0.28, box: [18, -34, 62, 34], anim: 'down', lunge: 150 },
+  air:     { damage: 6,  knockback: 300, angle: 35, startup: 0.09, active: 0.12, recovery: 0.24, box: [22, -80, 58, 46], anim: 'forward', lunge: 270 },
   airUp:   { damage: 7,  knockback: 330, angle: 80, startup: 0.10, active: 0.12, recovery: 0.26, box: [-28, -148, 56, 62], anim: 'up' },
   airDown: { damage: 9,  knockback: 390, angle: -62, startup: 0.13, active: 0.12, recovery: 0.34, box: [-24, -40, 56, 52], anim: 'down' },
 };
+// Buffer d'entrées 0,12 s : une pression pendant la recovery, le hitstop
+// ou un hitstun court n'est plus perdue, elle part dès que possible.
+// La direction au moment de la pression est conservée.
+const BUFFER_TIME = 0.12;
+function captureBuffers(f, inp) {
+  for (const action of ['attack', 'special', 'dodge']) {
+    if (inp.pressed[action]) {
+      f.inputBuffer[action] = { t: BUFFER_TIME, axisX: inp.axisX, axisY: inp.axisY, seq: ++f.bufferSeq };
+      // Presser pendant un jab met le coup suivant en file, même si la
+      // recovery dure plus que le buffer général de 0,12 s.
+      if (action === 'attack' && f.attack?.key === 'jab'
+          && Math.abs(inp.axisX) <= 0.4 && Math.abs(inp.axisY) <= 0.5) f.comboQueued = true;
+    }
+  }
+  if (inp.pressed.jump) { f.jumpBuffer = BUFFER_TIME; f.jumpAxisY = inp.axisY; }
+}
+function bufferedInp(f, action, inp) {
+  const b = f.inputBuffer[action];
+  return { axisX: b.axisX, axisY: b.axisY, held: inp.held, pressed: {} };
+}
 function startCommonAttack(f, inp) {
-  let key;
+  f.comboQueued = false;
+  let key = null, a = null, comboStep = -1;
   if (!f.onGround) key = inp.axisY < -0.5 ? 'airUp' : inp.axisY > 0.5 ? 'airDown' : 'air';
   else if (inp.axisY < -0.5) key = 'up';
   else if (inp.axisY > 0.5) key = 'down';
   else if (Math.abs(inp.axisX) > 0.4) { key = 'forward'; f.facing = Math.sign(inp.axisX); }
-  else key = 'jab';
-  const a = COMMON[key];
-  f.attack = { kind: 'common', def: a, t: 0, hitDone: false };
+  if (key) {
+    a = COMMON[key];
+    f.nextComboStep = 0; f.comboWindow = 0;
+  } else {
+    // Jab neutre au sol : enchaîne le combo si on est dans la fenêtre.
+    comboStep = f.comboWindow > 0 ? f.nextComboStep : 0;
+    a = JABS[comboStep];
+    f.nextComboStep = comboStep < 2 ? comboStep + 1 : 0;
+    f.comboWindow = a.startup + a.active + a.recovery + 0.24;
+  }
+  f.attack = { kind: 'common', def: a, key: key || 'jab', comboStep, t: 0, hitDone: false };
   f.state = 'attack'; f.stateTime = 0; f.attackAnim = a.anim;
-  f.cooldowns.attack = a.startup + a.active + a.recovery;
+  f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0;
+  f.cooldowns.attack = a.startup + a.active + a.recovery + (comboStep === 2 ? 0.12 : 0);
+  if (a.lunge) f.vx = f.facing * Math.max(f.vx * f.facing, a.lunge);
+  sound.play(a.damage >= 8 || comboStep === 2 ? 'swingHeavy' : 'swing');
+  return true;
 }
 function specialDirection(f, inp) {
   if (inp.axisY < -0.5) return 'up';
@@ -235,17 +294,22 @@ function startSpecial(f, inp) {
   const dirKey = specialDirection(f, inp);
   const def = ELEMENTS[f.element].specials[dirKey];
   if (dirKey === 'up') {
-    if (!f.onGround && f.recoveryLeft <= 0) return;
+    if (!f.onGround && f.recoveryLeft <= 0) return false;
     f.recoveryLeft = 0;
   }
-  if (def.groundOnly && !f.onGround) return;
+  if (def.groundOnly && !f.onGround) return false;
   f.cooldowns.special = def.cooldown;
+  f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
   f.attack = { kind: 'special', def, dirKey, t: 0, spawned: false, hitDone: false };
   f.state = 'special'; f.stateTime = 0;
   f.attackAnim = dirKey === 'up' ? 'up' : dirKey === 'down' ? 'down' : 'forward';
-  sound.play(ELEMENT_SOUND[f.element] || 'projectile');
+  f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0;
+  // Startup long : on entend la charge ; sinon le geste part tout de suite.
+  sound.play((def.startup ?? 0.1) >= 0.17 ? 'charge' : 'swingHeavy');
+  return true;
 }
 function spawnSpecial(f, def, dirKey) {
+  sound.play(ELEMENT_SOUND[f.element] || 'projectile');
   const foe = game.fighters[1 - f.playerIndex];
   const base = { owner: f.playerIndex, element: f.element, color: f.color, color2: f.color2, glow: f.glow, def, hitDone: false, age: 0 };
   switch (def.kind) {
@@ -370,10 +434,26 @@ function updateFighter(f, inp, dt) {
     f.respawn -= dt;
     if (f.respawn <= 0 && f.stocks > 0) {
       f.dead = false; f.x = 0; f.y = -340; f.vx = 0; f.vy = 0; f.percent = 0;
+      f.burn = 0; f.burnDps = 0; f.slow = 0; f.frozen = 0; f.stun = 0; f.hitstun = 0;
+      f.attack = null; f.attackAnim = null; f.comboStep = 0; f.inputBuffer = {};
       f.invuln = 2; f.shieldHp = 60; f.state = 'fall'; updateHud();
     }
     return;
   }
+  // Décroissance du buffer, de la fenêtre de combo et du signal d'atterrissage.
+  for (const action of Object.keys(f.inputBuffer)) {
+    f.inputBuffer[action].t -= dt;
+    if (f.inputBuffer[action].t <= 0) delete f.inputBuffer[action];
+  }
+  if (f.comboWindow > 0) {
+    f.comboWindow -= dt;
+    if (f.comboWindow <= 0 && !f.attack) f.nextComboStep = 0;
+  }
+  if (f.landingTime > 0) {
+    f.landingTime = Math.max(0, f.landingTime - dt);
+    f.landing = f.landingStrength * (f.landingTime / 0.18);
+  } else f.landing = 0;
+  captureBuffers(f, inp);
   const busy = f.hitstun > 0 || f.stun > 0 || f.frozen > 0 || f.shieldStun > 0;
   const slowMul = f.slow > 0 ? f.slowFactor : 1;
 
@@ -382,6 +462,22 @@ function updateFighter(f, inp, dt) {
     const at = f.attack; at.t += dt;
     const def = at.def;
     const startup = def.startup ?? 0.1, active = def.active ?? def.duration ?? 0.12;
+    const total = startup + active + (def.recovery ?? 0.25);
+    f.attackProgress = clamp(at.t / total, 0, 1);
+    f.attackPhase = at.t < startup ? 'startup' : at.t <= startup + active ? 'active' : 'recovery';
+    f.charge = at.kind === 'special' && at.t < startup ? clamp(at.t / startup, 0, 1) : 0;
+    // Le lunge est tenu pendant startup+active : le pas en avant ne s'écrase pas.
+    // Sur le jab, frein de contact : on reste face à l'adversaire au lieu de
+    // le traverser entre deux coups du combo.
+    if (def.lunge && at.t <= startup + active) {
+      let lungeSpeed = def.lunge * (at.t < startup ? 0.75 : 1);
+      if (at.key === 'jab') {
+        const gap = (foe.x - f.x) * f.facing;
+        if (gap > -12 && gap < 58) lungeSpeed = Math.min(lungeSpeed, Math.max(0, (gap - 36) * 9));
+      }
+      f.vx = f.facing * Math.max(f.vx * f.facing, lungeSpeed);
+      if (at.key === 'jab' && lungeSpeed < def.lunge * 0.5) f.vx = f.facing * lungeSpeed;
+    }
     if (at.kind === 'special' && !at.spawned && at.t >= startup) { at.spawned = true; spawnSpecial(f, def, at.dirKey); }
     const inActive = at.t >= startup && at.t <= startup + active;
     if (inActive && !at.hitDone) {
@@ -396,7 +492,10 @@ function updateFighter(f, inp, dt) {
         if (applyHit(f, foe, { damage: def.damage, knockback: def.knockback, angle: def.angle, dir: f.facing, burn: def.burn, slow: def.slow, stun: def.stun })) at.hitDone = true;
       }
     }
-    if (at.t >= startup + active + (def.recovery ?? 0.25)) { f.attack = null; f.attackAnim = null; }
+    if (at.t >= total) {
+      f.attack = null; f.attackAnim = null;
+      f.attackProgress = 0; f.attackPhase = null; f.charge = 0;
+    }
   }
 
   // Esquive
@@ -407,29 +506,48 @@ function updateFighter(f, inp, dt) {
   const canAct = !busy && !f.attack && f.dodgeTime === 0;
   f.shielding = false;
   if (canAct) {
-    if (inp.pressed.ult) startUlt(f);
-    else if (inp.pressed.special && f.cooldowns.special <= 0) {
-      f._tpX = inp.axisX; f._tpY = inp.axisY === 0 && inp.axisX === 0 ? -1 : inp.axisY;
-      startSpecial(f, inp);
-    } else if (inp.pressed.attack && f.cooldowns.attack <= 0) startCommonAttack(f, inp);
-    else if (inp.pressed.dodge && f.dodgeCooldown <= 0 && (f.onGround || f.airDodgeLeft > 0)) {
-      f.dodgeTime = 0.0001; f.dodgeCooldown = 0.75;
-      if (!f.onGround) f.airDodgeLeft--;
-      const dir = Math.abs(inp.axisX) > 0.3 ? Math.sign(inp.axisX) : f.facing;
-      f.vx = dir * 560; if (!f.onGround) f.vy = Math.min(f.vy, 60);
-      f.state = 'dodge'; f.stateTime = 0; sound.play('dodge');
-    } else if (inp.held.shield && f.onGround && f.shieldHp > 0) {
+    // Action bufferisée la plus récente d'abord ; si son cooldown court encore,
+    // elle reste en buffer jusqu'à expiration (0,12 s) au lieu d'être perdue.
+    const queued = ['attack', 'special', 'dodge']
+      .filter(a => f.inputBuffer[a])
+      .sort((a, b) => f.inputBuffer[b].seq - f.inputBuffer[a].seq);
+    let acted = false;
+    if (inp.pressed.ult) { startUlt(f); acted = true; }
+    else if (f.comboQueued && f.comboWindow > 0 && f.cooldowns.attack <= 0) {
+      startCommonAttack(f, { axisX: 0, axisY: 0, held: inp.held, pressed: {} });
+      delete f.inputBuffer.attack;
+      acted = true;
+    }
+    for (const action of acted ? [] : queued) {
+      const binp = bufferedInp(f, action, inp);
+      if (action === 'special' && f.cooldowns.special <= 0) {
+        f._tpX = binp.axisX; f._tpY = binp.axisY === 0 && binp.axisX === 0 ? -1 : binp.axisY;
+        if (startSpecial(f, binp)) { delete f.inputBuffer.special; acted = true; }
+      } else if (action === 'attack' && f.cooldowns.attack <= 0) {
+        startCommonAttack(f, binp);
+        delete f.inputBuffer.attack; acted = true;
+      } else if (action === 'dodge' && f.dodgeCooldown <= 0 && (f.onGround || f.airDodgeLeft > 0)) {
+        delete f.inputBuffer.dodge;
+        f.dodgeTime = 0.0001; f.dodgeCooldown = 0.75;
+        f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
+        if (!f.onGround) f.airDodgeLeft--;
+        const dir = Math.abs(binp.axisX) > 0.3 ? Math.sign(binp.axisX) : f.facing;
+        f.vx = dir * 560; if (!f.onGround) f.vy = Math.min(f.vy, 60);
+        f.state = 'dodge'; f.stateTime = 0; sound.play('dodge');
+        acted = true;
+      }
+      if (acted) break;
+    }
+    if (!acted && inp.held.shield && f.onGround && f.shieldHp > 0) {
       f.shielding = true; f.state = 'shield';
       f.shieldHp -= 11 * dt; f.shieldRegenDelay = 1;
       if (f.shieldHp <= 0) { f.shieldHp = 0; f.shielding = false; f.stun = 2.2; announce('BOUCLIER BRISÉ', 650); }
     }
   }
-  if (inp.pressed.jump) f.jumpBuffer = 0.1;
   if (canAct && !f.shielding && f.jumpBuffer > 0) {
     if (f.onGround || f.coyote > 0) {
-      if (inp.axisY > 0.6 && !PLATFORMS[0]) { /* jamais */ }
       const onMain = Math.abs(f.y) < 2 && Math.abs(f.x) <= 420;
-      if (inp.axisY > 0.6 && !onMain && f.onGround) { f.dropThrough = 0.22; f.onGround = false; f.y += 4; }
+      if (f.jumpAxisY > 0.6 && !onMain && f.onGround) { f.dropThrough = 0.22; f.onGround = false; f.y += 4; }
       else { f.vy = -el.physics.jumpVel; f.onGround = false; f.coyote = 0; sound.play('jump'); }
       f.jumpBuffer = 0;
     } else if (f.jumpsLeft > 0) {
@@ -464,13 +582,32 @@ function updateFighter(f, inp, dt) {
     f.vy = Math.min(f.vy, MAX_FALL * (fastFall ? 1.35 : 1));
   }
   const steps = Math.max(1, Math.ceil(Math.hypot(f.vx, f.vy) * dt / 26));
+  let landedSpeed = 0;
   for (let i = 0; i < steps; i++) {
     f.x += f.vx * dt / steps;
     f.y += f.vy * dt / steps;
     if (f.vy >= 0) {
       const p = platformUnder(f, prevY + (f.y - prevY) * i / steps);
-      if (p && f.y >= p.y - 1) { f.y = p.y; f.vy = 0; f.onGround = true; break; }
+      if (p && f.y >= p.y - 1) {
+        if (!wasGround) landedSpeed = f.vy;
+        f.y = p.y; f.vy = 0; f.onGround = true; break;
+      }
     }
+  }
+  if (landedSpeed > 120) {
+    // Signal d'écrasement pour le rendu, proportionnel à la chute, ~0,18 s.
+    f.landingStrength = clamp((landedSpeed - 180) / 620, 0.12, 1);
+    f.landingTime = 0.18;
+    f.landing = f.landingStrength;
+    const dust = Math.round(4 + f.landingStrength * 14);
+    for (const side of [-1, 1]) {
+      particles.spawn(f.x + side * 12, f.y - 3, {
+        count: Math.ceil(dust / 2), color: '#a8b6cc', shape: 'smoke',
+        angle: side > 0 ? -0.25 : Math.PI + 0.25, spread: 0.55,
+        speed: 90 + f.landingStrength * 190, life: 0.45, size: 6, gravity: -60, drag: 2.4,
+      });
+    }
+    if (landedSpeed > 520) sound.play('land');
   }
   if (f.onGround) {
     const supported = PLATFORMS.some(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8 && !(f.dropThrough > 0 && !p.main));
@@ -479,6 +616,24 @@ function updateFighter(f, inp, dt) {
   }
   if (wasGround && !f.onGround && f.vy >= 0) f.coyote = Math.max(f.coyote, 0.1);
 
+  // Poussière de course et traînée d'éjection.
+  f._dustTimer = (f._dustTimer || 0) - dt;
+  if (f.onGround && Math.abs(f.vx) > 235 && f._dustTimer <= 0) {
+    f._dustTimer = 0.09;
+    particles.spawn(f.x - Math.sign(f.vx) * 14, f.y - 3, {
+      count: 2, color: '#8fa3bf', shape: 'smoke',
+      angle: Math.sign(f.vx) > 0 ? Math.PI + 0.35 : -0.35, spread: 0.5,
+      speed: 70 + Math.abs(f.vx) * 0.22, life: 0.4, size: 5, gravity: -50, drag: 2.2,
+    });
+  }
+  const speed = Math.hypot(f.vx, f.vy);
+  if (!f.onGround && f.hitstun > 0 && speed > 600) {
+    particles.spawn(f.x, f.y - 48, {
+      count: speed > 950 ? 3 : 2, color: f.color, color2: f.color2, shape: 'spark',
+      angle: Math.atan2(-f.vy, -f.vx), spread: 0.35,
+      speed: 90, life: 0.34, size: 4, drag: 0.6,
+    });
+  }
   // État d'animation
   if (!f.attack && f.dodgeTime === 0 && !f.shielding) {
     if (f.frozen > 0 || f.stun > 0) f.state = 'hurt';
@@ -496,6 +651,8 @@ function updateFighter(f, inp, dt) {
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
     announce('K.O. !', 800);
     f.dead = true; f.respawn = 1.1; f.attack = null;
+    f.attackProgress = 0; f.attackPhase = null; f.charge = 0;
+    f.inputBuffer = {}; f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
     updateHud();
     if (f.stocks <= 0) endMatch(foe.playerIndex, 'élimination');
   }
@@ -707,7 +864,12 @@ function frame(now) {
     drawFight(); particles.update(dt);
     return;
   }
-  if (game.hitstop > 0) { game.hitstop--; drawFight(); return; }
+  if (game.hitstop > 0) {
+    game.hitstop--;
+    // Les pressions pendant le gel d'impact entrent dans le buffer.
+    game.fighters.forEach((f, i) => { if (!f.dead) captureBuffers(f, input.players[i]); });
+    drawFight(); return;
+  }
   const timeScale = game.slowmo > 0 ? 0.35 : 1;
   if (game.slowmo > 0) game.slowmo -= dt;
   acc += dt * timeScale;
