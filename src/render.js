@@ -123,6 +123,8 @@ export class Particles {
   constructor(max = 700) {
     this.max = max;
     this.list = [];
+    this.quality = 1;
+    this._qualityCarry = 0;
   }
 
   get count() {
@@ -131,13 +133,27 @@ export class Particles {
 
   clear() {
     this.list.length = 0;
+    this._qualityCarry = 0;
+  }
+
+  // Qualité adaptative : scale est borné à [0,3 ; 1]. Le reste fractionnaire
+  // est reporté d'un spawn à l'autre, donc même les émissions d'une seule
+  // particule respectent le taux demandé sur la durée.
+  setQuality(scale) {
+    this.quality = clamp(num(scale, 1), 0.3, 1);
+    if (this.quality >= 1) this._qualityCarry = 0;
+    return this.quality;
   }
 
   // spawn(x, y, opts) — opts : count, color, color2, speed, angle, spread,
   // vx, vy, life, size, gravity, drag, shape ('circle'|'spark'|'shard'|
   // 'ring'|'smoke'), shrink, glow.
   spawn(x, y, opts = {}) {
-    const count = Math.max(1, Math.floor(num(opts.count, 1)));
+    const requested = Math.max(1, Math.floor(num(opts.count, 1)));
+    this._qualityCarry += requested * this.quality;
+    const count = Math.floor(this._qualityCarry + 1e-9);
+    this._qualityCarry = Math.max(0, this._qualityCarry - count);
+    if (count <= 0) return;
     const baseAngle = num(opts.angle, -Math.PI / 2);
     const spread = num(opts.spread, TAU);
     for (let i = 0; i < count; i++) {
@@ -785,6 +801,75 @@ function computePose(f, time) {
         r: orbR,
         charge,
       };
+      applyLanding();
+      break;
+    }
+    case 'grab': {
+      // Attrapage : courte anticipation en arrière, puis deux bras tendus
+      // loin devant. attackProgress est utilisé s'il existe, sinon la
+      // durée nominale de parseAnim donne une progression lisible.
+      const p = anim.progress;
+      const reach = p < 0.32
+        ? lerp(0.18, -0.28, easeInCubic(p / 0.32))
+        : lerp(-0.28, 1.08, easeOutCubic(clamp((p - 0.32) / 0.3, 0, 1)));
+      const settle = p > 0.62 ? 1 - clamp((p - 0.62) / 0.38, 0, 1) * 0.16 : 1;
+      const r = reach * settle;
+      pose.lean = 0.05 + r * 0.17;
+      pose.squashY = 1 - Math.max(0, -r) * 0.08;
+      pose.squashX = 1 + Math.max(0, -r) * 0.05;
+      pose.hip = [r * 3, -45];
+      pose.chest = [5 + r * 7, -70];
+      pose.head = [8 + r * 7, -83];
+      pose.armF = [[6 + r * 6, -68], [18 + r * 15, -66], [27 + r * 24, -65]];
+      pose.armB = [[4 + r * 6, -68], [15 + r * 14, -73], [24 + r * 23, -72]];
+      pose.legF = [[2, -45], [13 + Math.max(0, r) * 4, -23], [17 + Math.max(0, r) * 5, 0]];
+      pose.legB = [[0, -45], [-12, -23], [-18, 0]];
+      pose.aura = 0.22 + Math.max(0, r) * 0.28;
+      applyLanding();
+      break;
+    }
+    case 'grabbed': {
+      // Saisi : buste tiré en arrière, bras qui cherchent une prise et
+      // jambes qui battent alternativement. Le temps global évite que
+      // l'animation se fige si stateTime n'est pas alimenté par le moteur.
+      const kick = Math.sin(time * 19 + seed * 3);
+      const struggle = Math.sin(time * 13.5 + seed);
+      pose.bob = -3 + Math.abs(kick) * 1.8;
+      pose.lean = -0.14 + struggle * 0.035;
+      pose.squashY = 1.035;
+      pose.squashX = 0.97;
+      pose.hip = [-2, -49];
+      pose.chest = [-6 + struggle * 1.5, -74];
+      pose.head = [-10 + struggle * 2, -87];
+      pose.armF = [[-5, -72], [8, -86 + struggle * 5], [19, -78 + struggle * 8]];
+      pose.armB = [[-7, -72], [-20, -84 - struggle * 5], [-28, -69 - struggle * 7]];
+      pose.legF = [[-1, -49], [12 + kick * 5, -34 - Math.max(0, kick) * 7], [18 + kick * 8, -15 - Math.max(0, kick) * 9]];
+      pose.legB = [[-3, -49], [-13 - kick * 5, -35 - Math.max(0, -kick) * 7], [-19 - kick * 8, -16 - Math.max(0, -kick) * 9]];
+      pose.aura = 0.18;
+      break;
+    }
+    case 'throw': {
+      // Projection : armement du haut du corps, poussée explosive des deux
+      // bras, puis follow-through. Le swoosh suit la trajectoire des mains.
+      const s = strikeCurve(anim);
+      const thrust = Math.max(0, s);
+      pose.lean = s * 0.24;
+      pose.squashY = 1 - Math.max(0, -s) * 0.09 + thrust * 0.025;
+      pose.squashX = 1 + Math.max(0, -s) * 0.06;
+      pose.hip = [s * 4, -46];
+      pose.chest = [4 + s * 9, -71 - thrust * 2];
+      pose.head = [7 + s * 9, -84 - thrust * 2];
+      pose.armF = [[5 + s * 8, -69], [16 + s * 16, -67 - thrust * 5], [24 + s * 27, -64 - thrust * 8]];
+      pose.armB = [[3 + s * 8, -69], [12 + s * 15, -75 - thrust * 4], [20 + s * 26, -73 - thrust * 7]];
+      pose.legF = [[2, -46], [13 + thrust * 5, -23], [17 + thrust * 7, 0]];
+      pose.legB = [[0, -46], [-12, -23], [-18 - Math.max(0, -s) * 3, 0]];
+      pose.aura = 0.35 + thrust * 0.4;
+      if (swooshAlpha(anim) > 0.02) {
+        pose.swoosh = {
+          x: 18, y: -67, r: 48, a0: -1.15, a1: 0.55,
+          alpha: swooshAlpha(anim), width: 10,
+        };
+      }
       applyLanding();
       break;
     }
@@ -1489,6 +1574,64 @@ function drawKoFlash(ctx, center, stateTime, cols) {
   ctx.restore();
 }
 
+// Indicateur de DI : f.diAngle est l'angle monde corrigé en radians
+// (y vers le bas, comme le reste du rendu), f.diTime le temps d'affichage
+// restant en secondes. Il ne paraît que pendant le hitstun.
+function drawDiIndicator(ctx, f, center, cols, accent) {
+  if (!Number.isFinite(f.diAngle) || !Number.isFinite(f.diTime) ||
+      f.diTime <= 0 || !(num(f.hitstun, 0) > 0)) return;
+  const fade = clamp(f.diTime / 0.35, 0, 1);
+  const a = f.diAngle;
+  const ux = Math.cos(a);
+  const uy = Math.sin(a);
+  const px = -uy;
+  const py = ux;
+  const start = 50;
+  const end = 94;
+  const sx = center[0] + ux * start;
+  const sy = center[1] + uy * start;
+  const ex = center[0] + ux * end;
+  const ey = center[1] + uy * end;
+  ctx.save();
+  ctx.globalAlpha = fade * clamp(num(ctx.globalAlpha, 1), 0, 1);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  // Halo sombre puis cœur blanc : visible sur l'arène comme sur les effets.
+  for (const [style, width] of [
+    ['rgba(3,6,12,0.88)', 9],
+    [rgba(cols.color2, 0.92), 5.4],
+    ['rgba(255,255,255,0.96)', 2.4],
+  ]) {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    line(ctx, sx, sy, ex, ey);
+  }
+  // Pointe triangulaire pleine, bordée de la couleur du joueur.
+  const headLen = 19;
+  const headHalf = 10;
+  const bx = ex - ux * headLen;
+  const by = ey - uy * headLen;
+  ctx.beginPath();
+  ctx.moveTo(ex + ux * 5, ey + uy * 5);
+  ctx.lineTo(bx + px * headHalf, by + py * headHalf);
+  ctx.lineTo(bx - px * headHalf, by - py * headHalf);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255,255,255,0.96)';
+  ctx.fill();
+  ctx.strokeStyle = rgba(accent, 0.95);
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  // Deux graduations perpendiculaires : on lit un vecteur, pas un projectile.
+  ctx.strokeStyle = rgba(cols.color2, 0.82);
+  ctx.lineWidth = 2.4;
+  for (const d of [58, 70]) {
+    const cx = center[0] + ux * d;
+    const cy = center[1] + uy * d;
+    line(ctx, cx - px * 6, cy - py * 6, cx + px * 6, cy + py * 6);
+  }
+  ctx.restore();
+}
+
 export function drawStickman(ctx, f, time = 0) {
   if (!ctx || !f) return;
   const t = num(time, 0);
@@ -1516,7 +1659,8 @@ export function drawStickman(ctx, f, time = 0) {
     cache.tails = null;
     dt = 0;
   }
-  const instant = (s) => s === 'hurt' || s === 'dead' || s === 'dodge';
+  const instant = (s) => s === 'hurt' || s === 'dead' || s === 'dodge' ||
+    s === 'grabbed' || s === 'throw';
   if (cache.state !== state) {
     if (cache.lastPose && !instant(state) && !instant(cache.state)) {
       cache.fromPose = cache.lastPose;
@@ -1943,6 +2087,9 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.setLineDash([]);
     ctx.restore();
   }
+
+  // Direction d'éjection corrigée par la DI, au-dessus du corps et des effets.
+  if (state !== 'dead') drawDiIndicator(ctx, f, center, cols, accent);
 
   // Marqueur joueur au-dessus de la tête : triangle J1, losange J2 + libellé.
   // Toujours opaque, même pendant le clignotement d'invulnérabilité.
@@ -2444,5 +2591,207 @@ export function drawEffect(ctx, e, time = 0) {
   }
   ctx.restore();
 
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Mode entraînement
+// ---------------------------------------------------------------------------
+
+function trainingBox(raw, fighter) {
+  if (!raw || typeof raw !== 'object') return null;
+  const radius = num(raw.r, num(raw.radius, NaN));
+  if (Number.isFinite(radius) && radius > 0) {
+    const cx = num(raw.cx, num(raw.centerX, num(raw.x, num(fighter.x, 0))));
+    const cy = num(raw.cy, num(raw.centerY, num(raw.y, num(fighter.y, 0) - 48)));
+    return { x: cx - radius, y: cy - radius, w: radius * 2, h: radius * 2, circle: true };
+  }
+  const w = num(raw.w, num(raw.width, NaN));
+  const h = num(raw.h, num(raw.height, NaN));
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
+  // x/y désignent le coin supérieur gauche. cx/cy permettent au moteur de
+  // fournir une boîte centrée sans conversion préalable.
+  const x = Number.isFinite(raw.cx) ? raw.cx - w / 2 : num(raw.x, num(fighter.x, 0) - w / 2);
+  const y = Number.isFinite(raw.cy) ? raw.cy - h / 2 : num(raw.y, num(fighter.y, 0) - h);
+  return { x, y, w, h, circle: false };
+}
+
+function explicitHitboxes(f) {
+  const candidates = [];
+  const add = (value) => {
+    if (Array.isArray(value)) candidates.push(...value);
+    else if (value) candidates.push(value);
+  };
+  add(f.hitboxes);
+  add(f.hitbox);
+  add(f.attackBox);
+  if (f.attack && typeof f.attack === 'object') {
+    add(f.attack.hitboxes);
+    add(f.attack.hitbox);
+    add(f.attack.box);
+  }
+  return candidates.map((box) => trainingBox(box, f)).filter(Boolean);
+}
+
+function fallbackHitbox(f) {
+  const state = f.state || '';
+  const phase = typeof f.attackPhase === 'string' ? f.attackPhase.toLowerCase() : '';
+  const active = phase === 'active' ||
+    ((state === 'attack' || state === 'grab' || state === 'throw') &&
+      num(f.attackProgress, 0.4) >= 0.3 && num(f.attackProgress, 0.4) <= 0.62);
+  if (!active) return null;
+  const facing = f.facing < 0 ? -1 : 1;
+  const kind = String((f.attackAnim && (f.attackAnim.kind || f.attackAnim.type)) ||
+    f.attackAnim || '').toLowerCase();
+  const x = num(f.x, 0);
+  const y = num(f.y, 0);
+  if (state === 'grab') {
+    return { x: facing > 0 ? x + 18 : x - 78, y: y - 86, w: 60, h: 42, circle: false };
+  }
+  if (kind.includes('up')) return { x: x - 34, y: y - 132, w: 68, h: 62, circle: false };
+  if (kind.includes('down')) return { x: x - 42, y: y - 48, w: 84, h: 48, circle: false };
+  return {
+    x: facing > 0 ? x + 12 : x - 82,
+    y: y - 92,
+    w: 70,
+    h: 58,
+    circle: false,
+  };
+}
+
+function drawTrainingBox(ctx, box, stroke, fill, dashed = false) {
+  ctx.save();
+  ctx.strokeStyle = stroke;
+  ctx.fillStyle = fill;
+  ctx.lineWidth = 2;
+  if (dashed) ctx.setLineDash([7, 5]);
+  ctx.beginPath();
+  if (box.circle) {
+    ctx.ellipse(box.x + box.w / 2, box.y + box.h / 2, box.w / 2, box.h / 2, 0, 0, TAU);
+  } else {
+    ctx.rect(box.x, box.y, box.w, box.h);
+  }
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Croix de centre.
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  ctx.lineWidth = 1.4;
+  line(ctx, cx - 5, cy, cx + 5, cy);
+  line(ctx, cx, cy - 5, cx, cy + 5);
+  ctx.restore();
+}
+
+function drawVelocityVector(ctx, f, accent) {
+  const vx = num(f.vx, 0);
+  const vy = num(f.vy, 0);
+  const speed = Math.hypot(vx, vy);
+  const x = num(f.x, 0);
+  const y = num(f.y, 0) - 48;
+  ctx.save();
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(x, y, 3.2, 0, TAU);
+  ctx.fill();
+  if (speed >= 8) {
+    // Projection sur 0,12 s, plafonnée pour rester lisible à haute vitesse.
+    const scale = Math.min(0.12, 190 / speed);
+    const ex = x + vx * scale;
+    const ey = y + vy * scale;
+    const ux = vx / speed;
+    const uy = vy / speed;
+    ctx.strokeStyle = 'rgba(3,6,12,0.9)';
+    ctx.lineWidth = 6;
+    line(ctx, x, y, ex, ey);
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 3;
+    line(ctx, x, y, ex, ey);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.moveTo(ex + ux * 7, ey + uy * 7);
+    ctx.lineTo(ex - ux * 9 - uy * 6, ey - uy * 9 + ux * 6);
+    ctx.lineTo(ex - ux * 9 + uy * 6, ey - uy * 9 - ux * 6);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  return speed;
+}
+
+// Overlay d'entraînement, à dessiner après les combattants. options est
+// facultatif : par défaut hitboxes/hurtboxes, vecteurs et libellés sont
+// visibles. Clés acceptées : showHitboxes, showVelocity (ou showVectors),
+// showLabels (ou showText). Les hitboxes explicites du moteur ont priorité
+// (f.hitbox, f.hitboxes, f.attackBox, f.attack.hitbox) ; à défaut, une boîte
+// approximative n'est montrée que pendant la phase active d'une attaque.
+export function drawTrainingOverlay(ctx, fighters, options) {
+  if (!ctx || !fighters) return;
+  const opts = options && typeof options === 'object' ? options : {};
+  const showHitboxes = opts.showHitboxes !== false;
+  const showVelocity = opts.showVelocity !== false && opts.showVectors !== false;
+  const showLabels = opts.showLabels !== false && opts.showText !== false;
+  const list = Array.isArray(fighters) ? fighters : [fighters];
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  list.forEach((f, index) => {
+    if (!f || typeof f !== 'object') return;
+    const x = num(f.x, 0);
+    const y = num(f.y, 0);
+    const isP2 = f.label ? String(f.label).includes('2') : (f.playerIndex ?? index) === 1;
+    const accent = PLAYER_ACCENTS[isP2 ? 1 : 0];
+    const label = f.label || (isP2 ? 'J2' : 'J1');
+    const cols = colorsOf(f);
+
+    if (showHitboxes) {
+      // Hurtbox : dimensions moteur si fournies, sinon gabarit du stickman.
+      const hurtW = Math.max(8, num(f.hurtW, num(f.width, num(f.w, 48))));
+      const hurtH = Math.max(8, num(f.hurtH, num(f.height, num(f.h, 96))));
+      const hurt = trainingBox(
+        f.hurtbox || { x: x - hurtW / 2, y: y - hurtH, w: hurtW, h: hurtH }, f);
+      if (hurt) {
+        drawTrainingBox(ctx, hurt, 'rgba(52,211,153,0.95)', 'rgba(52,211,153,0.10)');
+      }
+      const boxes = explicitHitboxes(f);
+      const shown = boxes.length ? boxes : [fallbackHitbox(f)].filter(Boolean);
+      shown.forEach((box) => {
+        drawTrainingBox(ctx, box, 'rgba(248,113,113,0.98)', 'rgba(248,113,113,0.16)', !boxes.length);
+      });
+    }
+
+    const speed = showVelocity ? drawVelocityVector(ctx, f, accent) : Math.hypot(num(f.vx, 0), num(f.vy, 0));
+
+    if (showLabels) {
+      const percent = Math.round(num(f.percent, 0));
+      const state = String(f.state || 'idle');
+      const element = String(f.element || '').toUpperCase();
+      const phase = typeof f.attackPhase === 'string' && f.attackPhase
+        ? ` · ${f.attackPhase}` : '';
+      const title = `${label}${element ? ` ${element}` : ''} · ${percent}%`;
+      const detail = `${state}${phase} · v ${Math.round(speed)} px/s` +
+        (num(f.hitstun, 0) > 0 ? ` · hitstun ${num(f.hitstun, 0).toFixed(2)}s` : '');
+      const panelW = Math.max(132, title.length * 8.2, detail.length * 6.7);
+      const panelX = x - panelW / 2;
+      const panelY = y - 178;
+      ctx.save();
+      ctx.fillStyle = 'rgba(4,8,16,0.78)';
+      ctx.strokeStyle = rgba(cols.color, 0.72);
+      ctx.lineWidth = 1.4;
+      rr(ctx, panelX, panelY, panelW, 42, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 13px system-ui, sans-serif';
+      ctx.fillStyle = accent;
+      ctx.fillText(title, x, panelY + 13);
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(226,238,255,0.92)';
+      ctx.fillText(detail, x, panelY + 30);
+      ctx.restore();
+    }
+  });
   ctx.restore();
 }

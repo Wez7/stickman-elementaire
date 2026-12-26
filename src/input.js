@@ -4,7 +4,7 @@
 // Forme d'une entrée joueur :
 // {
 //   axisX: -1..1, axisY: -1..1,            // -1 gauche/haut, 1 droite/bas
-//   held:    { jump, attack, special, shield, dodge, ult, pause, confirm, back },
+//   held:    { jump, attack, special, shield, dodge, grab, ult, pause, confirm, back },
 //   pressed: { ...held, left, right, up, down }  // front montant uniquement
 // }
 //
@@ -14,7 +14,7 @@
 //   // puis lire input.players[0] / input.players[1]
 
 const ACTIONS = [
-  'jump', 'attack', 'special', 'shield', 'dodge', 'ult', 'pause', 'confirm', 'back',
+  'jump', 'attack', 'special', 'shield', 'dodge', 'grab', 'ult', 'pause', 'confirm', 'back',
 ];
 const DIRECTIONS = ['left', 'right', 'up', 'down'];
 
@@ -30,6 +30,7 @@ const KEYBOARD1 = {
   special: ['KeyG'],
   shield: ['KeyH'],
   dodge: ['KeyR'],
+  grab: ['KeyE'],
   ult: ['KeyT'],
   confirm: ['Enter'],
   back: ['Escape'],
@@ -54,6 +55,7 @@ const KEYBOARD2 = {
   special: ['Numpad2'],
   shield: ['Numpad3', 'PageDown'],
   dodge: ['Numpad0', 'Insert'],
+  grab: ['Numpad5'],
   ult: ['NumpadEnter', 'NumpadDecimal', 'Period', 'Delete'],
   confirm: ['NumpadEnter'],
   back: [],
@@ -72,13 +74,38 @@ const PAD_BUTTONS = {
   back: [1],
   attack: [2],      // X / Carré
   ult: [3],         // Y / Triangle
-  dodge: [4, 5],    // LB/RB, L1/R1
+  grab: [4],        // LB / L1
+  dodge: [5],       // RB / R1
   shield: [6, 7],   // LT/RT, L2/R2 (gâchettes analogiques)
   pause: [9],       // Start / Options
 };
 const PAD_DPAD = { up: 12, down: 13, left: 14, right: 15 };
 const TRIGGER_THRESHOLD = 0.3; // valeur analogique des gâchettes
 const DIRECTION_THRESHOLD = 0.5; // seuil d'axe pour pressed.left/right/up/down
+const DEADZONE_MIN = 0.08;
+const DEADZONE_MAX = 0.35;
+const INPUT_STORAGE_KEY = 'stickman-elementaire.input.v1';
+
+function validPlayerIndex(playerIndex) {
+  return playerIndex === 0 || playerIndex === 1;
+}
+
+function validButtonIndex(buttonIndex) {
+  return Number.isInteger(buttonIndex) && buttonIndex >= 0 && buttonIndex <= 31;
+}
+
+function sanitizeMapping(mapping) {
+  const clean = {};
+  if (!mapping || typeof mapping !== 'object') return clean;
+  for (const action of ACTIONS) {
+    if (validButtonIndex(mapping[action])) clean[action] = mapping[action];
+  }
+  return clean;
+}
+
+function defaultGamepadMapping() {
+  return Object.fromEntries(ACTIONS.map((action) => [action, PAD_BUTTONS[action][0]]));
+}
 
 function neutralInput() {
   const held = {};
@@ -115,9 +142,15 @@ function gamepadLabel(gp) {
 }
 
 export class InputManager {
-  // options.deadzone : zone morte radiale du stick gauche (défaut 0.18).
+  // options.deadzone : zone morte radiale initiale des sticks (défaut 0.18).
+  // options.storage : stockage type localStorage injectable (tests) ;
+  // sinon localStorage du navigateur s'il est accessible.
   constructor(options = {}) {
-    this.deadzone = clamp(finite(options.deadzone, 0.18), 0, 0.9);
+    this.deadzone = clamp(finite(options.deadzone, 0.18), DEADZONE_MIN, DEADZONE_MAX);
+    this._deadzones = [this.deadzone, this.deadzone];
+    this._gamepadMappings = [{}, {}]; // surcharges action -> index, par joueur
+    this._storage = options.storage !== undefined ? options.storage : null;
+    this._storageResolved = options.storage !== undefined;
 
     this.players = [neutralInput(), neutralInput()];
     this.gamepads = []; // [{ index, id, connected, mapping, assignedTo, label }]
@@ -141,6 +174,7 @@ export class InputManager {
     this._doc = (this._win && this._win.document
       && typeof this._win.document.addEventListener === 'function')
       ? this._win.document : null;
+    this._loadSettings();
 
     this.resetJoin();
 
@@ -208,6 +242,170 @@ export class InputManager {
     if (this._doc) this._doc.removeEventListener('visibilitychange', this._onVisibility);
     this._keys.clear();
     this._queuedPresses.clear();
+  }
+
+  // ---- Réglages manettes par joueur -------------------------------------
+
+  _getStorage() {
+    if (this._storageResolved) return this._storage;
+    this._storageResolved = true;
+    try {
+      this._storage = globalThis.localStorage || null;
+    } catch {
+      this._storage = null; // accès refusé (Node, cookies bloqués, iframe…)
+    }
+    return this._storage;
+  }
+
+  _loadSettings() {
+    const storage = this._getStorage();
+    if (!storage || typeof storage.getItem !== 'function') return;
+    try {
+      const raw = storage.getItem(INPUT_STORAGE_KEY);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (!data || typeof data !== 'object') return;
+      if (Array.isArray(data.mappings)) {
+        this._gamepadMappings = [
+          sanitizeMapping(data.mappings[0]),
+          sanitizeMapping(data.mappings[1]),
+        ];
+      }
+      if (Array.isArray(data.deadzones)) {
+        this._deadzones = [0, 1].map((playerIndex) => clamp(
+          finite(data.deadzones[playerIndex], this.deadzone),
+          DEADZONE_MIN,
+          DEADZONE_MAX,
+        ));
+      }
+    } catch {
+      // Réglages illisibles ou stockage inaccessible : valeurs par défaut.
+    }
+  }
+
+  _saveSettings() {
+    const storage = this._getStorage();
+    if (!storage || typeof storage.setItem !== 'function') return;
+    try {
+      storage.setItem(INPUT_STORAGE_KEY, JSON.stringify({
+        mappings: this._gamepadMappings,
+        deadzones: this._deadzones,
+      }));
+    } catch {
+      // Quota / accès refusé : le réglage reste actif pour la session.
+    }
+  }
+
+  // Mapping effectif action -> index de bouton (copie). Sans surcharge,
+  // l'index principal par défaut est renvoyé ; le moteur continue
+  // d'accepter les boutons secondaires par défaut (ex. bouclier LT et RT)
+  // tant que l'action n'a pas été remappée.
+  getGamepadMapping(playerIndex) {
+    if (!validPlayerIndex(playerIndex)) return null;
+    return { ...defaultGamepadMapping(), ...this._gamepadMappings[playerIndex] };
+  }
+
+  // Fusionne les surcharges valides (action connue, index entier 0–31).
+  // Une action remappée ne répond plus qu'au bouton choisi. Renvoie le
+  // mapping effectif, ou null si le joueur est invalide.
+  setGamepadMapping(playerIndex, mapping) {
+    if (!validPlayerIndex(playerIndex)) return null;
+    this._gamepadMappings[playerIndex] = {
+      ...this._gamepadMappings[playerIndex],
+      ...sanitizeMapping(mapping),
+    };
+    this._saveSettings();
+    return this.getGamepadMapping(playerIndex);
+  }
+
+  resetGamepadMapping(playerIndex) {
+    if (!validPlayerIndex(playerIndex)) return null;
+    this._gamepadMappings[playerIndex] = {};
+    this._saveSettings();
+    return this.getGamepadMapping(playerIndex);
+  }
+
+  getDeadzone(playerIndex) {
+    return validPlayerIndex(playerIndex) ? this._deadzones[playerIndex] : null;
+  }
+
+  // Zone morte radiale du stick, bornée à 0,08–0,35. Renvoie la valeur
+  // appliquée, ou null si le joueur est invalide.
+  setDeadzone(playerIndex, value) {
+    if (!validPlayerIndex(playerIndex)) return null;
+    this._deadzones[playerIndex] = clamp(
+      finite(value, this._deadzones[playerIndex]),
+      DEADZONE_MIN,
+      DEADZONE_MAX,
+    );
+    this._saveSettings();
+    return this._deadzones[playerIndex];
+  }
+
+  // État brut de la manette attribuée au joueur, pour un écran de
+  // calibration : axes non filtrés, boutons pressés, zone morte et mapping.
+  getCalibrationState(playerIndex) {
+    if (!validPlayerIndex(playerIndex)) return null;
+    const base = {
+      playerIndex,
+      connected: false,
+      gamepadIndex: null,
+      id: null,
+      label: null,
+      axes: [],
+      rawAxes: [],
+      axisX: 0,
+      axisY: 0,
+      deadzone: this._deadzones[playerIndex],
+      buttons: [],
+      pressedButtons: [],
+      mapping: this.getGamepadMapping(playerIndex),
+    };
+    const join = this.joinState[playerIndex];
+    if (!join || join.source !== 'gamepad') return base;
+    const pads = this._connectedGamepads();
+    this._reconcileAssignments(pads);
+    const gp = pads.find((g) => g.index === join.gamepadIndex);
+    if (!gp) return base;
+
+    const axes = Array.isArray(gp.axes)
+      ? gp.axes.map((axis) => clamp(finite(axis), -1, 1))
+      : [];
+    const buttons = Array.isArray(gp.buttons)
+      ? gp.buttons.map((button, index) => {
+        const value = clamp(finite(button && button.value), 0, 1);
+        return {
+          index,
+          pressed: !!(button && button.pressed === true) || value > TRIGGER_THRESHOLD,
+          value,
+        };
+      })
+      : [];
+    const [axisX, axisY] = this._applyDeadzone(
+      axes[0] || 0,
+      axes[1] || 0,
+      this._deadzones[playerIndex],
+    );
+    return {
+      ...base,
+      connected: true,
+      gamepadIndex: gp.index,
+      id: gp.id || null,
+      label: gamepadLabel(gp),
+      axes,
+      rawAxes: [...axes],
+      axisX,
+      axisY,
+      buttons,
+      pressedButtons: buttons.filter((b) => b.pressed).map((b) => b.index),
+    };
+  }
+
+  _applyDeadzone(ax, ay, deadzone) {
+    const magnitude = Math.hypot(ax, ay);
+    if (magnitude <= deadzone) return [0, 0];
+    const scaled = Math.min(1, (magnitude - deadzone) / (1 - deadzone)) / magnitude;
+    return [ax * scaled, ay * scaled];
   }
 
   _notifyDisconnect(playerIndex, gamepad) {
@@ -400,7 +598,10 @@ export class InputManager {
     sources.set('keyboard1', this._keyboardInput(KEYBOARD1, queued));
     sources.set('keyboard2', this._keyboardInput(KEYBOARD2, queued));
     for (const gp of pads) {
-      const input = this._gamepadInput(gp);
+      const playerIndex = this.joinState.findIndex(
+        (j) => j.source === 'gamepad' && j.gamepadIndex === gp.index,
+      );
+      const input = this._gamepadInput(gp, playerIndex === -1 ? null : playerIndex);
       // Manette qui vient d'apparaître (branchement/reconnexion) : amorcer
       // l'état précédent avec l'état courant, sinon un bouton déjà tenu
       // (celui qui a réveillé la manette) déclenche attaque/pause fantôme.
@@ -470,7 +671,7 @@ export class InputManager {
     return input;
   }
 
-  _gamepadInput(gp) {
+  _gamepadInput(gp, playerIndex = null) {
     const input = neutralInput();
     const buttonDown = (i) => {
       const b = gp.buttons && gp.buttons[i];
@@ -491,17 +692,14 @@ export class InputManager {
     // Stick gauche avec zone morte radiale, amplitude rééchelonnée.
     // finite() : un axe NaN (manette exotique, déconnexion en cours)
     // donnerait axisX NaN et casserait la physique du combattant.
-    let ax = clamp(finite(gp.axes && gp.axes[0]), -1, 1);
-    let ay = clamp(finite(gp.axes && gp.axes[1]), -1, 1);
-    const magnitude = Math.hypot(ax, ay);
-    if (magnitude <= this.deadzone) {
-      ax = 0;
-      ay = 0;
-    } else {
-      const scaled = Math.min(1, (magnitude - this.deadzone) / (1 - this.deadzone)) / magnitude;
-      ax *= scaled;
-      ay *= scaled;
-    }
+    const deadzone = validPlayerIndex(playerIndex)
+      ? this._deadzones[playerIndex]
+      : this.deadzone;
+    let [ax, ay] = this._applyDeadzone(
+      clamp(finite(gp.axes && gp.axes[0]), -1, 1),
+      clamp(finite(gp.axes && gp.axes[1]), -1, 1),
+      deadzone,
+    );
 
     // Croix directionnelle : prioritaire sur le stick, valeur pleine.
     const dpad = {
@@ -515,8 +713,12 @@ export class InputManager {
 
     input.axisX = clamp(ax, -1, 1);
     input.axisY = clamp(ay, -1, 1);
+    const overrides = validPlayerIndex(playerIndex)
+      ? this._gamepadMappings[playerIndex]
+      : {};
     for (const a of ACTIONS) {
-      input.held[a] = PAD_BUTTONS[a].some(buttonDown);
+      const buttons = validButtonIndex(overrides[a]) ? [overrides[a]] : PAD_BUTTONS[a];
+      input.held[a] = buttons.some(buttonDown);
     }
     // Directions du stick avec hystérésis : un stick tenu près du seuil
     // (ou qui dérive) ne doit pas produire une rafale de pressed.

@@ -2,8 +2,11 @@
 // Assemble elements.js, input.js, render.js, audio.js. Simulation 60 Hz à pas fixe.
 import { ELEMENTS, ELEMENT_ORDER } from './elements.js';
 import { InputManager } from './input.js';
-import { Particles, drawArena, drawStickman, drawProjectile, drawEffect } from './render.js';
+import { Particles, drawArena, drawStickman, drawProjectile, drawEffect, drawTrainingOverlay } from './render.js';
 import { SoundEngine } from './audio.js';
+import { MatchJournal } from './journal.js';
+import { resolveInteraction } from './interactions.js';
+import { PerfMonitor } from './perf.js';
 
 const W = 1280, H = 720, STEP = 1 / 60;
 const GRAVITY = 1750, MAX_FALL = 920;
@@ -22,10 +25,35 @@ const $ = (id) => document.getElementById(id);
 const screens = {
   menu: $('screen-menu'), controls: $('screen-controls'), join: $('screen-join'),
   select: $('screen-select'), pause: $('screen-pause'), result: $('screen-result'),
+  training: $('screen-training'), stats: $('screen-stats'), gamepads: $('screen-gamepads'),
+  settings: $('screen-settings'), tournament: $('screen-tournament'),
 };
 const input = new InputManager();
 const sound = new SoundEngine();
 const particles = new Particles(700);
+const journal = new MatchJournal();
+const perf = new PerfMonitor();
+
+// ---------- Réglages de match persistés ----------
+const SETTINGS_KEY = 'stickman-elementaire:settings:v1';
+const TIME_OPTIONS = [60, 120, 180, 300, 420, 600, 0]; // 0 = temps infini
+const settings = { stocks: 3, time: 300, ults: true, interactions: true, perfOverlay: false };
+function loadSettings() {
+  try {
+    const raw = globalThis.localStorage?.getItem(SETTINGS_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (Number.isInteger(data.stocks)) settings.stocks = Math.min(5, Math.max(1, data.stocks));
+    if (TIME_OPTIONS.includes(data.time)) settings.time = data.time;
+    for (const k of ['ults', 'interactions', 'perfOverlay']) {
+      if (typeof data[k] === 'boolean') settings[k] = data[k];
+    }
+  } catch { /* stockage inaccessible : valeurs par défaut */ }
+}
+function saveSettings() {
+  try { globalThis.localStorage?.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* session seulement */ }
+}
+loadSettings();
 
 const game = {
   screen: 'menu', time: 0, shake: 0, hitstop: 0, slowmo: 0,
@@ -33,6 +61,11 @@ const game = {
   fighters: [], projectiles: [], effects: [], timer: 300, countdown: 0,
   winner: null, stats: null, cam: { x: 0, y: -90, scale: 0.92 },
   suddenDeath: false, matchOver: false,
+  mode: 'match', // 'match' | 'training' | 'tournament'
+  matchElapsed: 0,
+  training: { playerElement: 'feu', dummyElement: 'glace', dummyMode: 'idle', percent: 0, showHitboxes: true },
+  tournament: null,
+  names: ['Joueur 1', 'Joueur 2'],
 };
 
 function show(name) {
@@ -47,6 +80,35 @@ function announce(text, ms = 700) {
   el.classList.remove('hidden');
   clearTimeout(announce._t);
   announce._t = setTimeout(() => el.classList.add('hidden'), ms);
+}
+// Message bref d'interaction élémentaire (« Vapeur », « Conduction »…) :
+// l'animation CSS dure 1,1 s, on la relance en réassignant la classe.
+function showInteractionMsg(name) {
+  const el = $('interaction-msg');
+  if (!el) return;
+  el.textContent = name.toUpperCase();
+  el.classList.remove('hidden');
+  el.className = 'panel-interaction';
+  void el.offsetWidth; // reflow : relance l'animation
+  clearTimeout(showInteractionMsg._t);
+  showInteractionMsg._t = setTimeout(() => el.classList.add('hidden'), 1150);
+}
+// Petits helpers DOM pour les écrans injectés (classes de styles.css).
+function mkEl(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function mkButton(label, onClick, className) {
+  const b = mkEl('button', className || '', label);
+  b.addEventListener('click', () => { unlockAudio(); b.blur?.(); onClick(); });
+  return b;
+}
+function panelHeader(screenEl, title, subtitle) {
+  screenEl.innerHTML = '';
+  screenEl.appendChild(mkEl('h2', 'panel-title', title));
+  if (subtitle) screenEl.appendChild(mkEl('p', 'panel-subtitle', subtitle));
 }
 function unlockAudio() { sound.unlock(); }
 addEventListener('pointerdown', unlockAudio);
@@ -112,8 +174,9 @@ function makeFighter(playerIndex, elementKey) {
     playerIndex, element: elementKey, color: e.color, color2: e.color2, glow: e.glow,
     x: playerIndex === 0 ? -190 : 190, y: -2, vx: 0, vy: 0,
     facing: playerIndex === 0 ? 1 : -1,
-    percent: 0, stocks: 3, onGround: true, jumpsLeft: 1, airDodgeLeft: 1, recoveryLeft: 1,
+    percent: 0, stocks: settings.stocks, onGround: true, jumpsLeft: 1, airDodgeLeft: 1, recoveryLeft: 1,
     state: 'idle', stateTime: 0, attackAnim: null,
+    diAngle: 0, diTime: 0, grabbedBy: null, hitbox: null,
     hitstun: 0, stun: 0, frozen: 0, freezeImmune: 0, slow: 0, slowFactor: 1,
     burn: 0, burnDps: 0, invuln: 0, shieldHp: 60, shielding: false, shieldStun: 0, shieldRegenDelay: 0,
     dodgeTime: 0, dodgeCooldown: 0, attack: null, cooldowns: { attack: 0, special: 0 },
@@ -127,25 +190,51 @@ function makeFighter(playerIndex, elementKey) {
 function startMatch() {
   game.fighters = [makeFighter(0, game.choices[0]), makeFighter(1, game.choices[1])];
   game.projectiles = []; game.effects = []; particles.clear();
-  game.timer = 300; game.winner = null; game.countdown = 3.2; game.hitstop = 0; game.shake = 0;
+  game.timer = settings.time; game.winner = null; game.countdown = 3.2; game.hitstop = 0; game.shake = 0;
   game.slowmo = 0; game.suddenDeath = false; game.matchOver = false;
+  game.matchElapsed = 0;
   game.cam = { x: 0, y: -90, scale: 0.92 };
   clearTimeout(announce._t); $('announce').classList.add('hidden');
+  // Journal : l'entraînement ne compte pas dans les statistiques.
+  journal.cancelMatch();
+  if (game.mode !== 'training') {
+    journal.startMatch({
+      elements: [...game.choices],
+      settings: { stocks: settings.stocks, time: settings.time, ults: settings.ults,
+        interactions: settings.interactions, mode: game.mode },
+    });
+  }
   show('fight');
   sound.startMusic();
   updateHud();
+}
+// Un ultime est journalisé une seule fois, à sa fin ou à la fin du match,
+// avec hit=true s'il a touché au moins une fois.
+function flushUltJournal(f) {
+  if (f._ultJournal) {
+    journal.recordUlt({ player: f.playerIndex, hit: f._ultJournal.hit });
+    f._ultJournal = null;
+  }
 }
 function endMatch(winnerIndex, reason) {
   game.winner = winnerIndex;
   sound.stopMusic();
   const [a, b] = game.fighters;
   const w = game.fighters[winnerIndex];
-  $('result-title').textContent = `Joueur ${winnerIndex + 1} gagne`;
+  for (const f of game.fighters) flushUltJournal(f);
+  if (game.mode !== 'training') {
+    journal.endMatch({ winner: winnerIndex, duration: game.matchElapsed });
+  }
+  $('result-title').textContent = `${game.names[winnerIndex]} gagne`;
   $('result-title').style.color = ELEMENTS[w.element].color;
   $('result-detail').innerHTML =
-    `${ELEMENTS[a.element].name} contre ${ELEMENTS[b.element].name} — ${reason}<br>` +
+    `${game.names[0]} (${ELEMENTS[a.element].name}) contre ${game.names[1]} (${ELEMENTS[b.element].name}) — ${reason}<br>` +
     `J1 : ${a.stats.kos} éjection(s), ${Math.round(a.stats.dealt)} % infligés · ` +
     `J2 : ${b.stats.kos} éjection(s), ${Math.round(b.stats.dealt)} % infligés`;
+  // En tournoi, pas de revanche : on passe au tableau.
+  $('btn-rematch').classList.toggle('hidden', game.mode === 'tournament');
+  $('btn-change').classList.toggle('hidden', game.mode === 'tournament');
+  bracketBtn.classList.toggle('hidden', game.mode !== 'tournament');
   show('result');
 }
 
@@ -155,9 +244,24 @@ const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h 
 const hurtbox = (f) => ({ x: f.x - 17, y: f.y - 92, w: 34, h: 92 });
 
 function applyHit(attacker, target, hit) {
-  // hit : {damage, knockback, angle, dir, burn, slow, stun, freeze, pushOnly}
+  // hit : {damage, knockback, angle, dir, burn, slow, stun, freeze, pushOnly,
+  //        move, ult, elemental}
   if (target.dead || target.invuln > 0) return false;
   if (target.dodgeTime > 0.067 && target.dodgeTime < 0.25) return false; // frames invulnérables
+  // Interaction de statut : une attaque eau/glace éteint la brûlure (vapeur/fonte).
+  if (settings.interactions && hit.elemental && target.burn > 0
+      && (attacker.element === 'eau' || attacker.element === 'glace')) {
+    const fx = resolveInteraction({
+      attackerElement: attacker.element, defenderElement: 'feu',
+      moveKind: hit.moveKind || 'zone',
+      targetState: { kind: 'fighter', burning: true }, enabled: true,
+    });
+    if (fx?.removeStatus === 'burn') {
+      target.burn = 0; target.burnDps = 0;
+      showInteractionMsg(fx.message);
+      particles.burst(target.x, target.y - 56, '#e2e8f0', 16, 220);
+    }
+  }
   const el = ELEMENTS[target.element];
   if (target.shielding && target.shieldHp > 0 && target.onGround) {
     target.shieldHp -= hit.damage * 1.15 + 2;
@@ -182,6 +286,18 @@ function applyHit(attacker, target, hit) {
   if (attacker !== target) {
     attacker.stats.dealt += hit.damage;
     if (attacker.ulting <= 0) attacker.ultGauge = clamp(attacker.ultGauge + hit.damage * 0.9, 0, ULT_MAX);
+    if (game.mode !== 'training') {
+      journal.recordHit({ attacker: attacker.playerIndex, damage: hit.damage, move: hit.move || 'coup' });
+    }
+    if (hit.ult && attacker._ultJournal) attacker._ultJournal.hit = true;
+  }
+  // Un coup reçu pendant un attrapage libère le saisi.
+  if (target.attack?.kind === 'grab' && target.attack.grabbedFoe) {
+    target.attack.grabbedFoe.grabbedBy = null;
+    target.attack.grabbedFoe = null;
+  }
+  if (target.grabbedBy !== null && attacker.playerIndex !== target.grabbedBy) {
+    target.grabbedBy = null;
   }
   if (target.ulting <= 0) target.ultGauge = clamp(target.ultGauge + hit.damage * 0.55, 0, ULT_MAX);
   const base = hit.knockback * 0.75;
@@ -196,6 +312,9 @@ function applyHit(attacker, target, hit) {
   target.vy = -Math.sin(ang) * V;
   if (hit.pushOnly) { target.vy = Math.min(target.vy, -60); }
   target.hitstun = clamp(5 + V / 30, 10, 50) / 60;
+  // Indicateur de DI : angle monde corrigé (y vers le bas) + temps d'affichage.
+  target.diAngle = Math.atan2(target.vy, target.vx);
+  target.diTime = 0.45;
   target.onGround = false;
   target.recoveryLeft = 1; // un coup reçu rend le spécial haut, sinon éjection = mort certaine
   target.state = 'hurt'; target.stateTime = 0;
@@ -247,9 +366,12 @@ const COMMON = {
 // Buffer d'entrées 0,12 s : une pression pendant la recovery, le hitstop
 // ou un hitstun court n'est plus perdue, elle part dès que possible.
 // La direction au moment de la pression est conservée.
+// Attrapage anti-bouclier : portée ~46 px, startup 0,22 s, projection
+// 6 % à 45°, whiff punissable 0,5 s. Traverse le bouclier.
+const GRAB = { damage: 6, knockback: 430, angle: 45, startup: 0.22, active: 0.10, recovery: 0.5, range: 46 };
 const BUFFER_TIME = 0.12;
 function captureBuffers(f, inp) {
-  for (const action of ['attack', 'special', 'dodge']) {
+  for (const action of ['attack', 'special', 'dodge', 'grab']) {
     if (inp.pressed[action]) {
       f.inputBuffer[action] = { t: BUFFER_TIME, axisX: inp.axisX, axisY: inp.axisY, seq: ++f.bufferSeq };
       // Presser pendant un jab met le coup suivant en file, même si la
@@ -268,6 +390,17 @@ function captureBuffers(f, inp) {
 function bufferedInp(f, action, inp) {
   const b = f.inputBuffer[action];
   return { axisX: b.axisX, axisY: b.axisY, held: inp.held, pressed: {} };
+}
+function startGrab(f, inp) {
+  if (!f.onGround) return false;
+  if (Math.abs(inp.axisX) > 0.4) f.facing = Math.sign(inp.axisX);
+  f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
+  f.attack = { kind: 'grab', def: GRAB, key: 'grab', t: 0, hitDone: false, grabbedFoe: null, holdT: 0 };
+  f.state = 'grab'; f.stateTime = 0; f.attackAnim = 'grab';
+  f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0;
+  f.cooldowns.attack = GRAB.startup + GRAB.active + GRAB.recovery;
+  sound.play('swing');
+  return true;
 }
 function startCommonAttack(f, inp) {
   f.comboQueued = false;
@@ -322,17 +455,19 @@ function startSpecial(f, inp) {
 function spawnSpecial(f, def, dirKey) {
   sound.play(ELEMENT_SOUND[f.element] || 'projectile');
   const foe = game.fighters[1 - f.playerIndex];
-  const base = { owner: f.playerIndex, element: f.element, color: f.color, color2: f.color2, glow: f.glow, def, hitDone: false, age: 0 };
+  const base = { owner: f.playerIndex, element: f.element, color: f.color, color2: f.color2, glow: f.glow, def, hitDone: false, age: 0, damageMul: 1, damageBonus: 0 };
   switch (def.kind) {
     case 'projectile':
-      game.projectiles.push({ ...base, x: f.x + f.facing * 30, y: f.y - 58,
+      // Naissance rapprochée (18 px) + collision balayée : un spécial à bout
+      // portant ne naît plus derrière la cible sans effet.
+      game.projectiles.push({ ...base, x: f.x + f.facing * 18, y: f.y - 58,
         vx: Math.cos((def.launchAngle || 0) * Math.PI / 180) * def.speed * f.facing,
         vy: -Math.sin((def.launchAngle || 0) * Math.PI / 180) * def.speed,
         gravity: def.gravity || 0, radius: def.radius || 15, life: def.life || 1 });
       break;
     case 'wave':
       game.effects.push({ ...base, type: dirKey === 'neutral' && f.element === 'eau' ? 'beam' : 'wave',
-        x: f.x + f.facing * 40, y: f.y, vx: (def.speed || 400) * f.facing, facing: f.facing,
+        x: f.x + f.facing * 16, y: f.y, vx: (def.speed || 400) * f.facing, facing: f.facing,
         w: def.width || 80, h: def.height || 70, life: def.life || def.duration || 0.8, tick: 0 });
       break;
     case 'dash':
@@ -386,9 +521,10 @@ function spawnSpecial(f, def, dirKey) {
   void foe;
 }
 function startUlt(f) {
-  if (f.ultGauge < ULT_MAX || f.ulting > 0) return;
+  if (!settings.ults || f.ultGauge < ULT_MAX || f.ulting > 0) return;
   const def = ELEMENTS[f.element].ult;
   f.ultGauge = 0; f.ulting = def.duration + def.startup;
+  f._ultJournal = { hit: false };
   f.state = 'ult'; f.stateTime = 0;
   announce(def.name.toUpperCase(), 800);
   sound.play('ult'); game.shake = Math.max(game.shake, 7);
@@ -399,7 +535,7 @@ function startUlt(f) {
   updateHud();
 }
 function spawnUlt(f, def) {
-  const base = { owner: f.playerIndex, element: f.element, color: f.color, color2: f.color2, glow: f.glow, def, age: 0, hitDone: false };
+  const base = { owner: f.playerIndex, element: f.element, color: f.color, color2: f.color2, glow: f.glow, def, age: 0, hitDone: false, damageMul: 1, damageBonus: 0, ult: true };
   const foe = game.fighters[1 - f.playerIndex];
   switch (def.pattern) {
     case 'meteors': case 'boulders':
@@ -422,8 +558,14 @@ function spawnUlt(f, def) {
   updateHud();
 }
 
+// Plateformes dynamiques : mur de glace (interaction gel de vague).
+function allPlatforms() {
+  const walls = game.effects.filter(e => e.iceWall && e.life > 0)
+    .map(e => ({ x: e.x - e.w / 2, y: e.y - e.h, w: e.w, iceWall: true }));
+  return walls.length ? [...PLATFORMS, ...walls] : PLATFORMS;
+}
 function platformUnder(f, prevY) {
-  for (const p of PLATFORMS) {
+  for (const p of allPlatforms()) {
     if (f.x < p.x - 8 || f.x > p.x + p.w + 8) continue;
     if (prevY <= p.y + 1 && f.y >= p.y) {
       if (!p.main && f.dropThrough > 0) continue;
@@ -434,7 +576,7 @@ function platformUnder(f, prevY) {
 }
 function groundAt(x, y) {
   let best = null;
-  for (const p of PLATFORMS) {
+  for (const p of allPlatforms()) {
     if (x >= p.x && x <= p.x + p.w && p.y >= y - 4 && (best === null || p.y < best)) best = p.y;
   }
   return best;
@@ -444,9 +586,10 @@ function updateFighter(f, inp, dt) {
   const foe = game.fighters[1 - f.playerIndex];
   f._diAxis = inp.axisX;
   f.stateTime += dt;
-  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', 'ulting']) {
+  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', 'ulting', 'diTime']) {
     if (f[k] > 0) f[k] = Math.max(0, f[k] - dt);
   }
+  if (f.ulting <= 0 && !f._ultPending) flushUltJournal(f);
   f.cooldowns.attack = Math.max(0, f.cooldowns.attack - dt);
   f.cooldowns.special = Math.max(0, f.cooldowns.special - dt);
   if (f.burn > 0) { f.percent += f.burnDps * dt; if (Math.random() < 0.35) particles.spawn(f.x, f.y - 60, { count: 1, color: '#fb923c', speed: 60, life: 0.4, size: 5 }); }
@@ -462,9 +605,24 @@ function updateFighter(f, inp, dt) {
       f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; f.dropThrough = 0;
       f.attack = null; f.attackAnim = null; f.attackProgress = 0; f.attackPhase = null; f.charge = 0;
       f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false; f.inputBuffer = {}; f.jumpBuffer = 0;
+      f.diTime = 0; f.grabbedBy = null; f.hitbox = null;
+      if (game.mode === 'training' && f.playerIndex === 1) f.percent = game.training.percent;
       f.invuln = 2; f.shieldHp = 60; f.state = 'fall'; updateHud();
     }
     return;
+  }
+  // Saisi par un attrapage : épinglé devant l'attrapeur, aucune action.
+  if (f.grabbedBy !== null) {
+    const grabber = game.fighters[f.grabbedBy];
+    if (!grabber || grabber.dead || grabber.attack?.kind !== 'grab') {
+      f.grabbedBy = null;
+    } else {
+      f.x = grabber.x + grabber.facing * 38;
+      f.y = grabber.y; f.vx = 0; f.vy = 0; f.onGround = true;
+      f.facing = -grabber.facing;
+      f.state = 'grabbed'; f.shielding = false;
+      return;
+    }
   }
   // Décroissance du buffer, de la fenêtre de combo et du signal d'atterrissage.
   for (const action of Object.keys(f.inputBuffer)) {
@@ -498,7 +656,7 @@ function updateFighter(f, inp, dt) {
     const at = f.attack; at.t += dt;
     const def = at.def;
     const startup = def.startup ?? 0.1, active = def.active ?? def.duration ?? 0.12;
-    const total = startup + active + (def.recovery ?? 0.25);
+    const total = at.totalOverride ?? (startup + active + (def.recovery ?? 0.25));
     f.attackProgress = clamp(at.t / total, 0, 1);
     f.attackPhase = at.t < startup ? 'startup' : at.t <= startup + active ? 'active' : 'recovery';
     f.charge = at.kind === 'special' && at.t < startup ? clamp(at.t / startup, 0, 1) : 0;
@@ -516,7 +674,35 @@ function updateFighter(f, inp, dt) {
     }
     if (at.kind === 'special' && !at.spawned && at.t >= startup) { at.spawned = true; spawnSpecial(f, def, at.dirKey); }
     const inActive = at.t >= startup && at.t <= startup + active;
-    if (inActive && !at.hitDone) {
+    // Attrapage : saisie (traverse le bouclier), maintien bref, projection.
+    if (at.kind === 'grab') {
+      f.hitbox = inActive && !at.grabbedFoe
+        ? { x: f.facing > 0 ? f.x + 14 : f.x - 14 - GRAB.range, y: f.y - 88, w: GRAB.range, h: 56 }
+        : null;
+      if (inActive && !at.grabbedFoe && !foe.dead && foe.invuln <= 0
+          && !(foe.dodgeTime > 0.067 && foe.dodgeTime < 0.25)
+          && overlap(f.hitbox, hurtbox(foe))) {
+        at.grabbedFoe = foe; at.holdT = 0.18; at.hitDone = true;
+        foe.grabbedBy = f.playerIndex;
+        foe.shielding = false; foe.attack = null; foe.attackAnim = null;
+        foe.state = 'grabbed'; foe.stateTime = 0;
+        foe.x = f.x + f.facing * 38; foe.y = f.y; foe.vx = 0; foe.vy = 0;
+        sound.play('hit');
+        particles.burst(foe.x, foe.y - 52, f.color, 10, 240);
+      } else if (at.grabbedFoe) {
+        at.holdT -= dt;
+        foe.x = f.x + f.facing * 38; foe.y = f.y; foe.vx = 0; foe.vy = 0;
+        if (at.holdT <= 0) {
+          const victim = at.grabbedFoe;
+          at.grabbedFoe = null; victim.grabbedBy = null;
+          f.state = 'throw'; f.attackAnim = 'throw'; f.stateTime = 0;
+          at.totalOverride = at.t + 0.3;
+          applyHit(f, victim, { damage: GRAB.damage, knockback: GRAB.knockback,
+            angle: GRAB.angle, dir: f.facing, move: 'Projection' });
+        }
+      }
+    }
+    if (inActive && !at.hitDone && at.kind !== 'grab') {
       let box = null;
       if (at.kind === 'common') {
         const [bx, by, bw, bh] = def.box;
@@ -524,8 +710,23 @@ function updateFighter(f, inp, dt) {
       } else if (at.dashHit) {
         box = { x: f.x - 30, y: f.y - 92, w: 60, h: 92 };
       }
+      f.hitbox = box;
+      // Mur de glace destructible en 2 coups.
+      if (box && !at.wallHitDone) {
+        const wall = game.effects.find(e => e.iceWall && e.life > 0
+          && overlap(box, { x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h }));
+        if (wall) {
+          at.wallHitDone = true;
+          wall.hp -= 1;
+          particles.burst(wall.x, wall.y - wall.h / 2, '#bae6fd', 14, 300);
+          sound.play('hit');
+          if (wall.hp <= 0) wall.life = 0;
+        }
+      }
       if (box && overlap(box, hurtbox(foe))) {
-        if (applyHit(f, foe, { damage: def.damage, knockback: def.knockback, angle: def.angle, dir: f.facing, burn: def.burn, slow: def.slow, stun: def.stun })) {
+        if (applyHit(f, foe, { damage: def.damage, knockback: def.knockback, angle: def.angle, dir: f.facing, burn: def.burn, slow: def.slow, stun: def.stun,
+            move: at.kind === 'special' ? def.name : (at.key === 'jab' ? `Jab ${at.comboStep + 1}` : at.key),
+            elemental: at.kind === 'special', moveKind: def.kind })) {
           at.hitDone = true;
           // pierce: false (Glissade gelée) : le dash s'arrête sur l'impact.
           // pierce: true (Feu, Foudre) : il traverse.
@@ -544,11 +745,13 @@ function updateFighter(f, inp, dt) {
         }
       }
     }
+    if (!inActive) f.hitbox = null;
     if (at.t >= total) {
-      f.attack = null; f.attackAnim = null;
+      if (at.grabbedFoe) { at.grabbedFoe.grabbedBy = null; at.grabbedFoe = null; }
+      f.attack = null; f.attackAnim = null; f.hitbox = null;
       f.attackProgress = 0; f.attackPhase = null; f.charge = 0;
     }
-  }
+  } else f.hitbox = null;
 
   // Esquive
   if (f.dodgeTime > 0) {
@@ -561,7 +764,7 @@ function updateFighter(f, inp, dt) {
   if (canAct) {
     // Action bufferisée la plus récente d'abord ; si son cooldown court encore,
     // elle reste en buffer jusqu'à expiration (0,12 s) au lieu d'être perdue.
-    const queued = ['attack', 'special', 'dodge']
+    const queued = ['attack', 'special', 'dodge', 'grab']
       .filter(a => f.inputBuffer[a])
       .sort((a, b) => f.inputBuffer[b].seq - f.inputBuffer[a].seq);
     let acted = false;
@@ -579,6 +782,8 @@ function updateFighter(f, inp, dt) {
       } else if (action === 'attack' && f.cooldowns.attack <= 0) {
         startCommonAttack(f, binp);
         delete f.inputBuffer.attack; acted = true;
+      } else if (action === 'grab' && f.cooldowns.attack <= 0) {
+        if (startGrab(f, binp)) { delete f.inputBuffer.grab; acted = true; }
       } else if (action === 'dodge' && f.dodgeCooldown <= 0 && (f.onGround || f.airDodgeLeft > 0)) {
         delete f.inputBuffer.dodge;
         f.dodgeTime = 0.0001; f.dodgeCooldown = 0.75;
@@ -593,13 +798,14 @@ function updateFighter(f, inp, dt) {
     }
     if (!acted && inp.held.shield && f.onGround && f.shieldHp > 0) {
       f.shielding = true; f.state = 'shield';
+      if (game.mode !== 'training') journal.recordShieldTime(f.playerIndex, dt);
       f.shieldHp -= 11 * dt; f.shieldRegenDelay = 1;
       if (f.shieldHp <= 0) { f.shieldHp = 0; f.shielding = false; f.stun = 2.2; announce('BOUCLIER BRISÉ', 650); }
     }
   }
   if (canAct && !f.attack && !f.shielding && f.jumpBuffer > 0) {
     if (f.onGround || f.coyote > 0) {
-      const standing = PLATFORMS.find(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8);
+      const standing = allPlatforms().find(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8);
       if (f.jumpAxisY > 0.6 && standing && !standing.main && f.onGround) { f.dropThrough = 0.22; f.onGround = false; f.y += 4; }
       else { f.vy = -el.physics.jumpVel; f.onGround = false; f.coyote = 0; sound.play('jump'); }
       f.jumpBuffer = 0;
@@ -677,7 +883,7 @@ function updateFighter(f, inp, dt) {
     if (landedSpeed > 520) sound.play('land');
   }
   if (f.onGround) {
-    const supported = PLATFORMS.some(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8 && !(f.dropThrough > 0 && !p.main));
+    const supported = allPlatforms().some(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8 && !(f.dropThrough > 0 && !p.main));
     if (!supported) { f.onGround = false; f.coyote = 0.1; }
     else { f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; if (f.hitstun > 0 && Math.abs(f.vx) < 240) f.hitstun = 0; }
   }
@@ -712,7 +918,15 @@ function updateFighter(f, inp, dt) {
   }
   // Éjection
   if (f.x < BLAST.left || f.x > BLAST.right || f.y < BLAST.top || f.y > BLAST.bottom) {
-    f.stocks--; foe.stats.kos++;
+    if (game.mode === 'training') {
+      // Entraînement : pas de perte de vie, pas de fin de match.
+      foe.stats.kos++;
+    } else {
+      f.stocks--; foe.stats.kos++;
+      journal.recordKO({ scorer: foe.playerIndex, victim: f.playerIndex, victimPercent: f.percent });
+    }
+    f.grabbedBy = null;
+    if (foe.attack?.grabbedFoe === f) foe.attack.grabbedFoe = null;
     particles.burst(clamp(f.x, BLAST.left + 60, BLAST.right - 60), clamp(f.y, BLAST.top + 60, BLAST.bottom - 60), f.color, 60, 620);
     sound.play('ko'); game.shake = 16; game.slowmo = 0.35;
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
@@ -738,6 +952,7 @@ function separateFighters() {
   const [a, b] = game.fighters;
   if (!a || !b || a.dead || b.dead) return;
   if (a.dodgeTime > 0 || b.dodgeTime > 0 || a.hitstun > 0 || b.hitstun > 0) return;
+  if (a.grabbedBy !== null || b.grabbedBy !== null) return;
   if (a.attack?.dashHit || b.attack?.dashHit) return;
   const dx = b.x - a.x;
   if (Math.abs(dx) < 34 && Math.abs(a.y - b.y) < 70) {
@@ -764,12 +979,152 @@ function resolveMatchOver() {
   endMatch(a.stocks > 0 ? 0 : 1, 'élimination');
 }
 
+// ---------- Interactions élémentaires v1 ----------
+function entityMoveKind(ent, isProjectile) {
+  if (isProjectile) return ent.element === 'foudre' ? 'lightning' : 'projectile';
+  if (ent.type === 'beam') return 'wave';
+  if (ent.type === 'wave' && ent.element === 'air') return 'tornado'; // Tornade horizontale
+  if (ent.type === 'blizzard') return 'zone';
+  return ent.type; // wave, trap, pillar, zone, tornado, explosion
+}
+function entityBox(ent, isProjectile) {
+  if (isProjectile) {
+    return { x: ent.x - ent.radius, y: ent.y - ent.radius, w: ent.radius * 2, h: ent.radius * 2 };
+  }
+  if (ent.type === 'wave' || ent.type === 'beam') {
+    return { x: ent.facing > 0 ? ent.x : ent.x - ent.w, y: ent.y - ent.h, w: ent.w, h: ent.h };
+  }
+  if (ent.type === 'pillar') return { x: ent.x - ent.w / 2, y: ent.y - ent.h, w: ent.w, h: ent.h };
+  // Piège au sol : boîte d'interaction haute (la boule de feu vole à -58 px,
+  // elle doit pouvoir fondre le sol gelé en passant au-dessus).
+  if (ent.type === 'trap') return { x: ent.x - ent.w / 2, y: ent.y - 72, w: ent.w, h: 72 };
+  const r = ent.radius || 80, h = ent.h ?? r * 2;
+  return { x: ent.x - r, y: ent.y - h / 2, w: r * 2, h };
+}
+const entDamage = (ent, base) => (base ?? 0) * (ent.damageMul ?? 1) + (ent.damageBonus ?? 0);
+
+function applyInteractionFx(fx, att, def, attIsProj, defIsProj) {
+  showInteractionMsg(fx.message);
+  const cx = (att.x + def.x) / 2, cy = (att.y + def.y) / 2 - 30;
+  particles.burst(cx, cy, '#e2e8f0', 22, 340);
+  sound.play('heavy');
+  att._interactionDone = true;
+  if (fx.consumeAttacker) att.life = 0;
+  if (fx.consumeDefender) def.life = 0;
+  if (fx.weakenMul && !fx.consumeAttacker) att.damageMul = (att.damageMul ?? 1) * fx.weakenMul;
+
+  if (fx.type === 'vapeur') {
+    // Nuage de vapeur 1,2 s : masque sans bloquer, aucun dégât.
+    game.effects.push({ owner: att.owner, element: 'eau', color: '#e2e8f0', color2: '#ffffff',
+      glow: '#cbd5e1', def: {}, type: 'zone', x: cx, y: cy, radius: 95, h: 130,
+      life: fx.duration || 1.2, age: 0, inert: true, hitDone: true });
+  } else if (fx.type === 'fonte') {
+    if (fx.durationMul) def.life *= fx.durationMul; // pilier de glace -50 %
+    if (fx.consumeDefender) {
+      // Flaque glissante 1 s à la place du sol gelé fondu.
+      game.effects.push({ owner: att.owner, element: 'eau', color: '#7dd3fc', color2: '#e0f2fe',
+        glow: '#38bdf8', def: {}, type: 'trap', x: def.x, y: def.y, w: def.w || 200, h: 20,
+        life: 1, age: 0, trap: true, hitDone: true, noDamage: true, frictionScale: 0.18 });
+    }
+  } else if (fx.type === 'gel-de-vague' && fx.wall) {
+    const groundY = defIsProj ? att.y : def.y;
+    game.effects.push({ owner: att.element === 'glace' ? att.owner : def.owner,
+      element: 'glace', color: ELEMENTS.glace.color, color2: ELEMENTS.glace.color2,
+      glow: ELEMENTS.glace.glow, def: {}, type: 'pillar', x: cx, y: groundY,
+      w: fx.wall.width, h: fx.wall.height, hp: fx.wall.hp,
+      life: fx.duration || 2.5, age: 0, inert: true, iceWall: true, hitDone: true });
+  } else if (fx.type === 'paratonnerre') {
+    // Onde au sol sans propriétaire : 3 % dans le rayon, pour les deux.
+    const pillar = att.type === 'pillar' ? att : def;
+    const src = game.fighters[pillar.owner];
+    for (const f of game.fighters) {
+      if (Math.abs(f.x - pillar.x) <= (fx.radius || 70) && Math.abs(f.y - pillar.y) < 90) {
+        applyHit(src, f, { damage: fx.damageBonus || 3, knockback: 180, angle: 55,
+          dir: f.x >= pillar.x ? 1 : -1, move: 'Paratonnerre' });
+      }
+    }
+  } else if (fx.type === 'conduction') {
+    const water = [att, def].find(e => ['wave', 'beam', 'zone'].includes(e.type));
+    if (water) {
+      water.electrified = fx.duration || 1;
+      water._zapped = new Set();
+      water.color2 = '#fde68a';
+      if (water.life < 1) water.life = 1;
+    }
+  } else if (fx.type === 'attise') {
+    if (fx.transformed) {
+      // Tornade de feu : brûlure au contact.
+      att.burnOnHit = fx.status ? { dps: fx.status.dps, duration: fx.status.duration } : { dps: 1, duration: 2 };
+      att.color = ELEMENTS.feu.color; att.color2 = ELEMENTS.feu.color2; att.glow = ELEMENTS.feu.glow;
+    } else {
+      const fire = [att, def].find(e => e.element === 'feu');
+      if (fire) {
+        fire.radius = (fire.radius || 15) * (fx.sizeMul || 1.3);
+        fire.damageBonus = (fire.damageBonus ?? 0) + (fx.damageBonus || 2);
+        fire._interactionDone = true;
+      }
+    }
+  }
+  void attIsProj; void defIsProj;
+}
+function tryInteraction(att, def, attIsProj, defIsProj) {
+  if (!settings.interactions || att._interactionDone) return false;
+  if (att.owner === def.owner || att.life <= 0 || def.life <= 0) return false;
+  const fx = resolveInteraction({
+    attackerElement: att.element, defenderElement: def.element,
+    moveKind: entityMoveKind(att, attIsProj),
+    targetState: { kind: entityMoveKind(def, defIsProj) },
+    enabled: true,
+  });
+  if (!fx) return false;
+  applyInteractionFx(fx, att, def, attIsProj, defIsProj);
+  return true;
+}
+function resolveInteractions() {
+  if (!settings.interactions) return;
+  const projs = game.projectiles;
+  for (let i = 0; i < projs.length; i++) {
+    for (let j = i + 1; j < projs.length; j++) {
+      const a = projs[i], b = projs[j];
+      if (a.owner === b.owner) continue;
+      if (Math.hypot(a.x - b.x, a.y - b.y) > a.radius + b.radius) continue;
+      if (!tryInteraction(a, b, true, true)) tryInteraction(b, a, true, true);
+    }
+  }
+  const ents = game.effects.filter(e => !e.inert && e.type !== 'spawner' && e.type !== 'strikes');
+  for (const p of projs) {
+    for (const e of ents) {
+      if (p.owner === e.owner || p.life <= 0) continue;
+      if (!overlap(entityBox(p, true), entityBox(e, false))) continue;
+      if (!tryInteraction(p, e, true, false)) tryInteraction(e, p, false, true);
+    }
+  }
+  for (let i = 0; i < ents.length; i++) {
+    for (let j = i + 1; j < ents.length; j++) {
+      const a = ents[i], b = ents[j];
+      if (a.owner === b.owner) continue;
+      if (!overlap(entityBox(a, false), entityBox(b, false))) continue;
+      if (!tryInteraction(a, b, false, false)) tryInteraction(b, a, false, false);
+    }
+  }
+}
+
 function updateEntities(dt) {
+  resolveInteractions();
   for (const p of game.projectiles) {
     p.age += dt; p.vy += (p.gravity || 0) * dt;
     const prevBottom = p.y + p.radius;
+    const prevX = p.x, prevY = p.y;
     p.x += p.vx * dt; p.y += p.vy * dt;
     p.life -= dt;
+    // Mur de glace : le projectile s'y écrase (1 coup sur les 2 requis).
+    const wall = game.effects.find(e => e.iceWall && e.life > 0 && e.owner !== p.owner
+      && overlap(entityBox(p, true), { x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h }));
+    if (wall && p.life > 0) {
+      wall.hp -= 1; p.life = 0;
+      particles.burst(p.x, p.y, '#bae6fd', 12, 280);
+      if (wall.hp <= 0) wall.life = 0;
+    }
     // Collision avec le dessus des plateformes (fines comprises) : un
     // projectile qui retombe ne traverse plus le décor.
     if (p.vy >= 0) {
@@ -779,9 +1134,16 @@ function updateEntities(dt) {
       }
     }
     const foe = game.fighters[1 - p.owner], owner = game.fighters[p.owner];
-    if (!p.hitDone && overlap({ x: p.x - p.radius, y: p.y - p.radius, w: p.radius * 2, h: p.radius * 2 }, hurtbox(foe))) {
-      if (applyHit(owner, foe, { damage: p.def.damage, knockback: p.def.knockback, angle: p.def.angle,
-        dir: Math.sign(p.vx) || owner.facing, burn: p.def.burn, slow: p.def.slow, stun: p.def.stun })) {
+    // Collision balayée sur le segment parcouru : ni tunneling à haute
+    // vitesse, ni naissance derrière une cible à bout portant sans effet.
+    const swept = {
+      x: Math.min(prevX, p.x) - p.radius, y: Math.min(prevY, p.y) - p.radius,
+      w: Math.abs(p.x - prevX) + p.radius * 2, h: Math.abs(p.y - prevY) + p.radius * 2,
+    };
+    if (!p.hitDone && p.life > 0 && overlap(swept, hurtbox(foe))) {
+      if (applyHit(owner, foe, { damage: entDamage(p, p.def.damage), knockback: p.def.knockback, angle: p.def.angle,
+        dir: Math.sign(p.vx) || owner.facing, burn: p.def.burn, slow: p.def.slow, stun: p.def.stun,
+        move: p.def.name || 'projectile', ult: !!p.ult, elemental: true, moveKind: 'projectile' })) {
         p.hitDone = true; p.life = 0;
       }
     }
@@ -791,8 +1153,22 @@ function updateEntities(dt) {
 
   for (const e of game.effects) {
     e.age += dt; e.life -= dt;
+    if (e.inert) continue; // vapeur, mur de glace : visuel/plateforme seulement
     const foe = game.fighters[1 - e.owner], owner = game.fighters[e.owner];
     const def = e.def || {};
+    // Zone d'eau électrifiée (conduction) : 4 % + étourdissement 0,25 s à
+    // qui y entre, y compris l'émetteur de l'eau. Une fois par combattant.
+    if (e.electrified > 0) {
+      e.electrified -= dt;
+      for (const f of game.fighters) {
+        if (e._zapped?.has(f.playerIndex)) continue;
+        if (overlap(entityBox(e, false), hurtbox(f))) {
+          e._zapped.add(f.playerIndex);
+          applyHit(owner, f, { damage: 4, knockback: 160, angle: 60, stun: 0.25,
+            dir: f.x >= e.x ? 1 : -1, move: 'Conduction' });
+        }
+      }
+    }
     if (e.type === 'spawner') {
       e.tick -= dt;
       if (e.tick <= 0 && e.spawned < e.count) {
@@ -800,7 +1176,7 @@ function updateEntities(dt) {
         const tx = foe.x + (Math.random() - 0.5) * (def.spread || 500);
         game.projectiles.push({ owner: e.owner, element: e.element, color: e.color, color2: e.color2, glow: e.glow,
           def, x: tx, y: -560, vx: (Math.random() - 0.5) * 120, vy: def.fallSpeed || 720,
-          gravity: 500, radius: def.radius || 44, life: 2.2, hitDone: false, age: 0 });
+          gravity: 500, radius: def.radius || 44, life: 2.2, hitDone: false, age: 0, damageMul: 1, damageBonus: 0, ult: true });
       }
     } else if (e.type === 'strikes') {
       e.tick -= dt;
@@ -809,7 +1185,7 @@ function updateEntities(dt) {
         game.effects.push({ owner: e.owner, element: e.element, color: e.color, color2: e.color2, glow: e.glow,
           def, type: 'pillar', x: foe.x + (Math.random() - 0.5) * 90, y: groundAt(foe.x, foe.y) ?? foe.y,
           w: def.radius * 1.4, h: 420, life: 0.22, hitOnce: true, age: 0, hitDone: false,
-          damage: def.damage, knockback: def.knockback, angle: def.angle });
+          damage: def.damage, knockback: def.knockback, angle: def.angle, damageMul: 1, damageBonus: 0, ult: true });
         sound.play('zap');
       }
     } else if (e.type === 'wave' || e.type === 'beam') {
@@ -818,13 +1194,13 @@ function updateEntities(dt) {
       const box = { x: e.facing > 0 ? e.x : e.x - e.w, y: e.y - e.h, w: e.w, h: e.h };
       if (overlap(box, hurtbox(foe))) {
         if (e.ult || def.carry) {
-          if (!e.hitDone && applyHit(owner, foe, { damage: def.damage, knockback: def.knockback, angle: def.angle, dir: e.facing })) e.hitDone = true;
+          if (!e.hitDone && applyHit(owner, foe, { damage: entDamage(e, def.damage), knockback: def.knockback, angle: def.angle, dir: e.facing, move: def.name || 'vague', ult: !!e.ult, elemental: true, moveKind: 'wave' })) e.hitDone = true;
           // Pas de poussée si le coup a été esquivé ou si la cible est
           // invulnérable/morte : la vague ne doit pas emporter un fantôme.
           if (e.hitDone && !foe.dead) foe.vx += e.facing * (def.pushForce || 300) * dt * 3;
         } else if (e.tick <= 0) {
           e.tick = def.tickInterval || 0.14;
-          if (applyHit(owner, foe, { damage: def.damage, knockback: 60, angle: 12, dir: e.facing, pushOnly: true })) {
+          if (applyHit(owner, foe, { damage: entDamage(e, def.damage), knockback: 60, angle: 12, dir: e.facing, pushOnly: true, move: def.name || 'jet', elemental: true, moveKind: 'wave' })) {
             foe.vx += e.facing * (def.pushForce || 400) * 0.22;
             if (Math.abs(foe.x) > 560) foe.vx = clamp(foe.vx, -420, 420);
           }
@@ -839,12 +1215,12 @@ function updateEntities(dt) {
         if (pull > 0) { foe.vx += -Math.sign(dx) * pull * dt; foe.vy -= 260 * dt; }
         if (e.tick <= 0) {
           e.tick = def.tickInterval || 0.28;
-          applyHit(owner, foe, { damage: def.damage, knockback: 90, angle: 70, dir: Math.sign(dx) || 1,
-            slow: def.slow, freeze: e.life < 0.4 ? def.freeze : null });
+          applyHit(owner, foe, { damage: entDamage(e, def.damage), knockback: 90, angle: 70, dir: Math.sign(dx) || 1,
+            slow: def.slow, freeze: e.life < 0.4 ? def.freeze : null, move: def.name || 'ultime', ult: true, elemental: true, moveKind: 'zone' });
         }
       }
       if (e.life <= 0 && def.finalEject && Math.hypot(dx, dy) < e.radius + 90) {
-        applyHit(owner, foe, { damage: 6, knockback: def.knockback, angle: def.angle, dir: Math.sign(dx) || owner.facing });
+        applyHit(owner, foe, { damage: 6, knockback: def.knockback, angle: def.angle, dir: Math.sign(dx) || owner.facing, move: def.name || 'ultime', ult: true, elemental: true, moveKind: 'zone' });
       }
     } else if (e.trap) {
       if (Math.abs(foe.x - e.x) < e.w / 2 && Math.abs(foe.y - e.y) < 10 && foe.onGround) {
@@ -852,8 +1228,8 @@ function updateEntities(dt) {
         // Sol gelé : les 4 % des données sont des dégâts directs, une fois,
         // au premier contact au sol (la traînée de Glissade n'en inflige pas).
         if (!e.hitDone && !e.noDamage && (def.damage ?? 0) > 0) {
-          if (applyHit(owner, foe, { damage: def.damage, knockback: def.knockback,
-            angle: def.angle, dir: foe.x >= e.x ? 1 : -1, slow: def.slow })) e.hitDone = true;
+          if (applyHit(owner, foe, { damage: entDamage(e, def.damage), knockback: def.knockback,
+            angle: def.angle, dir: foe.x >= e.x ? 1 : -1, slow: def.slow, move: def.name || 'piège', elemental: true, moveKind: 'trap' })) e.hitDone = true;
         }
       }
     } else if (e.hitOnce) {
@@ -872,8 +1248,9 @@ function updateEntities(dt) {
       }
       if (!e.hitDone && overlap(box, hurtbox(foe))) {
         const dir = foe.x >= e.x ? 1 : -1;
-        if (applyHit(owner, foe, { damage: e.damage ?? def.damage, knockback: e.knockback ?? def.knockback,
-          angle: e.angle ?? def.angle, dir, burn: def.burn, slow: def.slow, stun: def.stun })) e.hitDone = true;
+        if (applyHit(owner, foe, { damage: entDamage(e, e.damage ?? def.damage), knockback: e.knockback ?? def.knockback,
+          angle: e.angle ?? def.angle, dir, burn: e.burnOnHit || def.burn, slow: def.slow, stun: def.stun,
+          move: def.name || e.type, ult: !!e.ult, elemental: true, moveKind: entityMoveKind(e, false) })) e.hitDone = true;
       }
       if (def.pullForce && Math.abs(foe.x - e.x) < e.radius + 70) foe.vx += -Math.sign(foe.x - e.x) * def.pullForce * dt;
       // Bourrasque Air : repoussée continue vers l'extérieur de la zone.
@@ -888,15 +1265,20 @@ function updateEntities(dt) {
 function updateHud() {
   game.fighters.forEach((f, i) => {
     const el = $(i === 0 ? 'hud-p1' : 'hud-p2');
-    el.querySelector('.hud-element').textContent = ELEMENTS[f.element].name.toUpperCase();
+    el.querySelector('.hud-element').textContent =
+      (game.mode === 'tournament' ? game.names[i] + ' · ' : '') + ELEMENTS[f.element].name.toUpperCase();
     const pct = el.querySelector('.hud-percent');
     pct.textContent = Math.floor(f.percent) + '%';
     pct.style.color = f.percent < 50 ? '#e8eefc' : f.percent < 100 ? '#fbbf24' : f.percent < 150 ? '#fb923c' : '#ef4444';
-    el.querySelector('.hud-stocks').textContent = '◆'.repeat(Math.max(0, f.stocks));
+    el.querySelector('.hud-stocks').textContent =
+      game.mode === 'training' ? '∞' : '◆'.repeat(Math.max(0, f.stocks));
     el.querySelector('.hud-stocks').style.color = f.color;
     const ult = el.querySelector('.hud-ult');
+    // Couleur de la barre d'ultime = couleur de l'élément du joueur.
+    ult.style.setProperty?.('--ult-color', f.color);
+    ult.style.opacity = settings.ults ? '' : '0.35';
     ult.querySelector('.hud-ult-fill').style.width = (f.ultGauge / ULT_MAX * 100) + '%';
-    ult.classList.toggle('ready', f.ultGauge >= ULT_MAX);
+    ult.classList.toggle('ready', settings.ults && f.ultGauge >= ULT_MAX);
   });
 }
 
@@ -945,6 +1327,9 @@ function drawFight() {
     }
   }
   particles.draw(ctx);
+  if (game.mode === 'training' && game.training.showHitboxes) {
+    drawTrainingOverlay(ctx, game.fighters.filter(f => !f.dead));
+  }
 }
 function drawBackdrop() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -964,11 +1349,19 @@ function drawBackdrop() {
 let last = performance.now(), acc = 0;
 function frame(now) {
   requestAnimationFrame(frame);
+  perf.frame(now);
+  frameInner(now);
+  perf.presentStamp();
+  particles.setQuality(perf.particleScale());
+  updatePerfOverlay(now);
+}
+function frameInner(now) {
   let dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   game.time += dt;
   game.shake = Math.max(0, game.shake - dt * 42);
   input.update();
+  if (input.players.some(p => Object.values(p.pressed).some(Boolean))) perf.inputStamp(now);
 
   if (game.screen === 'join') {
     const done = input.pollJoin();
@@ -992,9 +1385,12 @@ function frame(now) {
     return;
   }
   if (game.screen === 'pause') {
+    trainingPause.classList.toggle('hidden', game.mode !== 'training');
+    if (game.mode === 'training') trainingPause._refresh();
     if (input.players.some(p => p.pressed.pause)) { show('fight'); sound.startMusic(); }
     drawFight(); return; // retour immédiat : le même appui ne re-pause pas
   }
+  if (game.screen === 'gamepads') { pollGamepadRemap(now); drawBackdrop(); particles.update(dt); return; }
   if (game.screen !== 'fight') { drawBackdrop(); particles.update(dt); return; }
 
   // Pause
@@ -1020,8 +1416,9 @@ function frame(now) {
   let steps = 0;
   while (acc >= STEP && steps < 5) {
     acc -= STEP; steps++;
-    game.timer -= STEP;
-    if (game.timer <= 0) {
+    game.matchElapsed += STEP;
+    if (game.mode !== 'training' && (settings.time > 0 || game.suddenDeath)) game.timer -= STEP;
+    if (game.mode !== 'training' && (settings.time > 0 || game.suddenDeath) && game.timer <= 0) {
       const [a, b] = game.fighters;
       if (a.stocks === b.stocks && a.percent === b.percent && !game.suddenDeath) {
         startSuddenDeath(); // égalité parfaite : pas de vainqueur arbitraire
@@ -1034,8 +1431,19 @@ function frame(now) {
       }
       break;
     }
-    const inputs = steps === 1 ? input.players
+    const inputs = steps === 1 ? [...input.players]
       : input.players.map(p => ({ ...p, pressed: Object.fromEntries(Object.keys(p.pressed).map(k => [k, false])) }));
+    if (game.mode === 'training') {
+      // Mannequin : immobile, ou bouclier levé en permanence (PV restaurés
+      // pour pouvoir répéter l'attrapage anti-bouclier).
+      const dummy = game.fighters[1];
+      if (game.training.dummyMode === 'shield') dummy.shieldHp = 60;
+      inputs[1] = {
+        axisX: 0, axisY: 0,
+        held: { shield: game.training.dummyMode === 'shield' },
+        pressed: {},
+      };
+    }
     updateFighter(game.fighters[0], inputs[0], STEP);
     if (game.screen === 'fight') updateFighter(game.fighters[1], inputs[1], STEP);
     if (game.screen === 'fight') { separateFighters(); updateEntities(STEP); }
@@ -1044,7 +1452,9 @@ function frame(now) {
   }
   if (steps === 5) acc = 0;
   const t = Math.max(0, Math.ceil(game.timer));
-  $('hud-timer').textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+  $('hud-timer').textContent = game.mode === 'training' ? 'ENTRAÎNEMENT'
+    : (settings.time === 0 && !game.suddenDeath) ? '∞'
+    : Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
   if (steps > 0) updateHud();
   particles.update(dt);
   drawFight();
@@ -1062,22 +1472,542 @@ function refreshJoin() {
     : "Manettes détectées : aucune pour l'instant. Appuie sur un bouton pour réveiller une manette.";
 }
 
+// ---------- Écrans injectés : entraînement ----------
+function elementSelect(value, onChange) {
+  const sel = mkEl('select', 'settings-select');
+  for (const key of ELEMENT_ORDER) {
+    const opt = mkEl('option', '', ELEMENTS[key].name);
+    opt.value = key;
+    sel.appendChild(opt);
+  }
+  sel.value = value;
+  sel.addEventListener('change', () => onChange(sel.value));
+  return sel;
+}
+function settingsRow(label, sub, control) {
+  const row = mkEl('div', 'settings-row');
+  const lab = mkEl('div', 'settings-label', label);
+  if (sub) lab.appendChild(mkEl('small', '', sub));
+  row.appendChild(lab);
+  row.appendChild(control);
+  return row;
+}
+function stepper(valueText, onMinus, onPlus) {
+  const wrap = mkEl('div', 'settings-stepper');
+  const val = mkEl('span', 'settings-value', valueText);
+  wrap.appendChild(mkButton('−', onMinus, 'settings-btn'));
+  wrap.appendChild(val);
+  wrap.appendChild(mkButton('+', onPlus, 'settings-btn'));
+  wrap._value = val;
+  return wrap;
+}
+function toggleBtn(isOn, onToggle) {
+  const b = mkButton(isOn ? 'Activé' : 'Désactivé', () => onToggle(), 'settings-toggle' + (isOn ? ' on' : ''));
+  return b;
+}
+function ensureInputs() {
+  if (!input.joinState[0].source || !input.joinState[1].source) input.autoAssignKeyboard();
+}
+function openTraining() {
+  const t = game.training;
+  const scr = screens.training;
+  panelHeader(scr, 'Entraînement',
+    'Mannequin réglable, hitboxes affichables, aucun journal, pas de fin de match. '
+    + 'En combat : Échap pour les réglages du mannequin.');
+  const list = mkEl('div', 'settings-list');
+  list.appendChild(settingsRow('Ton élément', '', elementSelect(t.playerElement, v => { t.playerElement = v; })));
+  list.appendChild(settingsRow('Élément du mannequin', '', elementSelect(t.dummyElement, v => { t.dummyElement = v; })));
+  list.appendChild(settingsRow('Comportement du mannequin', 'Bouclier = parfait pour tester l’attrapage (E / pavé 5 / LB)',
+    mkButton(t.dummyMode === 'shield' ? 'Bouclier levé' : 'Immobile', () => {
+      t.dummyMode = t.dummyMode === 'shield' ? 'idle' : 'shield'; openTraining();
+    }, 'settings-toggle' + (t.dummyMode === 'shield' ? ' on' : ''))));
+  const pctStep = stepper(t.percent + ' %',
+    () => { t.percent = Math.max(0, t.percent - 10); openTraining(); },
+    () => { t.percent = Math.min(300, t.percent + 10); openTraining(); });
+  list.appendChild(settingsRow('Pourcentage du mannequin', 'Appliqué au lancement, au reset et après chaque éjection', pctStep));
+  list.appendChild(settingsRow('Hitboxes / hurtboxes', 'Boîtes, vecteurs de vitesse et état en direct',
+    toggleBtn(t.showHitboxes, () => { t.showHitboxes = !t.showHitboxes; openTraining(); })));
+  scr.appendChild(list);
+  const actions = mkEl('div', 'panel-actions');
+  actions.appendChild(mkButton('Lancer l’entraînement', startTraining, 'primary'));
+  actions.appendChild(mkButton('Retour', () => show('menu')));
+  scr.appendChild(actions);
+  show('training');
+}
+function startTraining() {
+  ensureInputs();
+  game.mode = 'training';
+  game.names = ['Joueur 1', 'Mannequin'];
+  game.choices = [game.training.playerElement, game.training.dummyElement];
+  startMatch();
+  game.countdown = 0;
+  game.fighters[1].percent = game.training.percent;
+  updateHud();
+  announce('ENTRAÎNEMENT', 800);
+}
+function resetTraining() {
+  if (game.mode !== 'training') return;
+  const t = game.training;
+  game.projectiles = []; game.effects = []; particles.clear();
+  const [a, b] = game.fighters;
+  Object.assign(a, { x: -190, y: -2, vx: 0, vy: 0, percent: 0, dead: false, attack: null, hitstun: 0, grabbedBy: null });
+  Object.assign(b, { x: 190, y: -2, vx: 0, vy: 0, percent: t.percent, dead: false, attack: null,
+    hitstun: 0, burn: 0, slow: 0, frozen: 0, stun: 0, grabbedBy: null, shieldHp: 60 });
+  a.facing = 1; b.facing = -1;
+  updateHud();
+}
+
+// ---------- Écrans injectés : réglages de match ----------
+function openSettings() {
+  const scr = screens.settings;
+  panelHeader(scr, 'Réglages de match', 'Appliqués aux prochains matchs et tournois, sauvegardés sur cet appareil.');
+  const list = mkEl('div', 'settings-list');
+  list.appendChild(settingsRow('Vies', '1 à 5 par joueur', stepper(String(settings.stocks),
+    () => { settings.stocks = Math.max(1, settings.stocks - 1); saveSettings(); openSettings(); },
+    () => { settings.stocks = Math.min(5, settings.stocks + 1); saveSettings(); openSettings(); })));
+  const timeLabel = settings.time === 0 ? 'Infini' : (settings.time / 60) + ' min';
+  list.appendChild(settingsRow('Temps', 'Mort subite en cas d’égalité parfaite', stepper(timeLabel,
+    () => { const i = TIME_OPTIONS.indexOf(settings.time); settings.time = TIME_OPTIONS[(i + TIME_OPTIONS.length - 1) % TIME_OPTIONS.length]; saveSettings(); openSettings(); },
+    () => { const i = TIME_OPTIONS.indexOf(settings.time); settings.time = TIME_OPTIONS[(i + 1) % TIME_OPTIONS.length]; saveSettings(); openSettings(); })));
+  list.appendChild(settingsRow('Ultimes', 'Jauge et déclenchement',
+    toggleBtn(settings.ults, () => { settings.ults = !settings.ults; saveSettings(); openSettings(); })));
+  list.appendChild(settingsRow('Interactions élémentaires', 'Vapeur, fonte, conduction… (désactivé = mode pur)',
+    toggleBtn(settings.interactions, () => { settings.interactions = !settings.interactions; saveSettings(); openSettings(); })));
+  list.appendChild(settingsRow('Overlay performance', 'FPS, temps de frame, latence d’entrée (touche F9 en jeu)',
+    toggleBtn(settings.perfOverlay, () => { settings.perfOverlay = !settings.perfOverlay; saveSettings(); openSettings(); })));
+  scr.appendChild(list);
+  const actions = mkEl('div', 'panel-actions');
+  actions.appendChild(mkButton('Retour', () => show('menu'), 'primary'));
+  scr.appendChild(actions);
+  show('settings');
+}
+
+// ---------- Écrans injectés : statistiques du journal ----------
+function openStats() {
+  const scr = screens.stats;
+  const st = journal.stats();
+  panelHeader(scr, 'Statistiques',
+    'Journal local des matchs (hors entraînement) : matrice de victoires, % moyen au KO, alertes d’équilibrage.');
+  const summary = mkEl('div', 'panel-grid');
+  const cards = [
+    ['Matchs', String(st.matches)],
+    ['Durée moyenne', st.averageDuration === null ? '—' : Math.round(st.averageDuration) + ' s'],
+    ['% moyen au KO', st.averageKoPercent === null ? '—' : Math.round(st.averageKoPercent) + ' %'],
+    ['Ultimes touchés', st.ult.used === 0 ? '—' : `${st.ult.hit}/${st.ult.used} (${Math.round(st.ultHitRate * 100)} %)`],
+  ];
+  for (const [label, value] of cards) {
+    const card = mkEl('div', 'panel-card');
+    card.appendChild(mkEl('div', 'panel-note', label));
+    card.appendChild(mkEl('div', 'panel-title', value));
+    summary.appendChild(card);
+  }
+  scr.appendChild(summary);
+
+  if (st.matches === 0) {
+    scr.appendChild(mkEl('p', 'panel-subtitle', 'Aucun match enregistré pour l’instant. Joue un 1v1 ou un tournoi, puis reviens ici.'));
+  } else {
+    const scroll = mkEl('div', 'stats-scroll');
+    const table = mkEl('table', 'stats-matrix');
+    const head = mkEl('tr');
+    head.appendChild(mkEl('th', '', 'Victoires ↓ contre →'));
+    for (const opp of ELEMENT_ORDER) head.appendChild(mkEl('th', '', ELEMENTS[opp].name));
+    table.appendChild(head);
+    for (const elKey of ELEMENT_ORDER) {
+      const row = mkEl('tr');
+      row.appendChild(mkEl('th', 'stats-rowhead', ELEMENTS[elKey].name));
+      for (const opp of ELEMENT_ORDER) {
+        const m = st.matchups[elKey][opp];
+        let cls = 'stats-cell', text = '—', sub = '';
+        if (elKey === opp) { cls += ' self'; text = m.matches ? String(m.matches) : '—'; sub = 'miroirs'; }
+        else if (m.decisiveMatches === 0) { cls += ' empty'; }
+        else {
+          const rate = m.winRate;
+          cls += rate > 0.65 ? ' win' : rate < 0.35 ? ' loss' : ' even';
+          text = `${m.wins}–${m.losses}`;
+          sub = Math.round(rate * 100) + ' %';
+        }
+        const cell = mkEl('td', cls, text);
+        if (sub) cell.appendChild(mkEl('small', '', sub));
+        row.appendChild(cell);
+      }
+      table.appendChild(row);
+    }
+    scroll.appendChild(table);
+    scr.appendChild(scroll);
+    scr.appendChild(mkEl('p', 'stats-legend',
+      'Vert : plus de 65 % de victoires · Rouge : moins de 35 % · Jaune : équilibré. Alerte dès 20 matchs décisifs hors 35–65 %.'));
+    if (st.alerts.length) {
+      const alertCard = mkEl('div', 'panel-card wide');
+      alertCard.appendChild(mkEl('h3', '', 'Alertes d’équilibrage'));
+      for (const a of st.alerts) alertCard.appendChild(mkEl('p', 'panel-note', '⚠ ' + a.message));
+      scr.appendChild(alertCard);
+    }
+    const byEl = mkEl('div', 'panel-card wide');
+    byEl.appendChild(mkEl('h3', '', 'Par élément'));
+    const t2 = mkEl('table', 'panel-table');
+    const h2 = mkEl('tr');
+    for (const h of ['Élément', 'Matchs', 'Victoires', 'KO', '% moyen au KO', 'Temps de bouclier']) {
+      h2.appendChild(mkEl('th', h === 'Élément' ? '' : 'num', h));
+    }
+    t2.appendChild(h2);
+    for (const elKey of ELEMENT_ORDER) {
+      const a = st.byElement[elKey];
+      const row = mkEl('tr');
+      row.appendChild(mkEl('td', '', ELEMENTS[elKey].name));
+      row.appendChild(mkEl('td', 'num', String(a.matches)));
+      row.appendChild(mkEl('td', 'num', a.winRate === null ? '—' : `${a.wins} (${Math.round(a.winRate * 100)} %)`));
+      row.appendChild(mkEl('td', 'num', String(a.kos)));
+      row.appendChild(mkEl('td', 'num', a.averageKoPercent === null ? '—' : Math.round(a.averageKoPercent) + ' %'));
+      row.appendChild(mkEl('td', 'num', a.shieldTime.toFixed(1) + ' s'));
+      t2.appendChild(row);
+    }
+    byEl.appendChild(t2);
+    scr.appendChild(byEl);
+  }
+  const actions = mkEl('div', 'panel-actions');
+  actions.appendChild(mkButton('Exporter le journal (JSON)', () => {
+    try {
+      const blob = new Blob([journal.exportJSON()], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'stickman-journal.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } catch { announce('EXPORT IMPOSSIBLE', 900); }
+  }));
+  actions.appendChild(mkButton('Copier le JSON', async () => {
+    try { await navigator.clipboard.writeText(journal.exportJSON()); announce('JOURNAL COPIÉ', 900); }
+    catch { announce('COPIE IMPOSSIBLE', 900); }
+  }));
+  actions.appendChild(mkButton('Retour', () => show('menu'), 'primary'));
+  scr.appendChild(actions);
+  show('stats');
+}
+
+// ---------- Écrans injectés : manettes (remappage + calibration) ----------
+const ACTION_LABELS = {
+  jump: 'Saut', attack: 'Attaque', special: 'Spécial', shield: 'Bouclier',
+  dodge: 'Esquive', grab: 'Attrapage', ult: 'Ultime', pause: 'Pause',
+  confirm: 'Confirmer', back: 'Retour',
+};
+let remapListening = null; // { player, action, baseline:Set, keyEl }
+const calibEls = [null, null];
+function openGamepads() {
+  remapListening = null;
+  const scr = screens.gamepads;
+  panelHeader(scr, 'Manettes',
+    'Remappage par joueur : clique une action, puis appuie sur le bouton voulu de la manette attribuée. '
+    + 'Attribue d’abord les manettes via « Jouer en 1v1 » si aucune n’est détectée.');
+  const grid = mkEl('div', 'panel-grid');
+  for (let p = 0; p < 2; p++) {
+    const card = mkEl('div', 'panel-card');
+    card.appendChild(mkEl('h3', '', 'Joueur ' + (p + 1)));
+    calibEls[p] = mkEl('p', 'panel-note', 'Calibration…');
+    card.appendChild(calibEls[p]);
+    const dzStep = stepper(Math.round(input.getDeadzone(p) * 100) + ' %',
+      () => { input.setDeadzone(p, input.getDeadzone(p) - 0.01); openGamepads(); },
+      () => { input.setDeadzone(p, input.getDeadzone(p) + 0.01); openGamepads(); });
+    card.appendChild(settingsRow('Zone morte du stick', '0,08 à 0,35', dzStep));
+    const mapping = input.getGamepadMapping(p);
+    for (const action of Object.keys(ACTION_LABELS)) {
+      const keyEl = mkEl('span', 'panel-key', 'Bouton ' + mapping[action]);
+      const btn = mkButton(ACTION_LABELS[action], () => {
+        const state = input.getCalibrationState(p);
+        remapListening = { player: p, action, baseline: new Set(state?.pressedButtons || []), keyEl };
+        keyEl.classList.add('listening');
+        keyEl.textContent = 'Appuie sur un bouton…';
+      });
+      const row = mkEl('div', 'panel-row');
+      row.appendChild(btn);
+      row.appendChild(keyEl);
+      card.appendChild(row);
+    }
+    card.appendChild(mkButton('Réinitialiser le remappage', () => {
+      input.resetGamepadMapping(p); openGamepads();
+    }));
+    grid.appendChild(card);
+  }
+  scr.appendChild(grid);
+  const actions = mkEl('div', 'panel-actions');
+  actions.appendChild(mkButton('Retour', () => { remapListening = null; show('menu'); }, 'primary'));
+  scr.appendChild(actions);
+  show('gamepads');
+}
+let calibLastUpdate = 0;
+function pollGamepadRemap(now) {
+  if (now - calibLastUpdate > 100) {
+    calibLastUpdate = now;
+    for (let p = 0; p < 2; p++) {
+      if (!calibEls[p]) continue;
+      const s = input.getCalibrationState(p);
+      calibEls[p].textContent = s?.connected
+        ? `${s.label} · stick brut (${(s.rawAxes[0] ?? 0).toFixed(2)}, ${(s.rawAxes[1] ?? 0).toFixed(2)})`
+          + ` → filtré (${s.axisX.toFixed(2)}, ${s.axisY.toFixed(2)})`
+          + ` · boutons pressés : ${s.pressedButtons.length ? s.pressedButtons.join(', ') : 'aucun'}`
+        : 'Aucune manette attribuée à ce joueur.';
+    }
+  }
+  if (!remapListening) return;
+  const s = input.getCalibrationState(remapListening.player);
+  if (!s?.connected) return;
+  const fresh = s.pressedButtons.find(b => !remapListening.baseline.has(b));
+  if (fresh !== undefined) {
+    input.setGamepadMapping(remapListening.player, { [remapListening.action]: fresh });
+    sound.play('confirm');
+    openGamepads();
+  }
+}
+
+// ---------- Overlay performance ----------
+let perfLastUpdate = 0;
+function updatePerfOverlay(now) {
+  const el = $('perf-overlay');
+  if (!el) return;
+  el.classList.toggle('hidden', !settings.perfOverlay);
+  if (!settings.perfOverlay || now - perfLastUpdate < 200) return;
+  perfLastUpdate = now;
+  const s = perf.stats();
+  const warn = perf.quality() !== 'high';
+  el.innerHTML =
+    `<b>${s.fps.toFixed(0)} FPS</b> · frame ${s.frameMsAvg.toFixed(1)} ms (p95 ${s.frameMsP95.toFixed(1)})<br>`
+    + `latence entrée→affichage ${s.inputLatencyMsAvg ? s.inputLatencyMsAvg.toFixed(1) + ' ms' : '—'}`
+    + ` · particules ×${perf.particleScale()}`
+    + (warn ? `<br><span class="perf-warn">qualité ${perf.quality()} (adaptative)</span>` : '');
+}
+addEventListener('keydown', (e) => {
+  if (e.code === 'F9') {
+    settings.perfOverlay = !settings.perfOverlay;
+    saveSettings();
+    e.preventDefault?.();
+  }
+});
+
+// ---------- Tournoi local 4–8 joueurs, élimination directe ----------
+let tournamentCount = 4;
+function openTournamentSetup() {
+  const scr = screens.tournament;
+  panelHeader(scr, 'Tournoi local',
+    'Élimination directe sur un seul PC, avec les réglages de match actuels. '
+    + 'Les manettes/claviers J1 et J2 se partagent entre les matchs.');
+  const list = mkEl('div', 'settings-list');
+  list.appendChild(settingsRow('Joueurs', '4 à 8', stepper(String(tournamentCount),
+    () => { tournamentCount = Math.max(4, tournamentCount - 1); openTournamentSetup(); },
+    () => { tournamentCount = Math.min(8, tournamentCount + 1); openTournamentSetup(); })));
+  const rows = [];
+  for (let i = 0; i < tournamentCount; i++) {
+    const nameInput = mkEl('input', 'panel-key');
+    nameInput.value = 'Joueur ' + (i + 1);
+    nameInput.maxLength = 16;
+    const sel = elementSelect(ELEMENT_ORDER[i % ELEMENT_ORDER.length], () => {});
+    const control = mkEl('div', 'settings-stepper');
+    control.appendChild(nameInput);
+    control.appendChild(sel);
+    list.appendChild(settingsRow('Participant ' + (i + 1), '', control));
+    rows.push({ nameInput, sel });
+  }
+  scr.appendChild(list);
+  const actions = mkEl('div', 'panel-actions');
+  actions.appendChild(mkButton('Créer le tableau', () => {
+    startTournament(rows.map((r, i) => ({
+      name: (r.nameInput.value || '').trim() || 'Joueur ' + (i + 1),
+      element: r.sel.value,
+    })));
+  }, 'primary'));
+  actions.appendChild(mkButton('Retour', () => show('menu')));
+  scr.appendChild(actions);
+  show('tournament');
+}
+function startTournament(players) {
+  ensureInputs();
+  const size = players.length <= 4 ? 4 : 8;
+  const seeded = [...players];
+  while (seeded.length < size) seeded.push(null); // byes pour les premiers
+  const firstRound = [];
+  for (let i = 0; i < size / 2; i++) {
+    const a = seeded[i], b = seeded[size - 1 - i];
+    firstRound.push({ a, b, winner: a && !b ? a : (!a && b ? b : null) });
+  }
+  game.tournament = { players, rounds: [firstRound], round: 0, match: 0, champion: null };
+  game.mode = 'tournament';
+  advanceTournamentCursor();
+  renderTournament();
+}
+function currentTournamentMatch() {
+  const t = game.tournament;
+  if (!t || t.champion) return null;
+  return t.rounds[t.round]?.[t.match] || null;
+}
+function advanceTournamentCursor() {
+  const t = game.tournament;
+  if (!t) return;
+  for (;;) {
+    const round = t.rounds[t.round];
+    while (t.match < round.length && round[t.match].winner) t.match++;
+    if (t.match < round.length) return;
+    // Manche terminée : construire la suivante ou sacrer le champion.
+    const winners = round.map(m => m.winner);
+    if (winners.length === 1) { t.champion = winners[0]; return; }
+    const next = [];
+    for (let i = 0; i < winners.length; i += 2) {
+      next.push({ a: winners[i], b: winners[i + 1], winner: null });
+    }
+    t.rounds.push(next);
+    t.round++;
+    t.match = 0;
+  }
+}
+// Appelé depuis l'écran de résultat (bouton « Tableau du tournoi »).
+function advanceTournament() {
+  const t = game.tournament;
+  const m = currentTournamentMatch();
+  if (!t || !m || game.winner === null) { renderTournament(); return; }
+  m.winner = game.winner === 0 ? m.a : m.b;
+  game.winner = null;
+  advanceTournamentCursor();
+  renderTournament();
+}
+function renderTournament() {
+  const t = game.tournament;
+  const scr = screens.tournament;
+  if (!t) { openTournamentSetup(); return; }
+  panelHeader(scr, 'Tournoi local',
+    t.champion ? '' : 'Tableau entre les matchs. Le prochain match se lance d’ici.');
+  if (t.champion) {
+    const champ = mkEl('p', 'tournament-champion',
+      `🏆 ${t.champion.name} (${ELEMENTS[t.champion.element].name}) remporte le tournoi`);
+    champ.style.color = ELEMENTS[t.champion.element].color;
+    scr.appendChild(champ);
+  }
+  const bracket = mkEl('div', 'tournament-bracket');
+  const roundNames = t.rounds.length === 1 && t.players.length <= 4
+    ? ['Demi-finales'] : ['Premier tour', 'Demi-finales', 'Finale'];
+  t.rounds.forEach((round, ri) => {
+    const col = mkEl('div', 'tournament-round');
+    col.appendChild(mkEl('p', 'tournament-round-title',
+      ri === t.rounds.length - 1 && round.length === 1 ? 'Finale' : (roundNames[ri] || 'Manche ' + (ri + 1))));
+    round.forEach((m, mi) => {
+      const isCurrent = !t.champion && ri === t.round && mi === t.match && !m.winner;
+      const card = mkEl('div', 'tournament-match' + (isCurrent ? ' current' : ''));
+      for (const side of ['a', 'b']) {
+        const p = m[side];
+        const row = mkEl('div', 'tournament-player'
+          + (m.winner && p === m.winner ? ' winner' : '')
+          + (m.winner && p && p !== m.winner ? ' eliminated' : ''));
+        row.appendChild(mkEl('span', '', p ? `${p.name} · ${ELEMENTS[p.element].name}` : '— bye —'));
+        row.appendChild(mkEl('span', 'tournament-score', m.winner && p === m.winner ? '✓' : ''));
+        card.appendChild(row);
+      }
+      col.appendChild(card);
+    });
+    bracket.appendChild(col);
+  });
+  scr.appendChild(bracket);
+  const actions = mkEl('div', 'panel-actions');
+  const m = currentTournamentMatch();
+  if (m && !t.champion) {
+    actions.appendChild(mkButton(`Lancer : ${m.a.name} contre ${m.b.name}`, () => {
+      game.mode = 'tournament';
+      game.names = [m.a.name, m.b.name];
+      game.choices = [m.a.element, m.b.element];
+      startMatch();
+    }, 'primary'));
+  }
+  if (t.champion) {
+    actions.appendChild(mkButton('Nouveau tournoi', openTournamentSetup, 'primary'));
+  }
+  actions.appendChild(mkButton('Abandonner le tournoi', () => {
+    game.tournament = null; game.mode = 'match'; game.names = ['Joueur 1', 'Joueur 2'];
+    show('menu');
+  }));
+  scr.appendChild(actions);
+  show('tournament');
+}
+
 // ---------- Interface ----------
 // Un bouton focalisé + Entrée = double activation (clic + confirmation J1).
 document.querySelectorAll?.('button').forEach(b =>
   b.addEventListener('click', () => b.blur()));
-$('btn-play').addEventListener('click', () => { unlockAudio(); sound.play('confirm'); input.resetJoin(); show('join'); refreshJoin(); });
+// Boutons de menu injectés (entraînement, tournoi, stats, manettes, réglages).
+{
+  const nav = screens.menu.querySelector('nav');
+  const extra = [
+    ['Entraînement', openTraining],
+    ['Tournoi local', openTournamentSetup],
+    ['Statistiques', openStats],
+    ['Manettes', openGamepads],
+    ['Réglages de match', openSettings],
+  ];
+  for (const [label, fn] of extra) nav.appendChild(mkButton(label, () => { sound.play('confirm'); fn(); }));
+}
+screens.controls.appendChild(mkEl('p', 'hint',
+  'Attrapage anti-bouclier : E (J1), pavé num. 5 (J2), LB/L1 (manette). '
+  + 'F9 : overlay performance. Remappage manettes et zones mortes dans le menu « Manettes ».'));
+// Contrôles du mannequin dans la pause (visibles en entraînement seulement).
+const trainingPause = mkEl('div', 'settings-list');
+{
+  const t = game.training;
+  const pctVal = mkEl('span', 'settings-value', '');
+  const modeBtn = mkButton('', () => {
+    t.dummyMode = t.dummyMode === 'shield' ? 'idle' : 'shield';
+    if (game.fighters[1]) game.fighters[1].shieldHp = 60;
+  }, 'settings-toggle');
+  const hitBtn = mkButton('', () => { t.showHitboxes = !t.showHitboxes; }, 'settings-toggle');
+  trainingPause.appendChild(settingsRow('Mannequin', '', modeBtn));
+  const pctControl = mkEl('div', 'settings-stepper');
+  pctControl.appendChild(mkButton('−', () => {
+    t.percent = Math.max(0, t.percent - 10);
+    if (game.fighters[1]) { game.fighters[1].percent = t.percent; updateHud(); }
+  }, 'settings-btn'));
+  pctControl.appendChild(pctVal);
+  pctControl.appendChild(mkButton('+', () => {
+    t.percent = Math.min(300, t.percent + 10);
+    if (game.fighters[1]) { game.fighters[1].percent = t.percent; updateHud(); }
+  }, 'settings-btn'));
+  trainingPause.appendChild(settingsRow('Pourcentage du mannequin', '', pctControl));
+  trainingPause.appendChild(settingsRow('Hitboxes', '', hitBtn));
+  const acts = mkEl('div', 'panel-actions');
+  acts.appendChild(mkButton('Reset positions et %', () => { resetTraining(); show('fight'); }));
+  trainingPause.appendChild(acts);
+  trainingPause._refresh = () => {
+    pctVal.textContent = t.percent + ' %';
+    modeBtn.textContent = t.dummyMode === 'shield' ? 'Bouclier levé' : 'Immobile';
+    modeBtn.className = 'settings-toggle' + (t.dummyMode === 'shield' ? ' on' : '');
+    hitBtn.textContent = t.showHitboxes ? 'Activé' : 'Désactivé';
+    hitBtn.className = 'settings-toggle' + (t.showHitboxes ? ' on' : '');
+  };
+  screens.pause.appendChild(trainingPause);
+}
+// Bouton tableau injecté dans l'écran de résultat (tournoi).
+const bracketBtn = mkButton('Tableau du tournoi', advanceTournament, 'primary');
+bracketBtn.classList.add('hidden');
+screens.result.querySelector('nav').appendChild(bracketBtn);
+
+$('btn-play').addEventListener('click', () => {
+  unlockAudio(); sound.play('confirm');
+  game.mode = 'match'; game.tournament = null; game.names = ['Joueur 1', 'Joueur 2'];
+  input.resetJoin(); show('join'); refreshJoin();
+});
 $('btn-controls').addEventListener('click', () => show('controls'));
 $('btn-controls-back').addEventListener('click', () => show('menu'));
 $('btn-fullscreen').addEventListener('click', () => document.documentElement.requestFullscreen?.());
 $('btn-join-keyboard').addEventListener('click', () => { input.autoAssignKeyboard(); openSelect(); });
 $('btn-join-back').addEventListener('click', () => show('menu'));
 $('btn-resume').addEventListener('click', () => { show('fight'); sound.startMusic(); });
-$('btn-restart').addEventListener('click', startMatch);
-$('btn-pause-menu').addEventListener('click', () => { sound.stopMusic(); show('menu'); });
+$('btn-restart').addEventListener('click', () => {
+  if (game.mode === 'training') { resetTraining(); show('fight'); }
+  else startMatch();
+});
+$('btn-pause-menu').addEventListener('click', () => {
+  sound.stopMusic(); journal.cancelMatch();
+  game.mode = 'match'; game.tournament = null; game.names = ['Joueur 1', 'Joueur 2'];
+  show('menu');
+});
 $('btn-rematch').addEventListener('click', startMatch);
 $('btn-change').addEventListener('click', openSelect);
-$('btn-result-menu').addEventListener('click', () => show('menu'));
+$('btn-result-menu').addEventListener('click', () => {
+  game.mode = 'match'; game.tournament = null; game.names = ['Joueur 1', 'Joueur 2'];
+  show('menu');
+});
 input.onDisconnect = () => {
   if (game.screen === 'fight') { show('pause'); sound.stopMusic(); announce('MANETTE DÉCONNECTÉE', 1200); }
 };
@@ -1087,9 +2017,13 @@ document.addEventListener('visibilitychange', () => {
 
 // Crochet de test automatisé (invisible pour les joueurs)
 window.__stick = {
-  game, input, startMatch, openSelect, show,
+  game, input, startMatch, openSelect, show, settings, journal, perf,
+  openTraining, startTraining, resetTraining, openSettings, openStats,
+  openGamepads, openTournamentSetup, startTournament, advanceTournament,
+  currentTournamentMatch, saveSettings,
   autoFight(a = 'feu', b = 'glace') {
     input.autoAssignKeyboard();
+    game.mode = 'match'; game.tournament = null; game.names = ['Joueur 1', 'Joueur 2'];
     game.choices = [a, b]; game.countdown = 0;
     startMatch(); game.countdown = 0;
   },
