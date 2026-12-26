@@ -93,8 +93,8 @@ assert(p2.stocks === stocks - 1, `éjection = perte de vie (${stocks} -> ${p2.st
 frames(90);
 assert(!p2.dead && p2.percent === 0, 'réapparition à 0%');
 // ---------- Tests ciblés bugs moteur ----------
-const ALL_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyF', 'KeyG', 'KeyH', 'KeyR', 'KeyT',
-  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Numpad0', 'Numpad1', 'Numpad2', 'Numpad3', 'Escape'];
+const ALL_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyF', 'KeyG', 'KeyH', 'KeyR', 'KeyT', 'KeyE',
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Numpad0', 'Numpad1', 'Numpad2', 'Numpad3', 'Numpad5', 'Escape'];
 const releaseAll = () => { for (const c of ALL_KEYS) key(c, false); };
 function reset(a = 'feu', b = 'glace') {
   releaseAll();
@@ -331,6 +331,199 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
     damage: 10, knockback: 300, angle: 70, def: {} });
   frames(8);
   assert(b.percent === 0, 'pilier en montée : haut de la hitbox pas encore actif');
+}
+// ---------- Vague top 8 : grab, interactions, entraînement, réglages,
+// tournoi, journal, DI, spécial à bout portant ----------
+// Attrapage : traverse le bouclier, projection 6 % à 45°
+{
+  const [a, b] = reset();
+  a.x = -40; b.x = 0; a.facing = 1;
+  key('Numpad3'); frames(3);
+  assert(b.shielding, 'mannequin bouclier levé avant attrapage');
+  tap('KeyE', 2); frames(45);
+  key('Numpad3', false);
+  assert(b.percent >= 6, `attrapage traverse le bouclier, projection 6% (${b.percent.toFixed(1)}%)`);
+  assert(b.vx > 0 || b.x > 10, 'projection vers l\'avant');
+}
+// Attrapage raté : whiff long et punissable
+{
+  const [a, b] = reset();
+  a.x = -200; b.x = 200; a.facing = 1;
+  tap('KeyE', 2); frames(30);
+  assert(a.attack?.kind === 'grab', 'whiff d\'attrapage encore en recovery à 0,5 s');
+  frames(35);
+  assert(!a.attack, 'attrapage terminé après sa recovery');
+}
+// Spécial à bout portant : effet visible
+{
+  const [a, b] = reset('feu', 'glace');
+  a.x = 0; b.x = 36; a.facing = 1;
+  tap('KeyG', 2); frames(35);
+  assert(b.percent > 0, `spécial à bout portant touche (${b.percent.toFixed(1)}%)`);
+}
+// Interaction conduction : éclair dans une zone d'eau
+{
+  const [a, b] = reset('foudre', 'eau');
+  a.x = -320; b.x = 320;
+  const zone = { owner: 1, element: 'eau', color: '#38bdf8', color2: '#bae6fd', glow: '#38bdf8',
+    def: { name: 'Tourbillon', damage: 2, knockback: 100, angle: 60 }, type: 'zone',
+    x: 0, y: -45, radius: 110, h: 90, life: 3, age: 0, hitOnce: true, hitDone: true, damageMul: 1 };
+  stick.game.effects.push(zone);
+  stick.game.projectiles.push({ owner: 0, element: 'foudre', color: '#facc15', color2: '#fef08a',
+    glow: '#facc15', def: { name: 'Éclair', damage: 8, knockback: 200, angle: 30 },
+    x: -160, y: -45, vx: 720, vy: 0, gravity: 0, radius: 15, life: 2, hitDone: false, age: 0, damageMul: 1 });
+  frames(25);
+  assert(zone.electrified !== undefined && zone.electrified > 0,
+    'conduction : zone d\'eau électrifiée par l\'éclair');
+  assert(stick.game.projectiles.length === 0, 'conduction : éclair consommé');
+}
+// Interaction vapeur : projectiles feu/eau destruction mutuelle
+{
+  const [a, b] = reset('feu', 'eau');
+  a.x = -320; b.x = 320;
+  const mkProj = (owner, element, x, vx) => ({ owner, element, color: '#fff', color2: '#fff', glow: '#fff',
+    def: { name: 'proj', damage: 8, knockback: 200, angle: 30 },
+    x, y: -120, vx, vy: 0, gravity: 0, radius: 16, life: 2, hitDone: false, age: 0, damageMul: 1 });
+  stick.game.projectiles.push(mkProj(0, 'feu', -90, 620), mkProj(1, 'eau', 90, -620));
+  frames(25);
+  assert(stick.game.projectiles.length === 0, 'vapeur : les deux projectiles se détruisent');
+  assert(stick.game.effects.some(e => e.inert), 'vapeur : nuage inerte présent');
+}
+// Interactions fonte, gel de vague, paratonnerre, attise
+{
+  const mkProj = (owner, element, x, y, vx) => ({ owner, element, color: '#fff', color2: '#fff', glow: '#fff',
+    def: { name: 'proj', damage: 8, knockback: 200, angle: 30 },
+    x, y, vx, vy: 0, gravity: 0, radius: 16, life: 2, hitDone: false, age: 0, damageMul: 1, damageBonus: 0 });
+  // Fonte : projectile feu sur sol gelé
+  let [a, b] = reset('feu', 'glace');
+  a.x = -320; b.x = 320;
+  const trap = { owner: 1, element: 'glace', color: '#bae6fd', color2: '#fff', glow: '#7dd3fc',
+    def: { name: 'Sol gelé', damage: 4, knockback: 100, angle: 40 }, type: 'trap',
+    x: 60, y: 0, w: 240, h: 26, life: 4, age: 0, trap: true, hitDone: true, frictionScale: 0.18, damageMul: 1 };
+  stick.game.effects.push(trap);
+  stick.game.projectiles.push(mkProj(0, 'feu', -80, -36, 640));
+  frames(25);
+  assert(trap.life <= 0, 'fonte : sol gelé fondu par le projectile feu');
+  assert(stick.game.effects.some(e => e.trap && e.element === 'eau' && e.noDamage),
+    'fonte : flaque glissante à la place');
+  // Gel de vague : pic de glace sur vague d'eau -> mur plateforme
+  [a, b] = reset('glace', 'eau');
+  a.x = -320; b.x = 320;
+  const wave = { owner: 1, element: 'eau', color: '#38bdf8', color2: '#bae6fd', glow: '#38bdf8',
+    def: { name: 'Vague', damage: 7, knockback: 200, angle: 30 }, type: 'wave',
+    x: 40, y: 0, vx: 0, facing: 1, w: 110, h: 90, life: 2, age: 0, tick: 0, hitDone: true, damageMul: 1 };
+  stick.game.effects.push(wave);
+  stick.game.projectiles.push(mkProj(0, 'glace', -90, -50, 640));
+  frames(25);
+  const wall = stick.game.effects.find(e => e.iceWall);
+  assert(wall && wall.hp === 2 && wave.life <= 0, 'gel de vague : mur de glace créé, vague consommée');
+  // Paratonnerre : éclair sur pilier de pierre, onde au sol
+  [a, b] = reset('foudre', 'terre');
+  a.x = -320; b.x = 30;
+  const pillar = { owner: 1, element: 'terre', color: '#d6a35c', color2: '#fff', glow: '#b45309',
+    def: { name: 'Pilier de pierre', damage: 10, knockback: 300, angle: 70 }, type: 'pillar',
+    x: 0, y: 0, w: 56, h: 150, life: 2, age: 0, hitOnce: true, hitDone: true, damageMul: 1 };
+  stick.game.effects.push(pillar);
+  stick.game.projectiles.push(mkProj(0, 'foudre', -140, -80, 760));
+  frames(25);
+  assert(stick.game.projectiles.length === 0 && b.percent >= 3,
+    `paratonnerre : éclair absorbé, onde au sol 3% (${b.percent.toFixed(1)}%)`);
+  // Attise : lame de vent sur boule de feu
+  [a, b] = reset('air', 'feu');
+  a.x = -320; b.x = 320;
+  const fireball = mkProj(1, 'feu', 60, -120, -260);
+  stick.game.projectiles.push(mkProj(0, 'air', -90, -120, 620), fireball);
+  frames(25);
+  assert(fireball.radius > 16 && fireball.damageBonus === 2 && fireball.life > 0,
+    `attise : boule de feu amplifiée (r=${fireball.radius.toFixed(0)}, +${fireball.damageBonus}%)`);
+}
+// Entraînement : mannequin réglable, reset, pas de fin de match
+{
+  releaseAll();
+  stick.game.training.percent = 80;
+  stick.game.training.dummyMode = 'shield';
+  stick.game.training.playerElement = 'feu';
+  stick.game.training.dummyElement = 'glace';
+  stick.startTraining();
+  frames(6);
+  const [a, b] = stick.game.fighters;
+  assert(stick.game.mode === 'training' && b.percent === 80 && b.shielding,
+    'entraînement : mannequin à 80 % bouclier levé');
+  a.x = b.x - 40; a.facing = 1;
+  tap('KeyE', 2); frames(45);
+  assert(b.percent >= 86, `entraînement : attrapage sur mannequin bouclier (${b.percent.toFixed(0)}%)`);
+  stick.resetTraining(); frames(3);
+  assert(b.percent === 80 && Math.abs(b.x - 190) < 2, 'entraînement : reset positions et %');
+  const stocksBefore = b.stocks;
+  b.x = 900; b.y = -100; frames(100);
+  assert(stick.game.screen === 'fight' && b.stocks === stocksBefore && !b.dead && b.percent === 80,
+    'entraînement : éjection sans perte de vie ni fin de match');
+  stick.game.training.dummyMode = 'idle';
+  stick.game.training.percent = 0;
+}
+// Réglages appliqués : vies, temps, ultimes off
+{
+  stick.settings.stocks = 5; stick.settings.time = 120; stick.settings.ults = false;
+  const [a, b] = reset();
+  assert(a.stocks === 5 && b.stocks === 5, 'réglages : 5 vies appliquées');
+  assert(stick.game.timer <= 120 && stick.game.timer > 115, `réglages : temps 2 min appliqué (${stick.game.timer.toFixed(0)} s)`);
+  a.ultGauge = 260;
+  tap('KeyT', 2); frames(10);
+  assert(a.ulting === 0 && a.ultGauge === 260, 'réglages : ultime désactivé ne part pas');
+  stick.settings.stocks = 3; stick.settings.time = 300; stick.settings.ults = true;
+}
+// Tournoi : le tableau avance jusqu'au champion
+{
+  releaseAll();
+  stick.startTournament([
+    { name: 'Alpha', element: 'feu' }, { name: 'Bravo', element: 'eau' },
+    { name: 'Charlie', element: 'terre' }, { name: 'Delta', element: 'glace' },
+  ]);
+  const m1 = stick.currentTournamentMatch();
+  assert(m1 && m1.a.name === 'Alpha' && m1.b.name === 'Delta', 'tournoi : premier match Alpha contre Delta');
+  stick.game.winner = 0; stick.advanceTournament();
+  const m2 = stick.currentTournamentMatch();
+  assert(m2 && m2.a.name === 'Bravo' && m2.b.name === 'Charlie', 'tournoi : deuxième demi-finale');
+  stick.game.winner = 1; stick.advanceTournament();
+  const fin = stick.currentTournamentMatch();
+  assert(fin && fin.a.name === 'Alpha' && fin.b.name === 'Charlie', 'tournoi : finale Alpha contre Charlie');
+  stick.game.winner = 1; stick.advanceTournament();
+  assert(stick.game.tournament.champion?.name === 'Charlie', 'tournoi : champion sacré');
+  stick.game.tournament = null; stick.game.mode = 'match';
+}
+// Journal : un match complet est enregistré, DI exposée
+{
+  stick.journal.clear();
+  const [a, b] = reset('feu', 'glace');
+  a.x = -55; b.x = 0; a.facing = 1;
+  tap('KeyF', 3); frames(14);
+  assert(b.percent > 0 && b.diTime > 0 && Number.isFinite(b.diAngle),
+    `DI exposée pendant le hitstun (angle ${b.diAngle.toFixed(2)})`);
+  frames(20);
+  b.stocks = 1; b.x = 900; b.y = -100; frames(8);
+  assert(stick.game.screen === 'result', 'journal : fin de match atteinte');
+  const matches = stick.journal.listMatches();
+  assert(matches.length === 1 && matches[0].winner === 0
+    && matches[0].players[0].hits >= 1 && matches[0].kos.length === 1,
+    'journal : match enregistré avec coups et KO');
+  const st = stick.journal.stats();
+  assert(st.matches === 1 && st.winMatrix.feu.glace === 1, 'journal : matrice de victoires à jour');
+  stick.journal.clear();
+}
+// Écrans injectés : ouverture sans plantage
+{
+  stick.openTraining(); assert(stick.game.screen === 'training', 'écran entraînement s\'ouvre');
+  stick.openSettings(); assert(stick.game.screen === 'settings', 'écran réglages s\'ouvre');
+  stick.openStats(); assert(stick.game.screen === 'stats', 'écran statistiques s\'ouvre');
+  stick.openGamepads(); frames(8);
+  assert(stick.game.screen === 'gamepads', 'écran manettes s\'ouvre, calibration pollée');
+  stick.openTournamentSetup(); assert(stick.game.screen === 'tournament', 'écran tournoi s\'ouvre');
+  stick.show('menu');
+}
+// Perf : échantillons collectés pendant les frames
+{
+  frames(10);
+  assert(stick.perf.stats().samples > 0, 'perf : temps de frame mesurés');
 }
 reset();
 
