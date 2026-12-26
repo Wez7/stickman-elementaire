@@ -31,6 +31,23 @@
 //   Tap ou relâche avant le seuil = spécial neutre de base, timing intact.
 // - ult : plafond moteur de 32 % de dégâts par activation et par cible
 //   (l'éjection et les statuts restent appliqués au-delà).
+// - Signatures de déplacement (branche différenciation structurelle) :
+//   le moteur ne lit que les 6 champs physics ci-dessous ; accélération,
+//   friction et chute max sont globales (MOVE/GRAVITY/MAX_FALL dans
+//   game.js). La signature ressentie vient donc des plafonds (course
+//   soutenue = runSpeed × 1,15, pic de dash = runSpeed × 1,32, plafond
+//   air = airSpeed × 1,15), du rapport air/sol, de gravityScale (hauteur,
+//   temps d'air, vitesse de chute) et de weightKg (seuil KO). Accélération
+//   ressentie = pic de dash instantané, distance couverte en 0,5 s,
+//   temps de retournement et distance d'arrêt, tous proportionnels aux
+//   plafonds. Identités : Feu rushdown sol >> air, retombe vite ; Eau
+//   contrôle lente au sol, dérive aérienne et flottaison ; Terre tank
+//   lente, lourde, chute de roc, air médiocre ; Air mobilité, meilleur
+//   plafond air et sauts, plus légère ; Foudre course la plus rapide,
+//   air en retrait, cycle de saut sec, fragile ; Glace trapper lente et
+//   lourde, air faible, retombe franchement. Ancres : full hop > 150 px
+//   pour tous (plateformes latérales), saut + double saut > 300 px pour
+//   tous (plateforme haute, Terre de justesse).
 
 export const ELEMENT_ORDER = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
 
@@ -42,14 +59,16 @@ export const ELEMENTS = {
     color2: '#ffb347',
     glow: 'rgba(255, 90, 38, 0.55)',
     description:
-      'Rushdown : court, rapide, brûlure et éjections précoces ; endlag punissable au whiff.',
-    stats: { speed: 3, weight: 3, power: 5, jump: 3, range: 5 },
+      'Rushdown : course franche au sol, air en retrait, retombe vite ; brûlure, éjections précoces, endlag punissable au whiff.',
+    stats: { speed: 4, weight: 3, power: 5, jump: 3, range: 5 },
+    // Déplacement : sol >> air (rapport 0,87), gravité franche = cycles
+    // de saut courts, pression au sol ; poids moyen, référence des seuils.
     physics: {
-      runSpeed: 360,
-      airSpeed: 340,
-      jumpVel: 820,
+      runSpeed: 375,
+      airSpeed: 325,
+      jumpVel: 845,
       doubleJumpVel: 760,
-      gravityScale: 1.0,
+      gravityScale: 1.04,
       weightKg: 1.0,
     },
     // Rushdown : court, rapide, dégâts/éjection précoces, endlag long
@@ -170,15 +189,18 @@ export const ELEMENTS = {
     color2: '#7fe7ff',
     glow: 'rgba(33, 150, 255, 0.55)',
     description:
-      'Zoner : contrôle et poussée anti-projectile, kill près des bords. Bonne récupération en geyser.',
-    stats: { speed: 3, weight: 3, power: 3, jump: 3, range: 4 },
+      'Contrôle : lente au sol, dérive et flotte en l\'air, poussée anti-projectile, kill près des bords. Bonne récupération en geyser.',
+    stats: { speed: 2, weight: 3, power: 3, jump: 4, range: 4 },
+    // Déplacement : inverse du Feu — course lente, plafond air supérieur
+    // au sol (rapport 1,14), faible gravité = long temps d'air, contrôle
+    // de l'espace par la dérive plutôt que par la course.
     physics: {
-      runSpeed: 355,
-      airSpeed: 350,
-      jumpVel: 825,
-      doubleJumpVel: 770,
-      gravityScale: 0.98,
-      weightKg: 1.0,
+      runSpeed: 330,
+      airSpeed: 375,
+      jumpVel: 830,
+      doubleJumpVel: 790,
+      gravityScale: 0.92,
+      weightKg: 1.02,
     },
     // Zoner : longue portée, angles bas, push = déplacement sans éjection
     // (kill près du bord, pas au centre), dégâts modestes.
@@ -305,14 +327,17 @@ export const ELEMENTS = {
     color2: '#d9b380',
     glow: 'rgba(176, 122, 69, 0.55)',
     description:
-      'Tank/grappler : armure, dégâts bruts, saisie longue ; lent, récupération faible : ne tombe pas.',
-    stats: { speed: 2, weight: 5, power: 4, jump: 2, range: 2 },
+      'Tank/grappler : armure, dégâts bruts, saisie longue ; le plus lent et le plus lourd, chute de roc, récupération faible : ne tombe pas.',
+    stats: { speed: 1, weight: 5, power: 4, jump: 2, range: 2 },
+    // Déplacement : plafonds les plus bas, pire rapport air/sol (0,86),
+    // gravité la plus forte = retombe immédiatement, difficile à juggle ;
+    // saut + double saut franchissent de justesse la plateforme haute.
     physics: {
-      runSpeed: 300,
-      airSpeed: 275,
-      jumpVel: 800,
-      doubleJumpVel: 740,
-      gravityScale: 1.12,
+      runSpeed: 295,
+      airSpeed: 255,
+      jumpVel: 835,
+      doubleJumpVel: 785,
+      gravityScale: 1.16,
       weightKg: 1.22,
     },
     // Tank/grappler : lent, dégâts bruts, armure sur avant/bas/haut et
@@ -436,14 +461,17 @@ export const ELEMENTS = {
     color2: '#6fe3b5',
     glow: 'rgba(111, 227, 181, 0.5)',
     description:
-      'Juggle multi-hit et mobilité, meilleure récupération ; éjection faible, éjecté tôt.',
+      'Juggle multi-hit et mobilité : meilleur plafond aérien, sauts les plus hauts, flotte le plus longtemps, meilleure récupération ; éjection faible, éjecté le plus tôt.',
     stats: { speed: 4, weight: 2, power: 2, jump: 5, range: 5 },
+    // Déplacement : air > sol (rapport 1,12) et plafond air le plus haut,
+    // gravité la plus faible, plus léger : il vit en l'air, au prix du
+    // seuil KO le plus bas.
     physics: {
-      runSpeed: 415,
-      airSpeed: 435,
-      jumpVel: 885,
-      doubleJumpVel: 855,
-      gravityScale: 0.9,
+      runSpeed: 405,
+      airSpeed: 455,
+      jumpVel: 860,
+      doubleJumpVel: 820,
+      gravityScale: 0.86,
       weightKg: 0.88,
     },
     // Juggle multi-hit : petits coups qui soulèvent (angles hauts),
@@ -566,14 +594,17 @@ export const ELEMENTS = {
     color2: '#fff3a0',
     glow: 'rgba(255, 217, 26, 0.55)',
     description:
-      'Hit-and-run glass cannon : téléportation, stun, le plus rapide ; fragile, portée courte.',
+      'Hit-and-run glass cannon : course la plus rapide, téléportation, stun ; air en retrait sur sa course, retombe vite, fragile, portée courte.',
     stats: { speed: 5, weight: 2, power: 3, jump: 4, range: 2 },
+    // Déplacement : roi du sol (pic de dash le plus haut), rapport
+    // air/sol 0,88 et gravité forte = entrées/sorties sèches au sol,
+    // pas de dérive ; léger, éjecté tôt.
     physics: {
-      runSpeed: 470,
-      airSpeed: 450,
-      jumpVel: 855,
-      doubleJumpVel: 810,
-      gravityScale: 1.02,
+      runSpeed: 480,
+      airSpeed: 420,
+      jumpVel: 875,
+      doubleJumpVel: 800,
+      gravityScale: 1.1,
       weightKg: 0.9,
     },
     // Hit-and-run glass cannon : startup le plus court, portée la plus
@@ -696,15 +727,18 @@ export const ELEMENTS = {
     color2: '#dff6ff',
     glow: 'rgba(127, 212, 255, 0.55)',
     description:
-      'Trapper : zones, slow et jauge de gel qui fige à 100. Plutôt lourde, dégâts modérés.',
-    stats: { speed: 3, weight: 4, power: 3, jump: 3, range: 4 },
+      'Trapper : zones, slow et jauge de gel qui fige à 100. Lente, lourde, air faible, retombe franchement ; dégâts modérés.',
+    stats: { speed: 2, weight: 4, power: 3, jump: 2, range: 4 },
+    // Déplacement : même vitesse au sol que l'Eau, tout le reste opposé —
+    // air faible (rapport 0,91), gravité forte, lourde : elle tient sa
+    // zone au sol au lieu de dériver.
     physics: {
-      runSpeed: 345,
-      airSpeed: 330,
-      jumpVel: 810,
+      runSpeed: 335,
+      airSpeed: 305,
+      jumpVel: 800,
       doubleJumpVel: 750,
-      gravityScale: 1.05,
-      weightKg: 1.12,
+      gravityScale: 1.06,
+      weightKg: 1.1,
     },
     // Trapper : portée longue, startup moyen-lent, slow + jauge de gel
     // sur chaque coup (100 points = gel bref, voir moteur).

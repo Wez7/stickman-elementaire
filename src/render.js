@@ -558,6 +558,10 @@ function parseAnim(f, state) {
 
 // Easings d'animation : anticipation lente, frappe explosive, retour amorti.
 function easeOutCubic(p) { return 1 - Math.pow(1 - p, 3); }
+function smooth01(x) { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t); }
+// smootherstep : dérivée nulle aux deux bouts, aucune rupture de vitesse
+// de pose aux transitions de locomotion.
+function smoother01(x) { const t = clamp(x, 0, 1); return t * t * t * (10 - 15 * t + 6 * t * t); }
 function easeInCubic(p) { return p * p * p; }
 function easeOutBack(p) {
   const c = 1.9;
@@ -644,15 +648,15 @@ function computePose(f, time) {
 
   switch (state) {
     case 'run': {
-      const speedF = clamp(Math.abs(vx) / 330, 0.35, 1.5);
-      const ph = t * 12.5 * speedF + seed;
+      const gp = gaitParams(Math.abs(vx));
+      const ph = t * Math.PI * gp.cadence + seed;
       const s = Math.sin(ph);
       const c = Math.cos(ph);
-      const stride = 26 + speedF * 7;
+      const stride = gp.amplitude;
       pose.bob = -Math.abs(Math.sin(ph)) * 4.6;
       pose.squashY = 1 + Math.sin(ph * 2) * 0.045;
       pose.squashX = 1 - Math.sin(ph * 2) * 0.035;
-      pose.lean = 0.10 + speedF * 0.13; // torse penché dans la course
+      pose.lean = 0.025 + 0.235 * smooth01((Math.abs(vx) - 60) / 500);
       pose.hip = [4, -44];
       pose.chest = [11, -68];
       pose.head = [16, -81];
@@ -660,8 +664,9 @@ function computePose(f, time) {
       pose.legF = [[5, -44], [5 + s * 20 + 8, -23 - Math.max(0, c) * 11], [5 + s * stride, -Math.max(0, -c) * 16]];
       pose.legB = [[3, -44], [3 - s * 20 + 5, -23 - Math.max(0, -c) * 11], [3 - s * stride, -Math.max(0, c) * 16]];
       // Bras strictement opposés aux jambes, coudes pliés façon sprinteur.
-      pose.armF = [[12, -66], [12 - s * 16 - 3, -52], [17 - s * 24, -58 - Math.max(0, s) * 5]];
-      pose.armB = [[10, -66], [10 + s * 16 - 3, -52], [15 + s * 24, -58 - Math.max(0, -s) * 5]];
+      const armAmp = 6 + 14 * smooth01((Math.abs(vx) - 60) / 500);
+      pose.armF = [[12, -66], [9 - s * armAmp * 0.55, -52], [16 - s * armAmp, -58 - Math.max(0, s) * 5]];
+      pose.armB = [[10, -66], [7 + s * armAmp * 0.55, -52], [14 + s * armAmp, -58 - Math.max(0, -s) * 5]];
       applyLanding();
       break;
     }
@@ -1072,16 +1077,68 @@ function ikLimb(limb, pole, forcedLen) {
   return solveIK(limb[0], limb[2], len1, len2, pole);
 }
 
-// Pied de course : phase d'appui (u<0,5) linéaire de +A à -A au sol, phase
-// d'oscillation (u>=0,5) retour en avant pied levé. Si la phase avance à
-// dφ/dt = π·vx_local/(2A), la vitesse du pied en appui vaut exactement
-// -vx_local : le pied est fixe dans le monde, aucun glissement.
-function gaitFoot(phase, amplitude, lift) {
+// Paramètres de démarche selon la vitesse réelle (px/s). L'amplitude A
+// (demi-foulée) croît de ~14 px en marche lente à 35 px en dash, pendant
+// que le duty factor D (fraction du cycle en appui, par pied) décroît de
+// ~0,55 (double appui, marche) à ~0,36 (phase aérienne, course/dash).
+// Longueur de pas = A/D (le corps avance aussi pendant la phase
+// aérienne), cadence = v·D/A : les deux croissent avec la vitesse, la
+// cadence sans exploser (1,9 pas/s à 60 px/s, ~5,5 à 350, ~6,4 en dash
+// à 620), au lieu du pas quasi constant de 44-54 px d'avant.
+function gaitParams(speed) {
+  const v = Math.abs(num(speed, 0));
+  const amplitude = clamp(12 + 0.039 * v, 13, 35);
+  const duty = 0.34 + 0.24 * Math.exp(-v / 260);
+  const lift = clamp(3.5 + 0.033 * v, 5, 24);
+  const stepLength = amplitude / duty;
+  return {
+    amplitude, duty, lift, stepLength,
+    cadence: v / stepLength,
+    speedK: smooth01((v - 60) / 500),
+  };
+}
+
+// Pied de démarche : appui (u<D) linéaire de +A à -A au sol, oscillation
+// (u>=D) retour en avant pied levé. Si la phase avance à
+// dφ/dt = π·D·vx_local/A, la vitesse du pied en appui vaut exactement
+// -vx_local : pied fixe dans le monde, aucun glissement. L'oscillation
+// est une cubique d'Hermite dont la dérivée aux extrémités vaut celle de
+// l'appui (pied qui recule par rapport au corps au décollement et avant
+// la pose, rétraction réelle) : pas de rupture de vitesse du pied aux
+// transitions appui/oscillation. Dérivée bornée pour limiter le
+// dépassement (~12 % de A) en dash. La levée a une dérivée nulle aux
+// extrémités (bump lissé) pour la même raison.
+function gaitFoot(phase, amplitude, lift, duty = 0.5) {
+  const d = clamp(num(duty, 0.5), 0.25, 0.65);
   const u = ((phase / TAU) % 1 + 1) % 1;
-  if (u < 0.5) return [amplitude * (1 - 4 * u), 0, true];
-  const v = (u - 0.5) * 2;
-  const smooth = v * v * (3 - 2 * v);
-  return [-amplitude + 2 * amplitude * smooth, -Math.sin(v * Math.PI) * lift, false];
+  if (u < d) return [amplitude * (1 - 2 * u / d), 0, true];
+  const w = (u - d) / (1 - d);
+  const m = Math.min(2 * (1 - d) / d, 2.4);
+  const s = -1 - m * w + (6 + 3 * m) * w * w - (4 + 2 * m) * w * w * w;
+  const bump = Math.sin(Math.PI * w);
+  const shaped = bump * bump * (3 - 2 * bump);
+  return [amplitude * s, -lift * shaped, false];
+}
+
+// Bras en contre-balancement synchronisé sur la phase de foulée : à
+// φ=0 le pied avant se pose devant, le bras avant est derrière ;
+// cos(φ) pilote les deux bras en opposition exacte des jambes.
+// Amplitude et flexion du coude croissent avec la vitesse (marche :
+// balancement faible bras bas ; dash : coudes pliés façon sprinteur).
+function counterSwingArms(pose, phase, speedK) {
+  const amp = 6 + 14 * speedK;
+  const bend = speedK;
+  const c = Math.cos(phase);
+  const shF = [pose.chest[0] + 1, pose.chest[1] + 2];
+  const shB = [pose.chest[0] - 1, pose.chest[1] + 2];
+  return {
+    armF: [shF,
+      [shF[0] - amp * 0.55 * c - 3, shF[1] + 15 - bend * 4],
+      [shF[0] - amp * c + 4, shF[1] + 9 - bend * 7]],
+    armB: [shB,
+      [shB[0] + amp * 0.55 * c - 3, shB[1] + 15 - bend * 4],
+      [shB[0] + amp * c + 4, shB[1] + 9 - bend * 7]],
+  };
 }
 
 // Colonne en courbe : bassin → torse → cou échantillonnés sur deux
@@ -1112,51 +1169,202 @@ function spinePoints(pose, localVx) {
 // s'intègre avec dt, jamais remise à zéro au changement d'état.
 const BREATH_RATE = { feu: 2.9, eau: 2.0, terre: 1.6, air: 2.4, foudre: 3.3, glace: 1.8 };
 
-// Raffinement v3 d'une pose brute : démarche ancrée en course, respiration
-// continue, puis IK sur les quatre membres.
+// Raffinement v3 d'une pose brute : démarche proportionnelle à la
+// vitesse et ancrée en appui, phase de foulée continue à travers
+// saut/chute/atterrissage, inclinaison selon l'accélération, bras en
+// contre-balancement de phase, respiration continue, IK quatre membres.
 function refinePoseV3(pose, f, cache, dt) {
   const state = f.state || 'idle';
   const facing = f.facing < 0 ? -1 : 1;
-  const localVx = num(f.vx, 0) * facing;
+  const vx = num(f.vx, 0);
+  const localVx = vx * facing;
+  const landing = clamp(num(f.landing, 0), 0, 1);
 
-  // Respiration/micro-balancement continus entre états.
+  // Accélération horizontale mesurée (monde, puis projetée sur le regard :
+  // un retournement ne crée pas de pic fictif), lissée τ=0,07 s. Le
+  // dash (vx instantanée) et le freinage/skid produisent un sursaut
+  // d'inclinaison qui retombe, en plus de l'inclinaison de vitesse.
+  if (cache.prevVxGait !== null && dt > 0) {
+    const raw = clamp((vx - cache.prevVxGait) / dt * facing, -6000, 6000);
+    cache.accelSmooth += (raw - cache.accelSmooth) * (1 - Math.exp(-dt / 0.07));
+  } else if (dt > 0) {
+    cache.accelSmooth = 0;
+  }
+  if (dt > 0 || cache.prevVxGait === null) cache.prevVxGait = vx;
+  const accelLean = 0.15 * Math.tanh(cache.accelSmooth / 2400);
+  cache.accelLean = accelLean;
+
+  const loco = state === 'run' || state === 'jump' || state === 'fall';
+  const gp = gaitParams(Math.abs(localVx));
+
+  // Paramètres de démarche lissés (τ=0,10 s au sol) : l'amplitude suit la
+  // vitesse sans saut quand elle change vite (dash, freinage). Reprise à
+  // froid (phase nulle) : calage direct sur la vitesse du moment.
+  if (cache.gaitAmp === null || cache.runPhase === null) {
+    cache.gaitAmp = gp.amplitude;
+    cache.gaitDuty = gp.duty;
+    cache.gaitLift = gp.lift;
+  }
+  const prevAmp = cache.gaitAmp;
+  const prevDuty = cache.gaitDuty;
+  if (dt > 0 && (loco || state === 'idle')) {
+    const k = 1 - Math.exp(-dt / (state === 'run' ? 0.10 : 0.16));
+    cache.gaitAmp += (gp.amplitude - cache.gaitAmp) * k;
+    cache.gaitDuty += (gp.duty - cache.gaitDuty) * k;
+    cache.gaitLift += (gp.lift - cache.gaitLift) * k;
+  }
+  const ampRate = dt > 0 ? (cache.gaitAmp - prevAmp) / dt : 0;
+  const dutyRate = dt > 0 ? (cache.gaitDuty - prevDuty) / dt : 0;
+  const amp = cache.gaitAmp;
+  const duty = cache.gaitDuty;
+
+  if (loco) {
+    // Phase jamais remise à zéro entre course/saut/chute. À froid, la
+    // phase initiale épouse la pose idle ±14 px : en marche uB≈0,5
+    // (pied arrière en fin d'appui à -A, pied avant qui se pose à +A),
+    // en dash uB=0,75·D (appui arrière, pied avant en oscillation
+    // proche de sa pose) pour partir sans pop depuis l'arrêt.
+    if (cache.runPhase === null) {
+      cache.runPhase = TAU * lerp(0.5, duty * 0.75, gp.speedK) - Math.PI;
+    }
+    const speedK = gp.speedK;
+
+    // Ancrage exact du pied d'appui même quand A, D et la hanche varient
+    // pendant l'appui : dφ/dt corrige leurs dérivées pour le pied en
+    // appui principal (le plus proche du milieu d'appui en double appui).
+    let hipX = pose.hip[0];
+    if (state === 'run') hipX = lerp(1, 5, speedK);
+    const hipRate = (dt > 0 && cache.prevHipX !== null && state === 'run')
+      ? (hipX - cache.prevHipX) / dt : 0;
+    cache.prevHipX = state === 'run' ? hipX : null;
+
+    if (dt > 0) {
+      if (state === 'run') {
+        const frac = (ph) => ((ph / TAU) % 1 + 1) % 1;
+        let corr = hipRate;
+        let best = null;
+        for (const u of [frac(cache.runPhase), frac(cache.runPhase + Math.PI)]) {
+          if (u < duty && (best === null || Math.abs(u - duty / 2) < Math.abs(best - duty / 2))) {
+            best = u;
+          }
+        }
+        if (best !== null) {
+          const sStance = 1 - 2 * best / duty;
+          corr += ampRate * sStance + (1 - sStance) * amp * dutyRate / duty;
+        }
+        cache.runPhase += dt * Math.PI * duty / amp * (localVx + corr);
+      } else {
+        // En l'air la foulée continue au ralenti (×0,62) dans le sens du
+        // déplacement : à l'atterrissage, le pas reprend où il en était
+        // par rapport à la distance parcourue, sans rupture de phase.
+        // Saut quasi vertical : pédalage lent résiduel.
+        const airRate = Math.abs(localVx) >= 30
+          ? Math.PI * duty / amp * localVx * 0.62
+          : 2.0 * (localVx < 0 ? -1 : 1);
+        cache.runPhase += dt * airRate;
+      }
+    }
+    const phase = cache.runPhase;
+    const footF = gaitFoot(phase, amp, cache.gaitLift, duty);
+    const footB = gaitFoot(phase + Math.PI, amp, cache.gaitLift, duty);
+
+    if (state === 'run') {
+      cache.airK += (0 - cache.airK) * (dt > 0 ? 1 - Math.exp(-dt / 0.07) : 0);
+      // Posture interpolée marche droite -> sprint penché selon la
+      // vitesse, plus le sursaut d'accélération. Rebond vertical porté
+      // par hanche/torse/tête uniquement : pose.bob (translation du
+      // corps entier) est annulé, sinon le pied d'appui flotterait.
+      const hipY = -(45.5 - 4.5 * speedK)
+        + (f.element === 'terre' ? 2 : f.element === 'air' ? -1 : 0);
+      const bobAmp = 0.8 + 3.2 * speedK;
+      const bobY = -bobAmp * Math.abs(Math.sin(phase));
+      pose.hip = [hipX, hipY + bobY];
+      pose.chest = [lerp(4, 12, speedK), lerp(-70, -67, speedK) + bobY * 0.9];
+      pose.head = [lerp(6, 17, speedK), lerp(-83, -80, speedK) + bobY * 0.85];
+      pose.bob = 0;
+      pose.squashX = 1; // sinon la déformation ferait glisser l'appui
+      pose.squashY = 1 + (0.015 + 0.025 * speedK) * Math.sin(2 * phase - 0.6);
+      pose.lean = clamp(0.025 + 0.235 * speedK + accelLean, -0.18, 0.42);
+      // Longueur de jambe dimensionnée sur la hanche au plus haut du
+      // rebond : sinon l'IK clampe en fin d'appui à haute vitesse et le
+      // pied glisse (mesuré 0,68 px/frame en dash avant correction).
+      const legLen = clamp(0.545 * Math.hypot(amp, Math.abs(hipY) + bobAmp), 22, 30.5);
+      pose.legF = ikLimb([[hipX + 1, pose.hip[1]], [0, 0], [hipX + footF[0], footF[1]]], [1, 0.15], legLen);
+      pose.legB = ikLimb([[hipX - 1, pose.hip[1]], [0, 0], [hipX + footB[0], footB[1]]], [1, 0.15], legLen);
+      const arms = counterSwingArms(pose, phase, speedK);
+      pose.armF = arms.armF;
+      pose.armB = arms.armB;
+    } else {
+      // Saut/chute : la pose aérienne de computePose est mélangée depuis
+      // la pose de foulée (airK lissé, τ=0,09 s). Au décollage airK≈0 :
+      // les jambes partent exactement de la foulée. En chute proche du
+      // sol, airK retombe : les jambes se réalignent sur la foulée avant
+      // le contact, l'atterrissage ne crée pas de pop de pose.
+      let airTarget = state === 'jump' ? 0.8 : 0.55;
+      if (state === 'fall') {
+        const plat = platformBelow(num(f.x, 0), num(f.y, 0));
+        const height = plat ? plat.height : 999;
+        if (num(f.vy, 0) > 200 && height < 120) airTarget = 0.12;
+        else if (height < 60) airTarget = 0.25;
+      }
+      if (dt > 0) cache.airK += (airTarget - cache.airK) * (1 - Math.exp(-dt / (state === 'jump' ? 0.13 : 0.09)));
+      const k = smoother01(cache.airK);
+      const airBase = 8 * k;
+      const legLen = clamp(0.535 * Math.hypot(amp, Math.abs(pose.hip[1]) - airBase), 22, 29.5);
+      const gaitLegF = [pose.hip[0] + footF[0], footF[1] * (1 - 0.4 * k) - airBase];
+      const gaitLegB = [pose.hip[0] + footB[0], footB[1] * (1 - 0.4 * k) - airBase];
+      pose.legF = ikLimb([[pose.hip[0] + 1, pose.hip[1]], [0, 0],
+        lerpPt(gaitLegF, pose.legF[2], k)], [1, 0.15], legLen);
+      pose.legB = ikLimb([[pose.hip[0] - 1, pose.hip[1]], [0, 0],
+        lerpPt(gaitLegB, pose.legB[2], k)], [1, 0.15], legLen);
+      const arms = counterSwingArms(pose, phase, speedK);
+      pose.armF = lerpLimb(arms.armF, pose.armF, k);
+      pose.armB = lerpLimb(arms.armB, pose.armB, k);
+      pose.lean = clamp(pose.lean + accelLean * 0.75, -0.3, 0.45);
+    }
+  } else {
+    cache.prevHipX = null;
+    // Phase conservée à travers attaque/spécial/garde/idle bref (reprise
+    // de course continue), réinitialisée après un idle prolongé ou une
+    // réaction qui casse la locomotion.
+    if (state === 'idle') {
+      cache.idleTime += dt;
+      if (cache.idleTime > 0.35) cache.runPhase = null;
+    } else {
+      cache.idleTime = 0;
+    }
+    if (state === 'hurt' || state === 'dead' || state === 'dodge' ||
+        state === 'grabbed' || state === 'throw' || state === 'ult') {
+      cache.runPhase = null;
+      cache.airK = 0;
+    }
+    if ((state === 'idle' || state === 'shield') && dt > 0) {
+      cache.airK += (0 - cache.airK) * (1 - Math.exp(-dt / 0.07));
+    }
+    if (state === 'idle' || state === 'shield') {
+      pose.lean = clamp(pose.lean + accelLean * 0.55, -0.25, 0.35);
+    }
+    // Atterrissage en idle : l'écrasement horizontal ferait glisser les
+    // pieds, l'écrasement vertical + chute de hanche portent la lecture.
+    if (state === 'idle' && landing > 0.01) pose.squashX = 1;
+    pose.legF = ikLimb(pose.legF, [1, 0.15]);
+    pose.legB = ikLimb(pose.legB, [1, 0.15]);
+  }
+
+  // Respiration/micro-balancement continus entre états (après la
+  // locomotion : elle s'ajoute à la posture de foulée sans la déplacer).
   cache.breathPhase += dt * (BREATH_RATE[f.element] || 2.2);
   const calm = state === 'hurt' || state === 'dead' || state === 'dodge' || state === 'ult';
   if (!calm) {
-    const amp = (state === 'attack' || state === 'special' || state === 'run') ? 0.35 : 1;
+    const ampBr = (state === 'attack' || state === 'special' || state === 'run') ? 0.35 : 1;
     const br = Math.sin(cache.breathPhase + seedPhase(f));
-    const sway = Math.sin(cache.breathPhase * 0.47 + seedPhase(f)) * 0.8 * amp;
-    pose.chest[1] += br * 0.9 * amp;
+    const sway = Math.sin(cache.breathPhase * 0.47 + seedPhase(f)) * 0.8 * ampBr;
+    pose.chest[1] += br * 0.9 * ampBr;
     pose.chest[0] += sway * 0.6;
-    pose.head[1] += br * 1.1 * amp;
+    pose.head[1] += br * 1.1 * ampBr;
     pose.head[0] += sway;
-    pose.armF[2][1] += br * 1.4 * amp;
-    pose.armB[2][1] -= br * 1.4 * amp;
-  }
-
-  // Course : phase intégrée depuis la vitesse réelle, pieds ancrés en appui.
-  if (state === 'run') {
-    const speed = Math.abs(localVx);
-    const amplitude = clamp(16 + speed * 0.04, 22, 27);
-    if (cache.runPhase === null) cache.runPhase = seedPhase(f);
-    // dφ/dt = π·vx/(2A) : pied d'appui fixe dans le monde (voir gaitFoot).
-    cache.runPhase += dt * Math.PI * localVx / (2 * amplitude);
-    const lift = 11 + clamp(speed / 55, 0, 8);
-    const hipY = pose.hip[1];
-    const footF = gaitFoot(cache.runPhase, amplitude, lift);
-    const footB = gaitFoot(cache.runPhase + Math.PI, amplitude, lift);
-    pose.legF = [[pose.hip[0] + 1, hipY], [0, 0], [pose.hip[0] + footF[0], footF[1]]];
-    pose.legB = [[pose.hip[0] - 1, hipY], [0, 0], [pose.hip[0] + footB[0], footB[1]]];
-    // Rebond synchronisé sur les appuis, pas sur stateTime. squashX figé
-    // à 1 : sinon la déformation ferait glisser le pied d'appui.
-    pose.bob = -Math.abs(Math.sin(cache.runPhase)) * 3.6;
-    pose.squashX = 1;
-    pose.legF = ikLimb(pose.legF, [1, 0.15], 26);
-    pose.legB = ikLimb(pose.legB, [1, 0.15], 26);
-  } else {
-    cache.runPhase = null;
-    pose.legF = ikLimb(pose.legF, [1, 0.15]);
-    pose.legB = ikLimb(pose.legB, [1, 0.15]);
+    pose.armF[2][1] += br * 1.4 * ampBr;
+    pose.armB[2][1] -= br * 1.4 * ampBr;
   }
 
   // Regard : la tête s'oriente légèrement vers la direction de
@@ -1177,7 +1385,8 @@ function refinePoseV3(pose, f, cache, dt) {
   }
 
   // Bras : coude vers le bas-arrière, main sur la cible de la pose
-  // (arc d'attaque, garde, charge…) sans dépasser la portée du bras.
+  // (arc d'attaque, garde, charge, contre-balancement…) sans dépasser
+  // la portée du bras.
   if (state !== 'dodge' && state !== 'dead') {
     pose.armF = ikLimb(pose.armF, [-0.45, 1]);
     pose.armB = ikLimb(pose.armB, [-0.45, 1]);
@@ -1219,7 +1428,18 @@ function springHead(pose, cache, dt) {
 
 // Crochets de test numérique (IK, démarche, colonne) : purs, sans effet de bord.
 export const __animTest = {
-  solveIK, gaitFoot, spinePoints, blendDurationFor, strikeCurve, parseAnim, computePose,
+  solveIK, gaitFoot, gaitParams, spinePoints, blendDurationFor, strikeCurve, parseAnim, computePose,
+  gaitStateOf: (f) => {
+    const c = renderCache.get(f);
+    return c ? {
+      phase: c.runPhase, amplitude: c.gaitAmp, duty: c.gaitDuty, lift: c.gaitLift,
+      airK: c.airK, accelLean: c.accelLean, accelSmooth: c.accelSmooth,
+    } : null;
+  },
+  lastPoseOf: (f) => {
+    const c = renderCache.get(f);
+    return c && c.lastPose ? JSON.parse(JSON.stringify(c.lastPose)) : null;
+  },
   footAnchorOf: (f) => {
     const c = renderCache.get(f);
     return c && c.footAnchor
@@ -1249,6 +1469,11 @@ function cacheOf(f) {
       prevX: null, prevY: null,
       // v3 passe 2 : phase d'attaque, ancre de pied, membres précédents (smear).
       phase: null, footAnchor: null, lastFootWorld: null, prevLimbs: null,
+      // fluidité mouvement : démarche lissée, accélération, blend ancré.
+      gaitAmp: null, gaitDuty: null, gaitLift: null, airK: 0, idleTime: 0,
+      prevVxGait: null, prevHipX: null, accelSmooth: 0, accelLean: 0,
+      blendFromState: null, blendX: 0, blendY: 0, blendAnchorLeg: 'legB',
+      lastDrawX: null, lastDrawY: null,
     };
     renderCache.set(f, c);
   }
@@ -1259,7 +1484,7 @@ const lerpPt = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
 const lerpLimb = (a, b, k) => a.map((p, i) => lerpPt(p, b[i], k));
 // Mélange deux poses. Swoosh et orbe viennent toujours de la pose cible :
 // la frappe n'est jamais retardée par la transition du corps.
-function blendPose(a, b, k) {
+function blendPose(a, b, k, legK) {
   if (!a || k >= 1) return b;
   return {
     bob: lerp(a.bob, b.bob, k),
@@ -1272,8 +1497,8 @@ function blendPose(a, b, k) {
     head: lerpPt(a.head, b.head, k),
     armF: lerpLimb(a.armF, b.armF, k),
     armB: lerpLimb(a.armB, b.armB, k),
-    legF: lerpLimb(a.legF, b.legF, k),
-    legB: lerpLimb(a.legB, b.legB, k),
+    legF: lerpLimb(a.legF, b.legF, legK ? legK.legF : k),
+    legB: lerpLimb(a.legB, b.legB, legK ? legK.legB : k),
     swoosh: b.swoosh,
     orb: b.orb,
     aura: lerp(a.aura, b.aura, k),
@@ -1293,8 +1518,15 @@ function blendDurationFor(from, to, fromPhase, toPhase) {
   if (atk(to) && toPhase === 'active' && fromPhase === 'startup') return 0;
   if (atk(to) && toPhase === 'recovery') return 0.10;
   if (atk(from) && !atk(to)) return 0.10; // recovery vers idle/course…
-  if (to === 'jump' || to === 'fall') return 0.04;
-  if ((from === 'idle' && to === 'run') || (from === 'run' && to === 'idle')) return 0.07;
+  // Locomotion : blends plus longs en smootherstep (dérivée nulle aux
+  // bouts) + pieds de la pose source ancrés au monde pendant le blend,
+  // la phase de foulée étant par ailleurs continue (refinePoseV3).
+  if (from === 'jump' && to === 'fall') return 0.12;
+  if (from === 'run' && (to === 'jump' || to === 'fall')) return 0.11;
+  if (from === 'fall' && (to === 'run' || to === 'idle')) return 0.08;
+  if (to === 'jump' || to === 'fall') return 0.06;
+  if (from === 'idle' && to === 'run') return 0.12;
+  if (from === 'run' && to === 'idle') return 0.09;
   if (to === 'shield' || to === 'grab') return 0.05;
   return 0.07;
 }
@@ -1976,6 +2208,9 @@ export function drawStickman(ctx, f, time = 0) {
     cache.headPos = null;
     cache.footAnchor = null;
     cache.prevLimbs = null;
+    cache.gaitAmp = null; cache.airK = 0; cache.idleTime = 0;
+    cache.prevVxGait = null; cache.prevHipX = null; cache.accelSmooth = 0;
+    cache.blendFromState = null;
     dt = 0;
   }
   // Téléportation (réapparition) : la tête et la démarche repartent à neuf,
@@ -1986,6 +2221,9 @@ export function drawStickman(ctx, f, time = 0) {
     cache.tails = null;
     cache.footAnchor = null;
     cache.prevLimbs = null;
+    cache.gaitAmp = null; cache.airK = 0; cache.idleTime = 0;
+    cache.prevVxGait = null; cache.prevHipX = null; cache.accelSmooth = 0;
+    cache.blendFromState = null; cache.fromPose = null;
   }
   cache.prevX = x;
   cache.prevY = y;
@@ -2000,8 +2238,35 @@ export function drawStickman(ctx, f, time = 0) {
     const dur = blendDurationFor(cache.state, state, cache.phase, animNow.phase);
     if (cache.lastPose && dur > 0 && !instant(state) && !instant(cache.state)) {
       cache.fromPose = cache.lastPose;
-      cache.blendStart = t;
+      // La transition a eu lieu pendant l'intervalle écoulé : démarrer
+      // le blend à t-dt évite une frame de pose gelée puis un rattrapage
+      // en rupture de vitesse (blends courts d'attaque inchangés).
+      cache.blendStart = dur >= 0.06 ? t - dt : t;
       cache.blendDur = dur;
+      cache.blendFromState = cache.state;
+      // Origine du blend = position de la frame précédente (celle de la
+      // pose source), pas la position courante déjà déplacée.
+      cache.blendX = cache.lastDrawX !== null ? cache.lastDrawX : x;
+      cache.blendY = cache.lastDrawY !== null ? cache.lastDrawY : y;
+      // Pied à ancrer : celui en appui dans la foulée (le plus proche du
+      // milieu d'appui), sinon le prochain à se poser, sinon le plus bas.
+      cache.blendAnchorLeg = 'legB';
+      if (cache.runPhase !== null && cache.gaitDuty) {
+        const fracPh = (ph) => ((ph / TAU) % 1 + 1) % 1;
+        const uF = fracPh(cache.runPhase);
+        const uB = fracPh(cache.runPhase + Math.PI);
+        const stanceF = uF < cache.gaitDuty;
+        const stanceB = uB < cache.gaitDuty;
+        if (stanceF && stanceB) {
+          cache.blendAnchorLeg = Math.abs(uF - cache.gaitDuty / 2) <= Math.abs(uB - cache.gaitDuty / 2) ? 'legF' : 'legB';
+        } else if (stanceF || stanceB) {
+          cache.blendAnchorLeg = stanceF ? 'legF' : 'legB';
+        } else {
+          cache.blendAnchorLeg = uF >= uB ? 'legF' : 'legB';
+        }
+      } else if (cache.lastPose.legF[2][1] > cache.lastPose.legB[2][1] + 0.5) {
+        cache.blendAnchorLeg = 'legF';
+      }
     } else {
       cache.fromPose = null;
     }
@@ -2011,7 +2276,47 @@ export function drawStickman(ctx, f, time = 0) {
   let pose = rawPose;
   if (cache.fromPose) {
     const k = clamp((t - cache.blendStart) / cache.blendDur, 0, 1);
-    pose = blendPose(cache.fromPose, rawPose, easeOutCubic(k));
+    const locoStates = ['idle', 'run', 'jump', 'fall'];
+    const locoBlend = locoStates.includes(cache.blendFromState) && locoStates.includes(state);
+    let fromPose = cache.fromPose;
+    // Pied d'appui de la pose source ancré au monde pendant le blend :
+    // sans cela la pose source figée en coordonnées locales glisse avec
+    // le corps (atterrissage en course, départ, arrêt, décollage). Seul
+    // le pied d'appui est ancré, le pied en oscillation reste libre ;
+    // genou décalé à moitié, décalage en cap doux tanh (une saturation
+    // dure créait une rupture de vitesse mesurée de ~16 px/frame²).
+    const anchorable = !['hurt', 'dead', 'dodge', 'grabbed', 'throw', 'ult']
+      .includes(cache.blendFromState) && state !== 'hurt';
+    if (anchorable) {
+      const dxL = 34 * Math.tanh(-(x - cache.blendX) * facing / 34);
+      // Ancrage vertical atténué au décollage/atterrissage : l'étirement
+      // de pointe de pied reste lisible sans tirer le pied sous le sol.
+      const dyScale = (state === 'jump' || state === 'fall' ||
+        cache.blendFromState === 'jump' || cache.blendFromState === 'fall') ? 0.5 : 1;
+      const dyL = 24 * Math.tanh(-(y - cache.blendY) / 24) * dyScale;
+      if (dxL !== 0 || dyL !== 0) {
+        const leg = fromPose[cache.blendAnchorLeg];
+        const shifted = [
+          leg[0],
+          [leg[1][0] + dxL * 0.45, leg[1][1] + dyL * 0.45],
+          [leg[2][0] + dxL, leg[2][1] + dyL],
+        ];
+        fromPose = { ...fromPose, [cache.blendAnchorLeg]: shifted };
+      }
+    }
+    const kEased = locoBlend ? smoother01(k) : easeOutCubic(k);
+    // Le pied non ancré rejoint la pose cible plus vite : il doit être
+    // sur sa trajectoire de foulée avant de se poser, sinon son point
+    // de pose glisse pendant la fin du blend (mesuré 3,2 px/frame en
+    // dash). Le pied ancré suit le blend normal.
+    let legK = null;
+    if (locoBlend) {
+      const fastK = smoother01(Math.min(1, k * 1.35));
+      legK = cache.blendAnchorLeg === 'legF'
+        ? { legF: kEased, legB: fastK }
+        : { legF: fastK, legB: kEased };
+    }
+    pose = blendPose(fromPose, rawPose, kEased, legK);
     if (k >= 1) cache.fromPose = null;
   }
   // Pied d'appui ancré au sol pendant attaque/atterrissage, puis inertie
@@ -2048,6 +2353,8 @@ export function drawStickman(ctx, f, time = 0) {
   };
   cache.lastPose = pose;
   cache.lastTime = t;
+  cache.lastDrawX = x;
+  cache.lastDrawY = y;
 
   const burn = statusValue(f, 'burn', 'burning');
   const slow = statusValue(f, 'slow', 'slowed');

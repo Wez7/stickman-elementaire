@@ -166,17 +166,86 @@ const game = {
   screen: 'menu', time: 0, shake: 0, hitstop: 0, slowmo: 0,
   cursors: [0, 3], locked: [false, false], choices: ['feu', 'glace'],
   fighters: [], projectiles: [], effects: [], timer: 300, countdown: 0,
-  winner: null, stats: null, cam: { x: 0, y: -90, scale: 0.92 },
+  winner: null, stats: null,
+  cam: { x: 0, y: -90, scale: 0.92, vx: 0, vy: 0, vLog: 0, weights: [1, 1],
+    shakeX: 0, shakeY: 0, shakeT: 0, tx: 0, ty: -90, tScale: 0.92 },
   suddenDeath: false, matchOver: false,
   mode: 'match', // 'match' | 'training' | 'tournament'
-  matchElapsed: 0,
+  matchElapsed: 0, initialStocks: 3, // vies au départ du match (intensité musicale)
   training: { playerElement: 'feu', dummyElement: 'glace', dummyMode: 'idle', percent: 0, showHitboxes: true },
   tournament: null,
   names: ['Joueur 1', 'Joueur 2'],
 };
 
+// ---------- Hooks audio (branche audio) ----------
+// Intensité musicale, calculée chaque frame (updateMusicIntensity, appelée
+// en tête de frameInner) et poussée vers sound.setMusicIntensity quand elle
+// bouge d'au moins 0,0005 (évite 60 événements d'automatisation WebAudio/s
+// pour un changement inaudible ; l'audio lisse en fondu tau ~0,35 s).
+// Formule en combat, bornée 0..1 :
+//   intensité = 0,22                                  (base de combat)
+//             + 0,48 × clamp(% max vivant / 150)      (danger d'éjection)
+//             + 0,30 × (vies perdues / vies initiales totales)
+// Exemples (3 vies) : départ 0,22 ; 75 % -> 0,46 ; 150 % -> 0,70 ;
+// 150 % et 2 vies perdues au total -> 0,80 ; dernière vie des deux côtés
+// à 150 % -> 0,90. Mort subite = 1. Entraînement : vies ignorées (aucune
+// perte), seul le % du mannequin compte. Hors combat (menus, résultat,
+// compte à rebours) : retour au calme 0,15. Pause : valeur conservée
+// (musique arrêtée), la reprise repart sans creux.
+const AUDIO_HOOKS = {
+  calm: 0.15, base: 0.22, percentWeight: 0.48, percentFull: 150,
+  stocksWeight: 0.30, panMax: 0.85, // jamais de panoramique dur ±1
+};
+const clamp01 = (v) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
+function musicIntensityFor(fighters) {
+  if (!fighters || fighters.length < 2) return AUDIO_HOOKS.calm;
+  if (game.suddenDeath) return 1;
+  const maxPercent = Math.max(0, ...fighters.filter(f => !f.dead)
+    .map(f => f.percent || 0));
+  let lostRatio = 0;
+  if (game.mode !== 'training') {
+    const initial = Math.max(1, game.initialStocks || settings.stocks || 3);
+    const lost = fighters.reduce((sum, f) => sum + Math.max(0, initial - (f.stocks ?? initial)), 0);
+    lostRatio = clamp01(lost / (initial * fighters.length));
+  }
+  return clamp01(AUDIO_HOOKS.base
+    + AUDIO_HOOKS.percentWeight * clamp01(maxPercent / AUDIO_HOOKS.percentFull)
+    + AUDIO_HOOKS.stocksWeight * lostRatio);
+}
+let lastMusicIntensity = null; // dernière valeur poussée vers l'audio
+function updateMusicIntensity() {
+  if (game.screen === 'pause') return; // conservée, reprise sans creux
+  const target = (game.screen === 'fight' && game.countdown <= 0)
+    ? musicIntensityFor(game.fighters) : AUDIO_HOOKS.calm;
+  if (lastMusicIntensity === null || Math.abs(target - lastMusicIntensity) >= 0.0005) {
+    lastMusicIntensity = target;
+    sound.setMusicIntensity(target);
+  }
+}
+// Panoramique stéréo depuis la position horizontale écran (même projection
+// que drawFight, sans le shake) : centre = 0, bords = ±0,85, hors champ
+// clampé. La source est le combattant (ou le point d'impact) qui émet.
+function panForX(worldX) {
+  const screenX = (worldX - game.cam.x) * game.cam.scale + W / 2;
+  return Math.min(1, Math.max(-1, (screenX / W) * 2 - 1)) * AUDIO_HOOKS.panMax;
+}
+const panForFighter = (f) => panForX(f.x);
+// Joue un effet localisé : source = combattant, ou abscisse monde (impact,
+// clash) quand aucun combattant unique n'émet.
+function playAt(name, source) {
+  const pan = typeof source === 'number' ? panForX(source) : panForFighter(source);
+  return sound.play(name, { pan });
+}
+
+// Fondu canvas bref aux transitions d'écran (masque le saut backdrop <->
+// combat) ; jamais sur pause/reprise, où l'image doit rester figée puis
+// repartir sans voile. Les panneaux DOM, eux, basculent d'un bloc.
+const FADE_TIME = 0.14;
+let fadeT = 0;
 function show(name) {
-  const changed = name !== game.screen;
+  const prev = game.screen;
+  const changed = name !== prev;
+  if (changed && name !== 'pause' && !(name === 'fight' && prev === 'pause')) fadeT = FADE_TIME;
   game.screen = name;
   for (const [k, el] of Object.entries(screens)) el.classList.toggle('hidden', k !== name);
   $('hud').classList.toggle('hidden', !(name === 'fight' || name === 'pause'));
@@ -594,8 +663,8 @@ function startMatch() {
   game.projectiles = []; game.effects = []; particles.clear();
   game.timer = settings.time; game.winner = null; game.countdown = 3.2; game.hitstop = 0; game.shake = 0;
   game.slowmo = 0; game.suddenDeath = false; game.matchOver = false;
-  game.matchElapsed = 0;
-  game.cam = { x: 0, y: -90, scale: 0.92 };
+  game.matchElapsed = 0; game.initialStocks = settings.stocks;
+  resetCamera(game.fighters); // cadre de départ exact : aucune dérive pendant le compte à rebours
   clearTimeout(announce._t); $('announce').classList.add('hidden');
   // Journal : l'entraînement ne compte pas dans les statistiques.
   journal.cancelMatch();
@@ -698,8 +767,8 @@ function applyHit(attacker, target, hit) {
     target.shieldStun = 0.12 + hit.damage * 0.008;
     target.shieldRegenDelay = 1;
     target.vx += (hit.dir || attacker.facing) * (120 + hit.knockback * 0.25);
-    sound.play('shield');
-    game.hitstop = Math.max(game.hitstop, hit.damage >= 10 ? 2 : 1);
+    playAt('shield', target);
+    game.hitstop = Math.max(game.hitstop, (hit.damage >= 10 ? 2 : 1) * STEP); // secondes, pas frames rAF
     particles.spawn(target.x, target.y - 52, {
       count: 10, color: '#7dd3fc', color2: '#ffffff', shape: 'spark',
       angle: (hit.dir || attacker.facing) > 0 ? 0 : Math.PI, spread: 1.1,
@@ -707,7 +776,7 @@ function applyHit(attacker, target, hit) {
     });
     if (target.shieldHp <= 0) {
       target.shieldHp = 0; target.shielding = false; target.stun = 2.2;
-      announce('BOUCLIER BRISÉ', 650); sound.play('heavy');
+      announce('BOUCLIER BRISÉ', 650); playAt('heavy', target);
     }
     return 'shield';
   }
@@ -742,7 +811,7 @@ function applyHit(attacker, target, hit) {
     }
     if (target.ulting <= 0) target.ultGauge = clamp(target.ultGauge + hit.damage * 0.55, 0, ULT_MAX);
     particles.burst(target.x, target.y - 52, '#e2e8f0', 8, 240);
-    sound.play('shield'); updateHud();
+    playAt('shield', target); updateHud(); // armure : même retour que le bouclier
     return 'armor';
   }
   target.percent += hit.damage;
@@ -796,7 +865,7 @@ function applyHit(attacker, target, hit) {
     target.frozen = Math.min(hit.freeze.duration, 0.9);
     target.freezeImmune = 3;
     target.freezeGauge = 0;
-    sound.play('freeze');
+    playAt('freeze', target);
   }
   // Jauge de gel (Glace, branche D) : chaque coup non bloqué ajoute des
   // points ; à 100, gel bref 0,75 s puis immunité 3,5 s (pas d'accumulation
@@ -809,17 +878,19 @@ function applyHit(attacker, target, hit) {
       target.frozen = 0.75;
       target.freezeImmune = 3.5;
       announce('GELÉ', 500);
-      sound.play('freeze');
+      playAt('freeze', target);
       particles.burst(target.x, target.y - 52, '#bae6fd', 24, 300);
     }
   }
   // Hitstop calibré par force du coup : sec sur les jabs (le combo respire),
   // marqué sur les gros coups, jamais assez long pour rendre le jeu mou.
+  // Stocké en secondes (frames/60) : à 120/144 Hz, un compteur en frames
+  // rAF durait 2 à 2,4 fois moins longtemps qu'à 60 Hz.
   const hitstopFrames = hit.damage >= 16 ? 7 : hit.damage >= 12 ? 6 : hit.damage >= 9 ? 4
     : hit.damage >= 6 ? 3 : 2;
-  game.hitstop = Math.max(game.hitstop, hitstopFrames);
+  game.hitstop = Math.max(game.hitstop, hitstopFrames * STEP);
   game.shake = Math.min(4 + hit.damage * 0.55, 13);
-  sound.play(hit.damage >= 11 ? 'heavy' : 'hit');
+  playAt(hit.damage >= 11 ? 'heavy' : 'hit', target);
   input.rumble(target.playerIndex, 90 + hit.damage * 6, 0.55, 0.35);
   // Étincelles projetées dans la direction d'éjection + halo élémentaire.
   const launchAngle = Math.atan2(target.vy, target.vx);
@@ -845,7 +916,7 @@ function resolveGrab(entry) {
   foe.shielding = false; clearAttack(foe);
   foe.state = 'grabbed'; foe.stateTime = 0;
   foe.x = f.x + f.facing * 38; foe.y = f.y; foe.vx = 0; foe.vy = 0;
-  sound.play('hit');
+  playAt('hit', foe);
   particles.burst(foe.x, foe.y - 52, f.color, 10, 240);
   return 'grab';
 }
@@ -932,7 +1003,7 @@ function resolvePendingHits() {
       e.attacker.hitbox = null;
       particles.burst(e.attacker.x + e.attacker.facing * 30, e.attacker.y - 60, '#e2e8f0', 10, 260);
     }
-    sound.play('shield');
+    playAt('shield', (grabs[0].attacker.x + grabs[1].attacker.x) / 2);
   } else if (grabs.length === 1) {
     // Grab contre hitbox active : la hitbox gagne, le grab whiff.
     const g = grabs[0], foe = g.target;
@@ -959,7 +1030,7 @@ function resolvePendingHits() {
       if (!overlap(box, swept)) continue;
       f.attack._clashed.add(p);
       const pp = clashPowerOf(p, true);
-      particles.burst(p.x, p.y, '#e2e8f0', 14, 320); sound.play('shield');
+      particles.burst(p.x, p.y, '#e2e8f0', 14, 320); playAt('shield', p.x);
       if (power >= pp) {
         p.life = 0;
         for (const e of pendingHits) if (e.source === p) e.cancelled = true;
@@ -1117,7 +1188,7 @@ function releaseCharge(f, at, auto) {
         + (at.def.recovery ?? 0.25);
       f.cooldowns.special = at.def.cooldown;
       f.attackAnim = at.def.kind === 'pillar' ? 'up' : 'forward';
-      sound.play('charge');
+      playAt('charge', f);
     }
     return;
   }
@@ -1134,7 +1205,7 @@ function releaseCharge(f, at, auto) {
   if (at.kind === 'special') f.cooldowns.special = Math.max(f.cooldowns.special, at.def.cooldown ?? 0);
   else f.cooldowns.attack = Math.max(0, at.totalOverride - at.t) + (at.comboStep === 2 ? 0.12 : 0);
   if (at.key === 'jab') f.comboWindow = active + (at.def.recovery ?? 0.25) + 0.24;
-  sound.play(r >= 1 ? 'charge' : 'swingHeavy');
+  playAt(r >= 1 ? 'charge' : 'swingHeavy', f);
 }
 function startGrab(f, inp) {
   if (!f.onGround) return false;
@@ -1145,7 +1216,7 @@ function startGrab(f, inp) {
   f.state = 'grab'; f.stateTime = 0; f.attackAnim = 'grab';
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null; setAttackTiming(f, def);
   f.cooldowns.attack = def.startup + def.active + def.recovery;
-  sound.play('swing');
+  playAt('swing', f);
   return true;
 }
 function startCommonAttack(f, inp) {
@@ -1174,7 +1245,7 @@ function startCommonAttack(f, inp) {
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null; setAttackTiming(f, a);
   f.cooldowns.attack = a.startup + a.active + a.recovery + (comboStep === 2 ? 0.12 : 0);
   if (a.lunge) f.vx = f.facing * Math.max(f.vx * f.facing, a.lunge);
-  sound.play(a.damage >= 8 || comboStep === 2 ? 'swingHeavy' : 'swing');
+  playAt(a.damage >= 8 || comboStep === 2 ? 'swingHeavy' : 'swing', f);
   return true;
 }
 function specialDirection(f, inp) {
@@ -1183,7 +1254,6 @@ function specialDirection(f, inp) {
   if (Math.abs(inp.axisX) > 0.4) { f.facing = Math.sign(inp.axisX); return 'forward'; }
   return 'neutral';
 }
-const ELEMENT_SOUND = { feu: 'explosion', eau: 'splash', terre: 'rock', air: 'wind', foudre: 'zap', glace: 'freeze' };
 function startSpecial(f, inp) {
   const dirKey = specialDirection(f, inp);
   const def = ELEMENTS[f.element].specials[dirKey];
@@ -1202,11 +1272,12 @@ function startSpecial(f, inp) {
   f.attackAnim = dirKey === 'up' ? 'up' : dirKey === 'down' ? 'down' : 'forward';
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null; setAttackTiming(f, def);
   // Startup long : on entend la charge ; sinon le geste part tout de suite.
-  sound.play((def.startup ?? 0.1) >= 0.17 ? 'charge' : 'swingHeavy');
+  playAt((def.startup ?? 0.1) >= 0.17 ? 'charge' : 'swingHeavy', f);
   return true;
 }
 function spawnSpecial(f, def, dirKey) {
-  sound.play(ELEMENT_SOUND[f.element] || 'projectile');
+  // Signature élémentaire dédiée (branche audio), pan sur le lanceur.
+  playAt('special-' + f.element, f);
   const foe = game.fighters[1 - f.playerIndex];
   const base = { owner: f.playerIndex, element: f.element, color: f.color, color2: f.color2, glow: f.glow, def, hitDone: false, age: 0, damageMul: 1, damageBonus: 0 };
   // Pleine charge : +1 catégorie de clash pour l'entité spawnée, plafond 3.
@@ -1303,7 +1374,7 @@ function startUlt(f) {
   f.attackAnim = 'ult'; f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null;
   setAttackTiming(f, def, def.startup ?? 0.4);
   announce(def.name.toUpperCase(), 800);
-  sound.play('ult'); game.shake = Math.max(game.shake, 7);
+  playAt('ult-' + f.element, f); game.shake = Math.max(game.shake, 7); // signature ultime
   particles.burst(f.x, f.y - 60, f.color, 42, 460);
   // Le startup retarde réellement le spawn ; un coup reçu pendant cette
   // fenêtre annule l'ultime (jauge perdue, contre-jeu possible).
@@ -1494,7 +1565,7 @@ function updateFighter(f, inp, dt) {
       if (shieldCancel && !dodgeCancel) {
         f.landingLag = CHARGE.cancelLag; f.landingLagTotal = CHARGE.cancelLag;
       }
-      sound.play('dodge');
+      playAt('dodge', f);
     }
   }
 
@@ -1595,7 +1666,7 @@ function updateFighter(f, inp, dt) {
           at.wallHitDone = true;
           wall.hp -= 1;
           particles.burst(wall.x, wall.y - wall.h / 2, '#bae6fd', 14, 300);
-          sound.play('hit');
+          playAt('hit', wall.x);
           if (wall.hp <= 0) wall.life = 0;
         }
       }
@@ -1684,7 +1755,7 @@ function updateFighter(f, inp, dt) {
         if (!f.onGround) f.airDodgeLeft--;
         const dir = Math.abs(binp.axisX) > 0.3 ? Math.sign(binp.axisX) : f.facing;
         f.vx = dir * 560; if (!f.onGround) f.vy = Math.min(f.vy, 60);
-        f.state = 'dodge'; f.stateTime = 0; sound.play('dodge');
+        f.state = 'dodge'; f.stateTime = 0; playAt('dodge', f);
         acted = true;
       }
       if (acted) break;
@@ -1719,7 +1790,7 @@ function updateFighter(f, inp, dt) {
         if (f._jumpTap) applyTapImpulse(f, slowMul);
         f.jumpHold = true; f._tapJumpHold = f._jumpTap; f.jumpHeldTime = 0;
         f.fastFalling = false; f.dashTime = 0;
-        sound.play('jump');
+        playAt('jump', f);
       }
       f.jumpBuffer = 0; f._jumpTap = false;
     } else if (f.jumpsLeft > 0) {
@@ -1729,7 +1800,7 @@ function updateFighter(f, inp, dt) {
       if (f._jumpTap) applyTapImpulse(f, slowMul);
       f._jumpTap = false;
       f.jumpHold = false; f._tapJumpHold = false; f.fastFalling = false;
-      sound.play('jump');
+      playAt('jump', f);
       particles.burst(f.x, f.y, f.color, 10, 180);
     }
   }
@@ -1920,7 +1991,7 @@ function updateFighter(f, inp, dt) {
         speed: 90 + f.landingStrength * 190, life: 0.45, size: 6, gravity: -60, drag: 2.4,
       });
     }
-    if (landedSpeed > 520) sound.play('land');
+    if (landedSpeed > 520) playAt('land', f);
   }
   if (f.onGround) {
     const supported = allPlatforms().some(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8 && !dropImmune(f, p));
@@ -1968,7 +2039,7 @@ function updateFighter(f, inp, dt) {
     f.grabbedBy = null;
     if (foe.attack?.grabbedFoe === f) foe.attack.grabbedFoe = null;
     particles.burst(clamp(f.x, BLAST.left + 60, BLAST.right - 60), clamp(f.y, BLAST.top + 60, BLAST.bottom - 60), f.color, 60, 620);
-    sound.play('ko'); game.shake = 16; game.slowmo = 0.35;
+    playAt('ko', f); game.shake = 16; game.slowmo = 0.35; // pan clampé au bord d'éjection
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
     announce('K.O. !', 800);
     f.dead = true; f.respawn = 1.1; clearAttack(f); f.ulting = 0; f._ultPending = null; f.shielding = false;
@@ -2077,7 +2148,7 @@ function applyInteractionFx(fx, att, def, attIsProj, defIsProj) {
   showInteractionMsg(fx.message);
   const cx = (att.x + def.x) / 2, cy = (att.y + def.y) / 2 - 30;
   particles.burst(cx, cy, '#e2e8f0', 22, 340);
-  sound.play('heavy');
+  playAt('heavy', cx);
   att._interactionDone = true;
   if (fx.consumeAttacker) att.life = 0;
   if (fx.consumeDefender) def.life = 0;
@@ -2194,7 +2265,7 @@ function resolveGenericClash() {
       if (!overlap(a._swept || entityBox(a, true), b._swept || entityBox(b, true))) continue;
       const pa = clashPowerOf(a, true), pb = clashPowerOf(b, true);
       particles.burst((a.x + b.x) / 2, (a.y + b.y) / 2, '#e2e8f0', 16, 340);
-      sound.play('shield');
+      playAt('shield', (a.x + b.x) / 2);
       if (pa === pb) { a.life = 0; b.life = 0; }
       else if (pa > pb) { b.life = 0; a.clashPower = pa - pb; }
       else { a.life = 0; b.clashPower = pb - pa; }
@@ -2209,7 +2280,7 @@ function resolveGenericClash() {
       if (e.owner === p.owner || e._interactionDone) continue;
       if (!overlap(p._swept || entityBox(p, true), entityBox(e, false))) continue;
       const pp = clashPowerOf(p, true), ep = clashPowerOf(e, false);
-      particles.burst(p.x, p.y, '#e2e8f0', 12, 300); sound.play('shield');
+      particles.burst(p.x, p.y, '#e2e8f0', 12, 300); playAt('shield', p.x);
       if (pp <= ep) {
         p.life = 0;
         for (const en of pendingHits) if (en.source === p) en.cancelled = true;
@@ -2313,7 +2384,7 @@ function updateEntities(dt) {
           def, type: 'pillar', x: foe.x + (Math.random() - 0.5) * 90, y: groundAt(foe.x, foe.y) ?? foe.y,
           w: def.radius * 1.4, h: 420, life: 0.22, hitOnce: true, age: 0, hitDone: false,
           damage: def.damage, knockback: def.knockback, angle: def.angle, damageMul: 1, damageBonus: 0, ult: true, ultUid: e.ultUid });
-        sound.play('zap');
+        playAt('zap', foe.x); // impact de foudre sur la cible
       }
     } else if (e.type === 'wave' || e.type === 'beam') {
       e.x += (e.vx || 0) * dt;
@@ -2505,25 +2576,160 @@ function displayEntity(e) {
   const p = interpPos(prevPos.get(e), e, renderAlpha);
   return p.x === e.x && p.y === e.y ? e : { ...e, x: p.x, y: p.y };
 }
-function drawFight() {
+// ---------- Caméra prédictive ----------
+// Cible = positions prédites à lookahead secondes (vitesses des deux
+// combattants, décalage borné), donc le retard de poursuite d'une éjection
+// est compensé avant qu'elle ne sorte du cadre. Poursuite par ressort
+// critiquement amorti intégré exactement (stable à tout framerate) :
+// vitesse continue, bornée en translation comme en zoom (log-échelle,
+// taux relatif borné) — aucun à-coup, même quand la cible saute (coup
+// reçu, KO, réapparition). Le poids de cadrage d'un mort décroît en
+// ~0,45 s (transition vers le survivant) et remonte avant sa réapparition
+// (point de respawn connu 1,1 s à l'avance) : la caméra est déjà placée
+// quand il réapparaît. Dernier filet : clamp de confinement qui déplace
+// le centre au minimum pour garder les vivants dans le cadre (marge
+// resserrée avec le poids), prioritaire sur la douceur en cas extrême.
+const CAM = {
+  lookahead: 0.26, lookX: 340, lookY: 220,
+  omega: 7, omegaZoom: 6, maxSpeed: 3000, maxZoomRate: 1.7, // px/s, log-échelle/s
+  minScale: 0.46, maxScale: 1.02,
+  marginX: 40, feetTop: 150, feetBottom: H - 36, // cadre écran des pieds (tête ~115 px au-dessus)
+  boundX: 640, boundYMin: -580, boundYMax: 440,
+  weightDown: 2.4, weightUp: 3.0, respawnLead: 0.6,
+};
+function camPoint(f) {
+  // Mort en attente de réapparition : viser le point de respawn dès
+  // respawnLead secondes avant, pour pré-positionner le cadre.
+  if (f.dead && f.stocks > 0 && f.respawn < CAM.respawnLead)
+    return { x: 0, y: -340, px: 0, py: -340 };
+  return {
+    x: f.x, y: f.y,
+    px: f.x + clamp((f.vx || 0) * CAM.lookahead, -CAM.lookX, CAM.lookX),
+    py: f.y + clamp((f.vy || 0) * CAM.lookahead, -CAM.lookY, CAM.lookY),
+  };
+}
+function cameraTarget(fighters, weights = [1, 1]) {
+  const pts = fighters.map(camPoint);
+  // Cadrage deux combattants : milieu prédit, zoom historique sur la
+  // distance prédite, plafonné par le zoom qui contient positions
+  // actuelles ET prédites (boîte englobante + marges tête/pieds).
+  let t2 = { x: 0, y: -90, scale: 0.8 };
+  if (pts.length === 2) {
+    const dist = Math.hypot(pts[0].px - pts[1].px, pts[0].py - pts[1].py);
+    const minX = Math.min(pts[0].x, pts[1].x, pts[0].px, pts[1].px);
+    const maxX = Math.max(pts[0].x, pts[1].x, pts[0].px, pts[1].px);
+    const minY = Math.min(pts[0].y, pts[1].y, pts[0].py, pts[1].py);
+    const maxY = Math.max(pts[0].y, pts[1].y, pts[0].py, pts[1].py);
+    const fit = Math.min(W / (maxX - minX + 2 * CAM.marginX + 60),
+      H / (maxY - minY + (CAM.feetTop - 36) + (H - CAM.feetBottom) + 60));
+    t2 = {
+      x: clamp((pts[0].px + pts[1].px) / 2, -CAM.boundX, CAM.boundX),
+      y: clamp((pts[0].py + pts[1].py) / 2 - 60, CAM.boundYMin, CAM.boundYMax),
+      scale: clamp(Math.min(980 / (dist + 620), fit), CAM.minScale, CAM.maxScale),
+    };
+  }
+  const w = Math.min(weights[0] ?? 1, weights[1] ?? 1);
+  if (w >= 1 || pts.length < 2) return t2;
+  // Cadrage survivant seul, fondu avec le cadrage double selon le poids
+  // du combattant en transition (KO ou réapparition).
+  const si = (weights[0] ?? 1) >= (weights[1] ?? 1) ? 0 : 1;
+  const s = fighters[si], sp = pts[si];
+  const speed = Math.hypot(s.vx || 0, s.vy || 0);
+  const t1 = {
+    x: clamp(sp.px, -CAM.boundX, CAM.boundX),
+    y: clamp(sp.py - 80, CAM.boundYMin, CAM.boundYMax),
+    scale: clamp(0.88 - speed * 0.00012, 0.62, 0.88),
+  };
+  return {
+    x: t1.x + (t2.x - t1.x) * w,
+    y: t1.y + (t2.y - t1.y) * w,
+    scale: Math.exp(Math.log(t1.scale) + (Math.log(t2.scale) - Math.log(t1.scale)) * w),
+  };
+}
+// Un pas de ressort critiquement amorti, intégration exacte : la vitesse
+// ne saute jamais, le déplacement d'une frame est borné par maxVel*dt.
+function springStep(cur, vel, target, omega, dt, maxVel) {
+  const d = cur - target, e = Math.exp(-omega * dt);
+  let next = target + (d + (vel + omega * d) * dt) * e;
+  let v = (vel - omega * (vel + omega * d) * dt) * e;
+  const maxStep = maxVel * dt;
+  if (Math.abs(next - cur) > maxStep) {
+    next = cur + Math.sign(next - cur) * maxStep;
+    v = clamp(v, -maxVel, maxVel);
+  }
+  return [next, v];
+}
+function updateCamera(dt, fighters) {
+  const cam = game.cam;
+  if (!(dt > 0) || !fighters.length) return cam;
+  fighters.forEach((f, i) => {
+    const want = !f.dead ? 1
+      : (f.stocks > 0 && f.respawn < CAM.respawnLead)
+        ? clamp(1 - f.respawn / CAM.respawnLead, 0, 1) : 0;
+    const rate = want > cam.weights[i] ? CAM.weightUp : CAM.weightDown;
+    cam.weights[i] += clamp(want - cam.weights[i], -rate * dt, rate * dt);
+  });
+  const t = cameraTarget(fighters, cam.weights);
+  cam.tx = t.x; cam.ty = t.y; cam.tScale = t.scale;
+  [cam.x, cam.vx] = springStep(cam.x, cam.vx, t.x, CAM.omega, dt, CAM.maxSpeed);
+  [cam.y, cam.vy] = springStep(cam.y, cam.vy, t.y, CAM.omega, dt, CAM.maxSpeed);
+  const speed = Math.hypot(cam.vx, cam.vy);
+  if (speed > CAM.maxSpeed) { cam.vx *= CAM.maxSpeed / speed; cam.vy *= CAM.maxSpeed / speed; }
+  let logS;
+  [logS, cam.vLog] = springStep(Math.log(cam.scale), cam.vLog, Math.log(t.scale),
+    CAM.omegaZoom, dt, CAM.maxZoomRate);
+  cam.scale = clamp(Math.exp(logS), CAM.minScale, CAM.maxScale);
+  // Confinement : intervalle de centre gardant chaque vivant dans le
+  // cadre ; marge relâchée tant que son poids de cadrage remonte.
+  let loX = -Infinity, hiX = Infinity, loY = -Infinity, hiY = Infinity;
+  fighters.forEach((f, i) => {
+    if (f.dead) return;
+    const slack = (1 - cam.weights[i]) * 260; // px écran tolérés hors cadre en transition
+    const mx = (W / 2 - CAM.marginX + slack) / cam.scale;
+    loX = Math.max(loX, f.x - mx); hiX = Math.min(hiX, f.x + mx);
+    loY = Math.max(loY, f.y - (CAM.feetBottom - H / 2 + slack) / cam.scale);
+    hiY = Math.min(hiY, f.y + (H / 2 - CAM.feetTop + slack) / cam.scale);
+  });
+  if (loX <= hiX) { const c = clamp(cam.x, loX, hiX); if (c !== cam.x) { cam.x = c; cam.vx = 0; } }
+  else cam.x = (loX + hiX) / 2;
+  if (loY <= hiY) { const c = clamp(cam.y, loY, hiY); if (c !== cam.y) { cam.y = c; cam.vy = 0; } }
+  else cam.y = (loY + hiY) / 2;
+  return cam;
+}
+function resetCamera(fighters) {
+  const cam = game.cam;
+  cam.weights = [1, 1]; cam.vx = 0; cam.vy = 0; cam.vLog = 0;
+  cam.shakeX = 0; cam.shakeY = 0; cam.shakeT = 0;
+  const t = cameraTarget(fighters, cam.weights);
+  cam.x = cam.tx = t.x; cam.y = cam.ty = t.y; cam.scale = cam.tScale = t.scale;
+  return cam;
+}
+function drawFade() {
+  if (fadeT <= 0) return;
+  baseTransform();
+  ctx.fillStyle = `rgba(7,11,22,${(0.55 * fadeT / FADE_TIME).toFixed(3)})`;
+  ctx.fillRect(0, 0, W, H);
+}
+function drawFight(opts = {}) {
   baseTransform();
   ctx.fillStyle = '#070b16'; ctx.fillRect(0, 0, W, H);
   const dispFighters = game.fighters.map(displayEntity);
-  const alive = dispFighters.filter(f => !f.dead);
-  let tx = 0, ty = -90, ts = 0.92;
-  if (alive.length === 2) {
-    tx = clamp((alive[0].x + alive[1].x) / 2, -330, 330);
-    ty = clamp((alive[0].y + alive[1].y) / 2 - 60, -330, 60);
-    const dist = Math.hypot(alive[0].x - alive[1].x, alive[0].y - alive[1].y);
-    ts = clamp(980 / (dist + 620), 0.52, 1.02);
-  } else if (alive.length === 1) { tx = clamp(alive[0].x, -330, 330); ty = clamp(alive[0].y - 80, -330, 60); ts = 0.85; }
-  const camK = 1 - Math.exp(-frameDt * 5);   // ≈ 0,08 à 60 fps, stable à 120/144 Hz
-  const zoomK = 1 - Math.exp(-frameDt * 3.7); // ≈ 0,06 à 60 fps
-  game.cam.x += (tx - game.cam.x) * camK;
-  game.cam.y += (ty - game.cam.y) * camK;
-  game.cam.scale += (ts - game.cam.scale) * zoomK;
-  const shakeX = game.shake > 0 ? (Math.random() - 0.5) * game.shake : 0;
-  const shakeY = game.shake > 0 ? (Math.random() - 0.5) * game.shake : 0;
+  // Pause/hitstop : image figée, caméra et alpha d'interpolation gelés
+  // (avant : alpha forcé à 1 = saut d'affichage, caméra qui dérivait).
+  if (!opts.freezeCam) updateCamera(frameDt, dispFighters);
+  // Shake rééchantillonné à 60 Hz quelle que soit la fréquence d'écran,
+  // figé en pause avec le reste de l'image.
+  const cam = game.cam;
+  if (!opts.freezeShake) {
+    cam.shakeT -= frameDt;
+    if (game.shake <= 0) { cam.shakeX = 0; cam.shakeY = 0; }
+    else if (cam.shakeT <= 0) {
+      cam.shakeX = (Math.random() - 0.5) * game.shake;
+      cam.shakeY = (Math.random() - 0.5) * game.shake;
+      cam.shakeT = STEP;
+    }
+  }
+  const shakeX = cam.shakeX, shakeY = cam.shakeY;
   ctx.translate(W / 2 + shakeX, H / 2 + shakeY);
   ctx.scale(game.cam.scale, game.cam.scale);
   ctx.translate(-game.cam.x, -game.cam.y);
@@ -2561,6 +2767,7 @@ function drawFight() {
     ];
     drawTrainingOverlay(ctx, dispFighters.filter(f => !f.dead), { boxes });
   }
+  drawFade();
 }
 function drawBackdrop() {
   baseTransform();
@@ -2574,6 +2781,7 @@ function drawBackdrop() {
   for (const f of demo) drawStickman(ctx, f, game.time);
   particles.draw(ctx);
   if (Math.random() < 0.25) particles.spawn((Math.random() - 0.5) * 900, -320, { count: 1, color: '#38bdf8', speed: 26, life: 2.4, size: 3, gravity: -14 });
+  drawFade();
 }
 
 // ---------- Boucle ----------
@@ -2597,7 +2805,11 @@ function frameInner(now) {
   else dt = Math.min(rawDt, 0.1);
   frameDt = dt > 0 ? dt : STEP;
   game.time += dt;
-  game.shake = Math.max(0, game.shake - dt * 42);
+  updateMusicIntensity(); // chaque frame, y compris menus (retour au calme)
+  // Shake et fondu ne vivent qu'en combat / hors pause : en pause, l'image
+  // figée ne doit ni perdre son shake ni avancer son fondu.
+  if (game.screen === 'fight') game.shake = Math.max(0, game.shake - dt * 42);
+  if (game.screen !== 'pause') fadeT = Math.max(0, fadeT - dt);
   input.update();
   if (input.players.some(p => Object.values(p.pressed).some(Boolean))) perf.inputStamp(now);
   // Hors combat (menus, pause, compte à rebours) : le verrou tap jump suit
@@ -2676,7 +2888,7 @@ function frameInner(now) {
       navPoll(now); // après _refresh : réapplique le focus effacé par className
       if (game.screen !== 'pause') { drawBackdrop(); particles.update(dt); return; }
     }
-    renderAlpha = 1; drawFight(); return; // retour immédiat : le même appui ne re-pause pas
+    drawFight({ freezeCam: true, freezeShake: true }); return; // image figée ; retour immédiat : le même appui ne re-pause pas
   }
   if (game.screen === 'gamepads') {
     // Capture de remappage en cours : aucune navigation cette frame, y
@@ -2700,14 +2912,14 @@ function frameInner(now) {
     const after = Math.ceil(game.countdown);
     if (after !== before && after > 0) announce(String(after), 620);
     if (game.countdown <= 0) announce('GO !', 620);
-    renderAlpha = 1; drawFight(); particles.update(dt);
+    drawFight(); particles.update(dt); // caméra déjà au cadre de départ, alpha inchangé
     return;
   }
   if (game.hitstop > 0) {
-    game.hitstop--;
+    game.hitstop -= dt; // secondes réelles : même durée à 60, 120 et 144 Hz
     // Les pressions pendant le gel d'impact entrent dans le buffer.
     game.fighters.forEach((f, i) => { if (!f.dead) captureBuffers(f, input.players[i]); });
-    renderAlpha = 1; drawFight(); return;
+    drawFight({ freezeCam: true }); return; // gel d'impact : ni caméra ni alpha ne sautent, le shake vit
   }
   const timeScale = game.slowmo > 0 ? 0.35 : 1;
   if (game.slowmo > 0) game.slowmo -= dt;
@@ -2875,6 +3087,7 @@ function resetTraining() {
   Object.assign(b, { x: 190, y: -2, vx: 0, vy: 0, percent: t.percent, dead: false, attack: null,
     hitstun: 0, burn: 0, slow: 0, frozen: 0, stun: 0, grabbedBy: null, shieldHp: 60 });
   a.facing = 1; b.facing = -1;
+  resetCamera(game.fighters); // reset explicite = coupe franche au cadre de départ
   updateHud();
 }
 
@@ -2898,6 +3111,23 @@ function openSettings() {
     toggleBtn(settings.perfOverlay, () => { settings.perfOverlay = !settings.perfOverlay; saveSettings(); openSettings(); })));
   list.appendChild(settingsRow('Saut au stick', 'Pousser le stick vers le haut pour sauter, diagonales incluses (tap jump)',
     toggleBtn(settings.tapJump, () => { settings.tapJump = !settings.tapJump; saveSettings(); openSettings(); })));
+  // Volume maître par pas de 10 % : le 'select' joué après coup donne le
+  // retour audible au nouveau niveau (anti-spam audio si la nav en rejoue un).
+  const stepVolume = (dir) => {
+    const v = Math.round((sound.getMasterVolume() + dir * 0.1) * 10) / 10;
+    sound.setMasterVolume(Math.min(1, Math.max(0, v))); // persisté côté audio
+    openSettings();
+    sound.play('select');
+  };
+  list.appendChild(settingsRow('Volume maître', 'Musique et effets, par pas de 10 %',
+    stepper(Math.round(sound.getMasterVolume() * 100) + ' %',
+      () => stepVolume(-1), () => stepVolume(1))));
+  list.appendChild(settingsRow('Son activé', 'Désactiver = muet, le volume est conservé',
+    toggleBtn(!sound.isMuted(), () => {
+      sound.setMuted(!sound.isMuted()); // persisté côté audio
+      openSettings();
+      sound.play('select'); // audible seulement si on vient de réactiver
+    })));
   scr.appendChild(list);
   const actions = mkEl('div', 'panel-actions');
   actions.appendChild(mkButton('Retour', () => show('menu'), 'primary'));
@@ -3357,7 +3587,9 @@ document.addEventListener('visibilitychange', () => {
 // Crochet de test automatisé (invisible pour les joueurs)
 window.__stick = {
   game, input, startMatch, openSelect, show, settings, journal, perf,
+  sound, AUDIO_HOOKS, musicIntensityFor, updateMusicIntensity, panForX, panForFighter,
   interpPos, displayEntity, getRenderAlpha: () => renderAlpha,
+  CAM, cameraTarget, updateCamera, resetCamera, getFade: () => fadeT,
   getRenderScale: () => ({ x: renderScaleX, y: renderScaleY }),
   openTraining, startTraining, resetTraining, openSettings, openStats,
   entityBox, meleeBoxOf, clashPowerOf, meleeClashPower, hurtbox, CHARGE,
