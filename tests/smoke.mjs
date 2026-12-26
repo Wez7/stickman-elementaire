@@ -461,6 +461,25 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   stick.game.training.dummyMode = 'idle';
   stick.game.training.percent = 0;
 }
+// HUD réinitialisé à startMatch : pas d'étiquette ENTRAÎNEMENT pendant le
+// compte à rebours du combat suivant, vies/%/jauges remis à zéro.
+{
+  releaseAll();
+  stick.startTraining(); frames(6);
+  assert(byId['hud-timer'].textContent === 'ENTRAÎNEMENT', 'HUD entraînement : étiquette affichée');
+  stick.game.mode = 'match';
+  stick.game.names = ['Joueur 1', 'Joueur 2'];
+  stick.game.choices = ['feu', 'glace'];
+  stick.startMatch(); // compte à rebours en cours, aucune frame jouée
+  assert(stick.game.countdown > 3 && byId['hud-timer'].textContent === '5:00',
+    `HUD match : chronomètre dès le compte à rebours (${byId['hud-timer'].textContent})`);
+  const hud1 = byId['hud-p1'];
+  assert(hud1.querySelector('.hud-percent').textContent === '0%'
+    && hud1.querySelector('.hud-stocks').textContent === '◆◆◆'
+    && hud1.querySelector('.hud-ult').querySelector('.hud-ult-fill').style.width === '0%'
+    && hud1.querySelector('.hud-element').textContent === 'FEU',
+    'HUD match : %, vies, jauge et nom réinitialisés');
+}
 // Réglages appliqués : vies, temps, ultimes off
 {
   stick.settings.stocks = 5; stick.settings.time = 120; stick.settings.ults = false;
