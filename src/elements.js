@@ -132,7 +132,7 @@ export const ELEMENTS = {
       // explosif (brûlure) qui démarre/termine le combo.
       jabs: [
         { name: 'Enchaînement incandescent', damage: 3, knockback: 180, angle: 30, startup: 0.06, active: 0.07, recovery: 0.16, box: [8, -78, 54, 40], anim: 'jab', lunge: 230 },
-        { name: 'Enchaînement incandescent', damage: 3, knockback: 200, angle: 32, startup: 0.05, active: 0.07, recovery: 0.17, box: [8, -80, 54, 42], anim: 'jab', lunge: 255 },
+        { name: 'Enchaînement incandescent', damage: 3, knockback: 200, angle: 32, startup: 0.05, active: 0.07, recovery: 0.17, box: [8, -80, 54, 42], anim: 'jab2', lunge: 255 },
         { name: 'Enchaînement incandescent', damage: 7, knockback: 380, angle: 38, startup: 0.09, active: 0.09, recovery: 0.38, box: [8, -84, 56, 48], anim: 'jabFinal', lunge: 330, burn: { dps: 1.5, duration: 1.2 } },
       ],
       // Poing de fournaise : poing direct, petite propulsion avant (lunge

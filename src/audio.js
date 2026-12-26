@@ -37,6 +37,21 @@ export const ELEMENT_SIGNATURES = {
   glace:  { special: 'special-glace',  ult: 'ult-glace',  description: 'pings cristallins inharmoniques, éclats de verre aigus' },
 };
 
+// Vague 6 — couches d'impact par élément : matière reconnaissable à
+// l'oreille dès le coup léger, intensité continue 0..1 (dégâts) qui
+// pilote volume, durée et présence de la couche sub/grave. Métriques
+// exportées, distinctes deux à deux (tests/smoke.mjs).
+export const IMPACT_LAYERS = Object.freeze({
+  feu:    Object.freeze({ filterType: 'bandpass', noiseFrom: 950,  noiseTo: 300,  subFrom: 112, subTo: 54,  subType: 'sawtooth', crackleFreq: 5200, toneFreq: 0 }),
+  eau:    Object.freeze({ filterType: 'lowpass',  noiseFrom: 1450, noiseTo: 380,  subFrom: 150, subTo: 70,  subType: 'sine',     crackleFreq: 0,    toneFreq: 540 }),
+  terre:  Object.freeze({ filterType: 'lowpass',  noiseFrom: 540,  noiseTo: 120,  subFrom: 80,  subTo: 37,  subType: 'sine',     crackleFreq: 0,    toneFreq: 165 }),
+  air:    Object.freeze({ filterType: 'bandpass', noiseFrom: 620,  noiseTo: 2150, subFrom: 0,   subTo: 0,   subType: 'sine',     crackleFreq: 0,    toneFreq: 1120 }),
+  foudre: Object.freeze({ filterType: 'highpass', noiseFrom: 3800, noiseTo: 2400, subFrom: 95,  subTo: 40,  subType: 'sine',     crackleFreq: 4600, toneFreq: 2250 }),
+  glace:  Object.freeze({ filterType: 'highpass', noiseFrom: 6400, noiseTo: 4800, subFrom: 130, subTo: 62,  subType: 'triangle', crackleFreq: 7200, toneFreq: 2680 }),
+});
+export const IMPACT_ANTISPAM_MS = 45;      // par élément
+export const IMPACT_HEAVY_ANTISPAM_MS = 95; // couche lourde (intensité >= 0,55)
+
 const SOUND_NAMES = new Set([
   'jump', 'hit', 'heavy', 'shield', 'dodge', 'ko', 'select', 'confirm',
   'ult', 'projectile', 'explosion', 'freeze', 'zap', 'splash', 'rock', 'wind',
@@ -301,6 +316,14 @@ export class SoundEngine {
   // contexte : no-op silencieux, renvoie false.
   play(name, opts) {
     const o = typeof opts === 'number' ? { pan: opts } : (opts || {});
+    // Vague 6 : impact stratifié par élément/intensité, panoramique
+    // conservé (même bus). Sans élément, 'hit'/'heavy' historiques
+    // inchangés.
+    if ((name === 'hit' || name === 'heavy' || name === 'combo')
+        && AUDIO_ELEMENTS.includes(o.element)) {
+      const intensity = o.intensity ?? (name === 'heavy' ? 0.85 : name === 'combo' ? 0.6 : 0.35);
+      return this.playImpact(o.element, intensity, o);
+    }
     // 'ult' / 'special' + element -> signature élémentaire dédiée.
     if ((name === 'ult' || name === 'special') && AUDIO_ELEMENTS.includes(o.element)) {
       name = `${name}-${o.element}`;
@@ -315,6 +338,87 @@ export class SoundEngine {
     try {
       const bus = this._makeBus(o);
       this._dispatch(name, this.ctx.currentTime, bus);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Impact stratifié (vague 6) : socle commun (bruit + corps) +
+  // matière de l'élément + couche sub proportionnelle à l'intensité.
+  // Anti-spam par élément (45 ms) et couche lourde séparée (95 ms) :
+  // un multi-hit rapide ne sature ni ne masque le gros coup.
+  // Panoramique : opts.pan routé par _makeBus comme tous les sons,
+  // les crépitements gardent leur largeur relative autour du pan.
+  playImpact(element, intensity = 0.4, opts = {}) {
+    if (!AUDIO_ELEMENTS.includes(element)) return false;
+    const k = clamp(intensity, 0, 1, 0.4);
+    const now = Date.now();
+    const key = `impact-${element}`;
+    if (now - (this._lastPlayed.get(key) || 0) < IMPACT_ANTISPAM_MS) return false;
+    const heavy = k >= 0.55;
+    if (heavy && now - (this._lastPlayed.get('impact-heavy') || 0) < IMPACT_HEAVY_ANTISPAM_MS) {
+      // Couche lourde en cooldown : le coup léger passe quand même.
+      return this.playImpact(element, 0.5, opts);
+    }
+    if (!this.ctx && !this.unlock()) return false;
+    if (this.ctx.state === 'suspended') this.unlock();
+    this._lastPlayed.set(key, now);
+    if (heavy) this._lastPlayed.set('impact-heavy', now);
+    try {
+      const bus = this._makeBus(opts || {});
+      const dest = bus.dest;
+      const t = this.ctx.currentTime;
+      const L = IMPACT_LAYERS[element];
+      const vol = 0.55 + 0.6 * k;          // 0,55 .. 1,15
+      const durK = 0.75 + 0.65 * k;        // durées proportionnelles
+      // Socle : transitoire commun, présent dès le jab.
+      this._noiseBurst({
+        at: t, filterType: L.filterType, freq: L.noiseFrom, freqEnd: L.noiseTo,
+        q: element === 'air' ? 2.1 : 0.9,
+        dur: 0.1 * durK + 0.04, vol: 0.3 * vol, dest,
+      });
+      // Corps tonal de l'élément (bloop eau, cognement terre, zap
+      // foudre, ping glace, sifflement air).
+      if (L.toneFreq) {
+        const drop = element === 'air' ? 1.55 : element === 'glace' ? 0.84 : 0.42;
+        this._tone({
+          at: t, type: element === 'foudre' ? 'square' : 'sine',
+          freq: L.toneFreq * (0.92 + Math.random() * 0.16),
+          freqEnd: L.toneFreq * drop,
+          dur: (element === 'glace' ? 0.3 : 0.13) * durK,
+          vol: (element === 'air' ? 0.05 : 0.16) * vol, dest,
+        });
+        if (element === 'glace') {
+          this._tone({
+            at: t, delay: 0.035, type: 'sine', freq: L.toneFreq * 1.33,
+            freqEnd: L.toneFreq * 1.12, dur: 0.26 * durK, vol: 0.1 * vol,
+            dest: this._panDest(bus, 0.25),
+          });
+        }
+      }
+      // Crépitements (braises feu, étincelles foudre, éclats glace).
+      if (L.crackleFreq) {
+        this._crackle(t, bus, {
+          count: Math.round(3 + k * 7), span: 0.1 + 0.22 * k,
+          vol: 0.07 * vol, freq: L.crackleFreq, width: 0.3,
+        });
+      }
+      // Couche sub/grave : n'apparaît qu'avec l'intensité, jamais sur
+      // un jab (le combo respire), pleine sur les gros coups.
+      if (L.subFrom && k > 0.3) {
+        this._tone({
+          at: t, type: L.subType, freq: L.subFrom, freqEnd: L.subTo,
+          dur: 0.16 + 0.24 * k, vol: 0.5 * (k - 0.3) / 0.7 * vol, dest,
+        });
+      }
+      // Tonnerre retardé foudre sur gros coup uniquement.
+      if (element === 'foudre' && heavy) {
+        this._noiseBurst({
+          at: t, delay: 0.09, filterType: 'lowpass', freq: 720, freqEnd: 70,
+          dur: 0.42, vol: 0.34 * vol, attack: 0.05, dest,
+        });
+      }
       return true;
     } catch {
       return false;

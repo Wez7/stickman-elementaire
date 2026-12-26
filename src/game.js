@@ -2,7 +2,7 @@
 // Assemble elements.js, input.js, render.js, audio.js. Simulation 60 Hz à pas fixe.
 import { ELEMENTS, ELEMENT_ORDER } from './elements.js';
 import { InputManager } from './input.js';
-import { Particles, drawArena, drawStickman, drawProjectile, drawEffect, drawObject, drawSurface, drawTrainingOverlay } from './render.js';
+import { Particles, ImpactLayer, drawArena, drawStickman, drawProjectile, drawEffect, drawObject, drawSurface, drawTrainingOverlay, drawElementPreview, SPAWN_PROFILES } from './render.js';
 import { SoundEngine } from './audio.js';
 import { MatchJournal } from './journal.js';
 import { resolveInteraction } from './interactions.js';
@@ -10,14 +10,14 @@ import { PerfMonitor } from './perf.js';
 
 const W = 1280, H = 720, STEP = 1 / 60;
 const GRAVITY = 1750, MAX_FALL = 920;
-// Limites d'éjection élargies (playtest 2026-12-26 : ±860/-700/560
-// coupaient des récupérations encore possibles). +160 px par côté
-// (+36 % de marge au-delà du bord de la principale, ±420), +140 en haut,
-// +120 en bas. Compensées par KNOCKBACK_MUL ci-dessous : seuils KO
-// d'éjection directe quasi inchangés au centre, repoussés de ~7-9 % au
-// bord et sur la plateforme haute, là où la récupération se joue
-// (matrice mesurée, voir tests/smoke.mjs section blast/knockback).
-const BLAST = { left: -1020, right: 1020, top: -840, bottom: 680 };
+// Limites d'éjection élargies deux fois (playtest 2026-12-26 :
+// ±860/-700/560 coupaient des récupérations encore possibles, puis
+// ±1020/-840/680). Vague 1 limites : ±1180/-960/780, soit +160 px par
+// côté (marge au-delà du bord de la principale, ±420 : 600 -> 760 px,
+// +27 %), +120 en haut, +100 en bas. KNOCKBACK_MUL inchangé cette
+// vague : les seuils KO reculent d'autant, mesurés avant/après dans
+// tests/smoke.mjs (section blast/knockback + seuils réels D/équilibrage).
+const BLAST = { left: -1180, right: 1180, top: -960, bottom: 780 };
 // Éjection globale +10 % (playtest : frappes plus franches), appliquée
 // dans applyHit à toute éjection (légères, spéciaux, projectiles,
 // entités, projection de grab, ultimes) et au push d'Eau. Le hitstun,
@@ -204,6 +204,7 @@ const screens = {
 const input = new InputManager();
 const sound = new SoundEngine();
 const particles = new Particles(700);
+const juice = new ImpactLayer(); // vague 6 : impact frames + pops dégâts
 const journal = new MatchJournal();
 const perf = new PerfMonitor();
 
@@ -229,7 +230,7 @@ function saveSettings() {
 loadSettings();
 
 const game = {
-  screen: 'menu', time: 0, shake: 0, hitstop: 0, slowmo: 0,
+  screen: 'menu', time: 0, shake: 0, trauma: 0, hitstop: 0, slowmo: 0,
   cursors: [0, 3], locked: [false, false], choices: ['feu', 'glace'],
   fighters: [], projectiles: [], effects: [], objects: [], surfaces: [], timer: 300, countdown: 0,
   winner: null, stats: null,
@@ -307,6 +308,39 @@ function playAt(name, source) {
   return sound.play(name, { pan });
 }
 
+// ---------- Juice combat (vague 6) ----------
+// Hitstop proportionnel aux dégâts, table INCHANGÉE (frame data
+// ressentie et latence identiques : mêmes durées en secondes réelles,
+// buffer d'entrées actif pendant le gel). Trauma caméra : amplitude
+// en trauma² bornée — un jab secoue à peine, un KO secoue fort, et
+// l'accumulation sature à 1 au lieu d'empiler les amplitudes.
+const JUICE = Object.freeze({
+  traumaMax: 1, traumaDecay: 1.5,       // /s, retour au calme ~0,4 s sur gros coup
+  shakeMaxPx: 12,                       // décalage caméra max (trauma = 1)
+  flashFramesHeavy: 2, flashFramesLight: 1,
+});
+function hitstopFramesFor(damage) {
+  return damage >= 16 ? 7 : damage >= 12 ? 6 : damage >= 9 ? 4
+    : damage >= 6 ? 3 : 2;
+}
+function traumaForDamage(damage) {
+  return Math.min(0.72, 0.16 + Math.max(0, damage) * 0.032);
+}
+function addTrauma(amount) {
+  game.trauma = Math.min(JUICE.traumaMax, Math.max(0, game.trauma + amount));
+  game.shake = game.trauma * game.trauma * JUICE.shakeMaxPx * 2;
+  return game.trauma;
+}
+// Point de contact : bord de la hurtbox côté attaquant, mi-hauteur.
+// Les particules/impact partent de là, pas du centre de la victime.
+function contactPoint(attacker, target, dir) {
+  const hb = hurtbox(target);
+  return {
+    x: target.x - (dir || attacker.facing || 1) * (hb.w / 2),
+    y: target.y - hb.h * 0.58,
+  };
+}
+
 // Fondu canvas bref aux transitions d'écran (masque le saut backdrop <->
 // combat) ; jamais sur pause/reprise, où l'image doit rester figée puis
 // repartir sans voile. Les panneaux DOM, eux, basculent d'un bloc.
@@ -317,6 +351,8 @@ function show(name) {
   const changed = name !== prev;
   if (changed && name !== 'pause' && !(name === 'fight' && prev === 'pause')) fadeT = FADE_TIME;
   game.screen = name;
+  // Aurore de fond atténuée en combat (lisibilité), pleine dans les menus.
+  document.body?.classList?.toggle('in-fight', name === 'fight' || name === 'pause');
   for (const [k, el] of Object.entries(screens)) el.classList.toggle('hidden', k !== name);
   $('hud').classList.toggle('hidden', !(name === 'fight' || name === 'pause'));
   if (name !== 'fight') $('announce').classList.add('hidden');
@@ -326,6 +362,9 @@ function announce(text, ms = 700) {
   const el = $('announce');
   el.textContent = text;
   el.classList.remove('hidden');
+  el.classList.remove('announce-pop');
+  void el.offsetWidth; // relance l'animation d'apparition (vague 5)
+  el.classList.add('announce-pop');
   clearTimeout(announce._t);
   announce._t = setTimeout(() => el.classList.add('hidden'), ms);
 }
@@ -641,10 +680,13 @@ const cardEls = ELEMENT_ORDER.map((key, i) => {
   const e = ELEMENTS[key];
   const card = document.createElement('div');
   card.className = 'card';
+  if (card.dataset) card.dataset.element = key;
+  card.style.setProperty?.('--el', e.color);
+  card.style.setProperty?.('--el2', e.color2);
   card.innerHTML = `
     <div class="lock"></div>
-    <div class="orb" style="background:radial-gradient(circle at 35% 35%, ${e.color2}, ${e.color} 70%);box-shadow:0 0 22px ${e.glow}"></div>
-    <h3>${e.name}</h3><p>${e.description}</p>
+    <canvas class="card-preview" width="176" height="104" aria-hidden="true"></canvas>
+    <h3><span class="orb" style="background:radial-gradient(circle at 35% 35%, ${e.color2}, ${e.color} 70%);box-shadow:0 0 14px ${e.glow}"></span>${e.name}</h3><p>${e.description}</p>
     <div class="stats">
       Vitesse <b>${'●'.repeat(e.stats.speed)}${'○'.repeat(5 - e.stats.speed)}</b><br>
       Poids <b>${'●'.repeat(e.stats.weight)}${'○'.repeat(5 - e.stats.weight)}</b><br>
@@ -659,10 +701,31 @@ const cardEls = ELEMENT_ORDER.map((key, i) => {
   cardsEl.appendChild(card);
   return card;
 });
+// Silhouettes animées des cartes (vague 5) : un canvas par élément,
+// dessinées par drawElementPreview (même rendu stickman que le combat),
+// à 30 Hz maximum et seulement sur l'écran de sélection. Le contexte est
+// résolu une fois ; en DOM simulé, getContext rend un proxy inerte.
+const cardPreviews = cardEls.map((card, i) => {
+  const cv = card.querySelector('.card-preview');
+  if (cv) { cv.width = 176; cv.height = 104; }
+  return { key: ELEMENT_ORDER[i], ctx: cv?.getContext?.('2d') || null };
+});
+const previewStats = { draws: 0, lastAt: -1 };
+function drawSelectPreviews() {
+  if (game.time - previewStats.lastAt < 1 / 30) return;
+  previewStats.lastAt = game.time;
+  for (const pv of cardPreviews) {
+    if (!pv.ctx) continue;
+    drawElementPreview(pv.ctx, pv.key, game.time, { w: 176, h: 104 });
+    previewStats.draws++;
+  }
+}
 function refreshSelect() {
   cardEls.forEach((card, i) => {
     card.classList.toggle('cursor-p1', game.cursors[0] === i);
     card.classList.toggle('cursor-p2', game.cursors[1] === i);
+    card.classList.toggle('locked-p1', game.locked[0] && game.cursors[0] === i);
+    card.classList.toggle('locked-p2', game.locked[1] && game.cursors[1] === i);
     const locks = [];
     if (game.locked[0] && game.cursors[0] === i) locks.push('<span class="hud-tag tag-p1">J1</span>');
     if (game.locked[1] && game.cursors[1] === i) locks.push('<span class="hud-tag tag-p2">J2</span>');
@@ -707,7 +770,7 @@ function makeFighter(playerIndex, elementKey) {
     facing: playerIndex === 0 ? 1 : -1,
     percent: 0, stocks: settings.stocks, onGround: true, jumpsLeft: 1, airDodgeLeft: 1, recoveryLeft: 1,
     state: 'idle', stateTime: 0, attackAnim: null,
-    diAngle: 0, diTime: 0, grabbedBy: null, hitbox: null,
+    diAngle: 0, diTime: 0, grabbedBy: null, hitbox: null, hitFlash: 0,
     hitstun: 0, stun: 0, frozen: 0, freezeImmune: 0, freezeGauge: 0, freezeGaugeDelay: 0, slow: 0, slowFactor: 1,
     _ultCapId: null, _ultCapTotal: 0,
     burn: 0, burnDps: 0, invuln: 0, shieldHp: 60, shielding: false, shieldStun: 0, shieldRegenDelay: 0,
@@ -723,6 +786,9 @@ function makeFighter(playerIndex, elementKey) {
     landingLag: 0, landingLagTotal: 0, skidTime: 0, dashTime: 0, dashDir: 0,
     crouching: false, crouchAmount: 0, hurtW: 34, hurtH: 92,
     jumpHold: false, jumpHeldTime: 0, fastFalling: false,
+    // Apparition vague 4 (visuel seul) : secondes depuis le déclenchement,
+    // null hors animation. Posé par startSpawn, avancé par advanceSpawn.
+    spawnT: null, spawnKind: null,
     ultGauge: 0, ulting: 0, coyote: 0, jumpBuffer: 0, jumpAxisY: 0, jumpAxisX: 0, dropThrough: 0, dead: false, respawn: 0,
     // Descente de plateforme : axe Y précédent (front montant), plateforme
     // traversée en immunité, verrou chute rapide, grâce d'accord bas+saut.
@@ -737,10 +803,39 @@ function makeFighter(playerIndex, elementKey) {
     stats: { dealt: 0, taken: 0, kos: 0 },
   };
 }
+// Apparition / réapparition vague 4 : déclenche l'animation élémentaire
+// (src/render.js SPAWN_PROFILES) et son émission de particules. Visuel
+// seul : ni invulnérabilité, ni position, ni timing de contrôle ne
+// changent. Les particules passent par Particles.spawn (qualité
+// adaptative, budget 700). Nettoyage : KO, fin de match, reset
+// entraînement, ou expiration naturelle dans advanceSpawn.
+function startSpawn(f, kind) {
+  f.spawnT = 0;
+  f.spawnKind = kind;
+  const spec = SPAWN_PROFILES[f.element]?.particles;
+  if (spec) {
+    particles.spawn(f.x, f.y + (spec.dy || 0), {
+      count: spec.count, color: f.color, color2: f.color2, shape: spec.shape,
+      speed: spec.speed, life: spec.life, size: spec.size,
+      gravity: spec.gravity, drag: spec.drag, angle: spec.angle, spread: spec.spread,
+    });
+  }
+}
+function clearSpawn(f) { f.spawnT = null; f.spawnKind = null; }
+function advanceSpawn(f, dt) {
+  if (f.spawnT === null || f.spawnT === undefined) return;
+  f.spawnT += dt;
+  const frames = SPAWN_PROFILES[f.element]?.frames ?? 0;
+  if (f.spawnT >= frames / 60) clearSpawn(f);
+}
 function startMatch() {
   game.fighters = [makeFighter(0, game.choices[0]), makeFighter(1, game.choices[1])];
   game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = []; particles.clear();
-  game.timer = settings.time; game.winner = null; game.countdown = 3.2; game.hitstop = 0; game.shake = 0;
+  // Apparition de début de match, pendant le compte à rebours existant
+  // (3,2 s) : terminée bien avant le GO, aucun retard ajouté. En
+  // entraînement (compte à rebours annulé), elle joue contrôle en main.
+  for (const f of game.fighters) startSpawn(f, 'match');
+  game.timer = settings.time; game.winner = null; game.countdown = 3.2; game.hitstop = 0; game.shake = 0; game.trauma = 0; juice.clear();
   game.slowmo = 0; game.suddenDeath = false; game.matchOver = false;
   game.matchElapsed = 0; game.initialStocks = settings.stocks;
   resetCamera(game.fighters); // cadre de départ exact : aucune dérive pendant le compte à rebours
@@ -768,7 +863,7 @@ function flushUltJournal(f) {
 }
 function endMatch(winnerIndex, reason) {
   game.objects = []; game.surfaces = []; // fin de match : rien ne survit
-  for (const f of game.fighters) f.grapple = null;
+  for (const f of game.fighters) { f.grapple = null; clearSpawn(f); }
   game.winner = winnerIndex;
   sound.stopMusic();
   const [a, b] = game.fighters;
@@ -1304,7 +1399,7 @@ function spawnSurcharge(f, def) {
   const marked = !foe.dead && isMarked(foe) && foe.markedBy === f.playerIndex
     && Math.hypot(foeCenter[0] - origin[0], foeCenter[1] - origin[1]) <= (def.range ?? 680);
   playAt('zap', f);
-  game.shake = Math.max(game.shake, 6);
+  addTrauma(0.375);
   if (marked) {
     const points = balise ? [origin, baliseTip(balise), foeCenter] : [origin, foeCenter];
     if (balise) { damage = Math.min(20, damage * 1.25); knockback *= 1.08; }
@@ -1799,6 +1894,10 @@ function applyHit(attacker, target, hit) {
     target.vx += (hit.dir || attacker.facing) * (120 + hit.knockback * 0.25) * KNOCKBACK_MUL;
     playAt('shield', target);
     game.hitstop = Math.max(game.hitstop, (hit.damage >= 10 ? 2 : 1) * STEP); // secondes, pas frames rAF
+    addTrauma(traumaForDamage(hit.damage) * 0.45);
+    { const c = contactPoint(attacker, target, hit.dir || attacker.facing);
+      juice.spawnImpact(c.x, c.y, attacker.element, hit.damage * 0.6,
+        (hit.dir || attacker.facing) > 0 ? 0 : Math.PI); }
     particles.spawn(target.x, target.y - 52, {
       count: 10, color: '#7dd3fc', color2: '#ffffff', shape: 'spark',
       angle: (hit.dir || attacker.facing) > 0 ? 0 : Math.PI, spread: 1.1,
@@ -1841,6 +1940,9 @@ function applyHit(attacker, target, hit) {
     }
     if (target.ulting <= 0) target.ultGauge = clamp(target.ultGauge + hit.damage * 0.55, 0, ULT_MAX);
     particles.burst(target.x, target.y - 52, '#e2e8f0', 8, 240);
+    target.hitFlash = JUICE.flashFramesLight * STEP;
+    juice.spawnPop(target.x, target.y - 104, attacker.element, hit.damage,
+      target.playerIndex);
     playAt('shield', target); updateHud(); // armure : même retour que le bouclier
     return 'armor';
   }
@@ -1983,20 +2085,28 @@ function applyHit(attacker, target, hit) {
   // marqué sur les gros coups, jamais assez long pour rendre le jeu mou.
   // Stocké en secondes (frames/60) : à 120/144 Hz, un compteur en frames
   // rAF durait 2 à 2,4 fois moins longtemps qu'à 60 Hz.
-  const hitstopFrames = hit.damage >= 16 ? 7 : hit.damage >= 12 ? 6 : hit.damage >= 9 ? 4
-    : hit.damage >= 6 ? 3 : 2;
-  game.hitstop = Math.max(game.hitstop, hitstopFrames * STEP);
-  game.shake = Math.min(4 + hit.damage * 0.55, 13);
-  playAt(hit.damage >= 11 ? 'heavy' : 'hit', target);
-  input.rumble(target.playerIndex, 90 + hit.damage * 6, 0.55, 0.35);
-  // Étincelles projetées dans la direction d'éjection + halo élémentaire.
-  const launchAngle = Math.atan2(target.vy, target.vx);
-  particles.spawn(target.x, target.y - 52, {
-    count: Math.round(9 + hit.damage * 1.4), color: ELEMENTS[attacker.element].color,
-    color2: '#ffffff', shape: 'spark', angle: launchAngle, spread: 0.85,
-    speed: 430 + hit.damage * 22, life: 0.34, size: 3.6,
+  game.hitstop = Math.max(game.hitstop, hitstopFramesFor(hit.damage) * STEP);
+  addTrauma(traumaForDamage(hit.damage));
+  // Flash victime 1–2 frames (gelé pendant le hitstop, lisible sur
+  // l'impact frame) + son stratifié élément/intensité, pan conservé.
+  target.hitFlash = (hit.damage >= 4 ? JUICE.flashFramesHeavy
+    : JUICE.flashFramesLight) * STEP;
+  sound.play(hit.damage >= 11 ? 'heavy' : 'hit', {
+    pan: panForFighter(target), element: attacker.element,
+    intensity: clamp(hit.damage / 18, 0.15, 1),
   });
-  particles.burst(target.x, target.y - 52, ELEMENTS[attacker.element].color, 6 + hit.damage * 0.6, 260);
+  input.rumble(target.playerIndex, 90 + hit.damage * 6, 0.55, 0.35);
+  // Particules signées au point de contact, projetées dans la
+  // direction d'éjection + impact frame + nombre de dégâts.
+  const launchAngle = Math.atan2(target.vy, target.vx);
+  const contact = contactPoint(attacker, target, dir);
+  particles.spawnElement(contact.x, contact.y, attacker.element, {
+    count: Math.round(10 + hit.damage * 1.2), angle: launchAngle,
+    speed: 430 + hit.damage * 22,
+  });
+  juice.spawnImpact(contact.x, contact.y, attacker.element, hit.damage, launchAngle);
+  juice.spawnPop(target.x, target.y - 104, attacker.element, hit.damage,
+    target.playerIndex);
   updateHud();
   return 'hit';
 }
@@ -2721,7 +2831,7 @@ function spawnEndExplosion(f, at) {
     knockback: ex.knockback, angle: ex.angle, damageMul: 1, damageBonus: 0 });
   particles.burst(f.x + f.facing * 34, f.y - 46, f.color, 28, 440);
   playAt('explosion', f.x);
-  game.shake = Math.max(game.shake, 7);
+  addTrauma(0.438);
   f.vx = -f.facing * (ex.recoil || 0);
   at.dashHit = false;
 }
@@ -2738,7 +2848,7 @@ function startUlt(f) {
   f.attackAnim = def.anim || 'ult'; f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null;
   setAttackTiming(f, def, def.startup ?? 0.4);
   announce(def.name.toUpperCase(), 800);
-  playAt('ult-' + f.element, f); game.shake = Math.max(game.shake, 7); // signature ultime
+  playAt('ult-' + f.element, f); addTrauma(0.438); // signature ultime
   particles.burst(f.x, f.y - 60, f.color, 42, 460);
   // Le startup retarde réellement le spawn ; un coup reçu pendant cette
   // fenêtre annule l'ultime (jauge perdue, contre-jeu possible).
@@ -2774,7 +2884,7 @@ function spawnUlt(f, def) {
       game.effects.push({ ...base, type: 'wave', x: f.x + dir * (def.width * 0.55 - 12), y: gy,
         vx: def.speed * dir, facing: dir, w: def.width, h: def.height,
         life: def.life, tick: 0, ult: true });
-      game.shake = Math.max(game.shake, 8);
+      addTrauma(0.500);
       break;
     }
     case 'ouragan': {
@@ -2830,7 +2940,7 @@ function spawnUlt(f, def) {
         w: (def.count || 5) * (def.spacing || 155), h: 24,
         life: def.duration, count: def.count || 5, spawned: 0,
         interval: def.interval || 0.17, tick: 0, facing: f.facing });
-      game.shake = Math.max(game.shake, 8);
+      addTrauma(0.500);
       break;
     }
     case 'lightningStrikes':
@@ -2954,6 +3064,7 @@ function updateFighter(f, inp, dt) {
   f._diAxis = inp.axisX;
   f._axisX = inp.axisX; f._axisY = inp.axisY; // visée grappin/double dash
   f.stateTime += dt;
+  advanceSpawn(f, dt); // visuel seul, jamais un verrou de contrôle
   // Tilt/flick/tap (voir DROP) : fronts suivis dans tous les états
   // (mort, saisi, attaque, bouclier…) : un bas pressé pendant un état
   // engagé puis maintenu ne déclenchera pas de descente à la sortie de
@@ -2976,7 +3087,7 @@ function updateFighter(f, inp, dt) {
   f._prevAxisY = inp.axisY;
   const prevAxisX = f._prevAxisX ?? 0;
   f._prevAxisX = inp.axisX;
-  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', '_dropJumpGrace', 'ulting', 'diTime', 'wet', 'marked']) {
+  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', '_dropJumpGrace', 'ulting', 'diTime', 'wet', 'marked', 'hitFlash']) {
     if (f[k] > 0) f[k] = Math.max(0, f[k] - dt);
   }
   if (f.wet <= 0) { f.wet = 0; f.wetBy = null; }
@@ -3028,7 +3139,9 @@ function updateFighter(f, inp, dt) {
       f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false; f.inputBuffer = {}; f.jumpBuffer = 0;
       f.diTime = 0; f.grabbedBy = null; f.hitbox = null;
       if (game.mode === 'training' && f.playerIndex === 1) f.percent = game.training.percent;
-      f.invuln = 2; f.shieldHp = 60; f.state = 'fall'; updateHud();
+      f.invuln = 2; f.shieldHp = 60; f.state = 'fall';
+      startSpawn(f, 'respawn'); // position (0,-340) et invuln 2 s inchangées
+      updateHud();
     }
     return;
   }
@@ -3750,10 +3863,10 @@ function updateFighter(f, inp, dt) {
     f.grabbedBy = null;
     if (foe.attack?.grabbedFoe === f) foe.attack.grabbedFoe = null;
     particles.burst(clamp(f.x, BLAST.left + 60, BLAST.right - 60), clamp(f.y, BLAST.top + 60, BLAST.bottom - 60), f.color, 60, 620);
-    playAt('ko', f); game.shake = 16; game.slowmo = 0.35; // pan clampé au bord d'éjection
+    playAt('ko', f); addTrauma(1); game.slowmo = 0.35; // pan clampé au bord d'éjection
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
     announce('K.O. !', 800);
-    f.dead = true; f.respawn = 1.1; clearAttack(f); f.ulting = 0; f._ultPending = null; f.shielding = false;
+    f.dead = true; f.respawn = 1.1; clearAttack(f); clearSpawn(f); f.ulting = 0; f._ultPending = null; f.shielding = false;
     f.wet = 0; f.wetBy = null; f.marked = 0; f.markedBy = null; f.grapple = null;
     f._landObjectPending = null;
     if (foe.grapple?.targetFoe) foe.grapple = null;
@@ -3882,6 +3995,7 @@ function startSuddenDeath() {
     f.burn = 0; f.slow = 0; f.attack = null; f.inputBuffer = {}; f.crouching = false; f.crouchAmount = 0;
     f.wet = 0; f.wetBy = null; f.marked = 0; f.markedBy = null; f.grapple = null;
     f.dropThrough = 0; f._dropPlatform = null; f._dropFastFallLatch = false; f._dropJumpGrace = 0;
+    startSpawn(f, 'respawn'); // réapparition aux positions de départ, invuln 1 s inchangée
   });
   announce('MORT SUBITE', 1000);
   updateHud();
@@ -4277,7 +4391,7 @@ function updateEntities(dt) {
             }, { source: e });
             particles.burst(foe.x, foe.y - 52, e.color, 34, 480);
             playAt('zap', foe.x); playAt('heavy', foe.x);
-            game.shake = Math.max(game.shake, 9);
+            addTrauma(0.562);
           } else {
             playAt('zap', owner.x); // hors de portée : réseau à vide
           }
@@ -4308,7 +4422,7 @@ function updateEntities(dt) {
         }
         particles.burst(px, e.y - 6, e.color, 18, 360);
         playAt('heavy', px);
-        game.shake = Math.max(game.shake, 6);
+        addTrauma(0.375);
       }
     } else if (e.type === 'spawner') {
       e.tick -= dt;
@@ -4406,7 +4520,7 @@ function updateEntities(dt) {
           }
           particles.burst(e.endX, e.endY, e.color, 38, 540);
           playAt('explosion', e.endX);
-          game.shake = Math.max(game.shake, 9);
+          addTrauma(0.562);
         }
       }
     } else if (e.type === 'wave' || e.type === 'beam') {
@@ -4609,6 +4723,7 @@ function getHudEls() {
       const el = $(i === 0 ? 'hud-p1' : 'hud-p2');
       const ult = el.querySelector('.hud-ult');
       return {
+        root: el,
         element: el.querySelector('.hud-element'),
         pct: el.querySelector('.hud-percent'),
         stocks: el.querySelector('.hud-stocks'),
@@ -4626,12 +4741,18 @@ function updateHud() {
   hudText(hud.timer, game.mode === 'training' ? 'ENTRAÎNEMENT'
     : (settings.time === 0 && !game.suddenDeath) ? '∞'
     : Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
+  hudSet(hud.timer, 'low', game.mode !== 'training' && settings.time !== 0 && t <= 30,
+    v => hud.timer.classList.toggle('timer-low', v));
   game.fighters.forEach((f, i) => {
     const el = hud.players[i];
     hudText(el.element,
       (game.mode === 'tournament' ? game.names[i] + ' · ' : '') + ELEMENTS[f.element].name.toUpperCase());
     hudText(el.pct, Math.floor(f.percent) + '%');
     hudStyle(el.pct, 'color', f.percent < 50 ? '#e8eefc' : f.percent < 100 ? '#fbbf24' : f.percent < 150 ? '#fb923c' : '#ef4444');
+    // Palier de danger (vague 5, affichage seul) : halo et échelle CSS.
+    hudSet(el.pct, 'tier', f.percent < 50 ? 0 : f.percent < 100 ? 1 : f.percent < 150 ? 2 : 3,
+      v => { el.pct.className = 'hud-percent' + (v ? ' tier-' + v : ''); });
+    hudSet(el.root, '--el', f.color, v => el.root.style.setProperty?.('--el', v));
     hudText(el.stocks, game.mode === 'training' ? '∞' : '◆'.repeat(Math.max(0, f.stocks)));
     hudStyle(el.stocks, 'color', f.color);
     // Couleur de la barre d'ultime = couleur de l'élément du joueur.
@@ -4685,13 +4806,17 @@ function displayEntity(e) {
 const CAM = {
   lookahead: 0.26, lookX: 400, lookY: 260,
   omega: 7, omegaZoom: 6, maxSpeed: 3000, maxZoomRate: 1.7, // px/s, log-échelle/s
-  // Limites élargies (±1020/-840/680) : zoom arrière jusqu'à 0,40
-  // (l'écart vertical extrême 1520 px tient alors dans les 720 px
-  // d'écran) et centre autorisé plus loin pour suivre une récupération
-  // profonde/haute sans coller le combattant au bord du cadre.
-  minScale: 0.40, maxScale: 1.02,
+  // Limites vague 1 (±1180/-960/780) : zoom arrière jusqu'à 0,35,
+  // proportionnel à l'ancien 0,40 pour ±1020/-840/680 — l'écart extrême
+  // complet 2360×1740 px occupe alors 826×609 px d'écran (avant :
+  // 816×608), donc les deux combattants aux coins opposés tiennent
+  // dans le cadre. Bornes du centre décalées des mêmes deltas que la
+  // blast (+160/-120/+100) : l'écart borne->limite reste 260 px en x,
+  // 140 px en y, pour suivre une récupération profonde/haute sans
+  // coller le combattant au bord du cadre.
+  minScale: 0.35, maxScale: 1.02,
   marginX: 40, feetTop: 150, feetBottom: H - 36, // cadre écran des pieds (tête ~115 px au-dessus)
-  boundX: 760, boundYMin: -700, boundYMax: 540,
+  boundX: 920, boundYMin: -820, boundYMax: 640,
   weightDown: 2.4, weightUp: 3.0, respawnLead: 0.6,
 };
 function camPoint(f) {
@@ -4803,10 +4928,12 @@ function resetCamera(fighters) {
 }
 // Indicateur hors champ : position écran clampée, direction du
 // combattant depuis l'indicateur, danger = proximité relative de la
-// limite d'éjection la plus proche (0 centre, 1 sur la ligne). Avec
-// les limites élargies, un combattant peut rester hors champ plus
-// longtemps pendant sa récupération : l'indicateur doit dire où il
-// est et s'il est sur le point de sortir. Centre du corps (y-46),
+// limite d'éjection la plus proche (0 centre, 1 sur la ligne ; le
+// danger suit BLAST, donc l'anneau rouge > 0,85 part maintenant à
+// |x| > 1003, y < -816 ou y > 663). Avec les limites élargies, un
+// combattant peut rester hors champ plus longtemps pendant sa
+// récupération : l'indicateur doit dire où il est et s'il est sur le
+// point de sortir. Centre du corps (y-46),
 // pas les pieds : la tête sort du cadre avant les pieds.
 function offscreenIndicator(f, cam) {
   const sx = (f.x - cam.x) * cam.scale + W / 2;
@@ -4976,10 +5103,12 @@ function drawFight(opts = {}) {
   const cam = game.cam;
   if (!opts.freezeShake) {
     cam.shakeT -= frameDt;
-    if (game.shake <= 0) { cam.shakeX = 0; cam.shakeY = 0; }
+    // Amplitude en trauma² bornée (vague 6) : ±shakeMaxPx au pire.
+    const amp = game.trauma * game.trauma * JUICE.shakeMaxPx * 2;
+    if (amp <= 0.01) { cam.shakeX = 0; cam.shakeY = 0; }
     else if (cam.shakeT <= 0) {
-      cam.shakeX = (Math.random() - 0.5) * game.shake;
-      cam.shakeY = (Math.random() - 0.5) * game.shake;
+      cam.shakeX = (Math.random() - 0.5) * amp;
+      cam.shakeY = (Math.random() - 0.5) * amp;
       cam.shakeT = STEP;
     }
   }
@@ -4987,7 +5116,10 @@ function drawFight(opts = {}) {
   ctx.translate(W / 2 + shakeX, H / 2 + shakeY);
   ctx.scale(game.cam.scale, game.cam.scale);
   ctx.translate(-game.cam.x, -game.cam.y);
-  drawArena(ctx, game.time);
+  drawArena(ctx, game.time, {
+    camX: game.cam.x, camY: game.cam.y,
+    fighters: dispFighters, quality: perf.particleScale(),
+  });
   for (const s2 of game.surfaces || []) drawSurface(ctx, displayEntity(s2), game.time);
   for (const e of game.effects) {
     if (e.type === 'spawner' || e.type === 'strikes') continue;
@@ -5027,6 +5159,7 @@ function drawFight(opts = {}) {
     }
   }
   particles.draw(ctx);
+  juice.draw(ctx); // impact frames + pops, par-dessus les combattants
   if (game.mode === 'training' && game.training.showHitboxes) {
     // Boîtes moteur exactes + catégories + légende ancrée en haut à
     // gauche du cadre (coordonnées monde, taille écran constante via
@@ -5047,7 +5180,12 @@ function drawBackdrop() {
   baseTransform();
   ctx.fillStyle = '#070b16'; ctx.fillRect(0, 0, W, H);
   ctx.translate(W / 2, H / 2 + 40); ctx.scale(0.92, 0.92); ctx.translate(0, 90);
-  drawArena(ctx, game.time);
+  // Fond de menu vivant : dérive lente de la parallaxe, lumière neutre.
+  drawArena(ctx, game.time, {
+    camX: Math.sin(game.time * 0.07) * 150,
+    camY: -90 + Math.cos(game.time * 0.05) * 26,
+    quality: perf.particleScale(),
+  });
   const demo = [
     { ...makeFighter(0, 'feu'), x: -170, state: 'idle' },
     { ...makeFighter(1, 'glace'), x: 170, state: 'idle' },
@@ -5082,7 +5220,10 @@ function frameInner(now) {
   updateMusicIntensity(); // chaque frame, y compris menus (retour au calme)
   // Shake et fondu ne vivent qu'en combat / hors pause : en pause, l'image
   // figée ne doit ni perdre son shake ni avancer son fondu.
-  if (game.screen === 'fight') game.shake = Math.max(0, game.shake - dt * 42);
+  if (game.screen === 'fight') {
+    game.trauma = Math.max(0, game.trauma - dt * JUICE.traumaDecay);
+    game.shake = game.trauma * game.trauma * JUICE.shakeMaxPx * 2;
+  }
   if (game.screen !== 'pause') fadeT = Math.max(0, fadeT - dt);
   input.update();
   if (input.players.some(p => Object.values(p.pressed).some(Boolean))) perf.inputStamp(now);
@@ -5151,7 +5292,7 @@ function frameInner(now) {
       if (inp.pressed.confirm || inp.pressed.attack) lockChoice(p);
     }
     refreshSelect();
-    drawBackdrop(); particles.update(dt);
+    drawBackdrop(); drawSelectPreviews(); particles.update(dt);
     return;
   }
   if (game.screen === 'pause') {
@@ -5186,7 +5327,8 @@ function frameInner(now) {
     const after = Math.ceil(game.countdown);
     if (after !== before && after > 0) announce(String(after), 620);
     if (game.countdown <= 0) announce('GO !', 620);
-    drawFight(); particles.update(dt); // caméra déjà au cadre de départ, alpha inchangé
+    for (const f of game.fighters) advanceSpawn(f, dt); // apparition pendant le compte à rebours
+    drawFight(); particles.update(dt); juice.update(dt); // caméra déjà au cadre de départ, alpha inchangé
     return;
   }
   if (game.hitstop > 0) {
@@ -5241,7 +5383,7 @@ function frameInner(now) {
   if (steps === 5) { acc = 0; renderAlpha = 1; }
   else renderAlpha = Math.min(1, Math.max(0, acc / STEP));
   if (steps > 0) updateHud();
-  particles.update(dt);
+  particles.update(dt); juice.update(dt);
   drawFight();
 }
 function refreshJoin() {
@@ -5380,6 +5522,7 @@ function resetTraining() {
   const [a, b] = game.fighters;
   for (const g of game.fighters) {
     g.wet = 0; g.wetBy = null; g.marked = 0; g.markedBy = null; g.grapple = null;
+    clearSpawn(g); // reset explicite : pas d'apparition rejouée
   }
   Object.assign(a, { x: -190, y: -2, vx: 0, vy: 0, percent: 0, dead: false, attack: null, hitstun: 0, grabbedBy: null,
     dropThrough: 0, _dropPlatform: null, _dropFastFallLatch: false, _dropJumpGrace: 0,
@@ -5933,6 +6076,9 @@ window.__stick = {
   entityBox, meleeBoxOf, meleeBoxGeometry, attackPhaseOf, trainingBoxes,
   clashPowerOf, meleeClashPower, hurtbox, CHARGE, DROP, JOSTLE,
   spawnObject, triggerObject, spawnSurface, surfaceEffectFor,
+  juice, JUICE, hitstopFramesFor, traumaForDamage, addTrauma, contactPoint,
+  cardPreviews, previewStats, drawSelectPreviews,
+  startSpawn, clearSpawn, advanceSpawn, particles,
   startGrapple, releaseGrapple, isWet, isMarked, deflectActive,
   openGamepads, openTournamentSetup, startTournament, advanceTournament,
   currentTournamentMatch, saveSettings,
