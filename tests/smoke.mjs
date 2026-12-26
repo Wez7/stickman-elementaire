@@ -638,6 +638,62 @@ reset();
 }
 reset();
 
+// Détection manettes : l'appui qui réveille rejoint, n'importe quel
+// bouton rejoint, le stick rejoint, mapping non standard accepté.
+{
+  const mkPad = (index, over = {}) => ({
+    index,
+    id: 'Manette de test (Vendor: 0000 Product: 0000)',
+    connected: true,
+    mapping: '', // non standard : doit être listée et utilisable
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+    ...over,
+  });
+  let fakePads = [];
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { getGamepads: () => fakePads }, configurable: true,
+  });
+  // 1) Manette qui apparaît bouton déjà tenu (l'appui de réveil) :
+  // elle rejoint immédiatement, sans pressed fantôme.
+  stick.input.resetJoin(); stick.show('join'); frames(2);
+  const wake = mkPad(0);
+  wake.buttons[0] = { pressed: true, value: 1 };
+  fakePads = [wake];
+  frames(2);
+  assert(stick.input.joinState[0].source === 'gamepad'
+    && stick.input.joinState[0].gamepadIndex === 0,
+  'manette apparue bouton tenu rejoint immédiatement');
+  assert(!stick.input.players[0].pressed.confirm,
+    'appui de réveil sans confirmer fantôme');
+  assert(stick.input.gamepads.length === 1 && stick.input.gamepads[0].mapping === '',
+    'manette mapping non standard listée');
+  assert(stick.input.rawGamepadCount === 1, 'diagnostic : nombre brut de manettes');
+  assert(document.getElementById('join-gamepads').textContent.includes('navigateur : 1'),
+    'diagnostic affiché sur l\'écran d\'attribution');
+  // 2) N'importe quel bouton rejoint (ici Select, hors actions mappées).
+  wake.buttons[0] = { pressed: false, value: 0 };
+  stick.input.resetJoin(); stick.show('join'); frames(2);
+  wake.buttons[8] = { pressed: true, value: 1 };
+  frames(2);
+  assert(stick.input.joinState[0].source === 'gamepad',
+    'bouton quelconque (Select) rejoint');
+  wake.buttons[8] = { pressed: false, value: 0 };
+  // 3) Mouvement franc du stick rejoint ; diagnostic avec emplacement vide.
+  stick.input.resetJoin(); stick.show('join'); frames(2);
+  wake.axes = [0.9, 0, 0, 0];
+  fakePads = [null, wake];
+  frames(2);
+  assert(stick.input.joinState[0].source === 'gamepad',
+    'mouvement franc du stick rejoint');
+  assert(stick.input.rawGamepadCount === 1,
+    'diagnostic : emplacements vides non comptés');
+  // Nettoyage : plus de manette, retour au combat clavier.
+  fakePads = [];
+  frames(2);
+  reset();
+}
+
 // 600 frames de combat chaotique sans plantage
 const codes = ['KeyA', 'KeyD', 'KeyW', 'KeyF', 'KeyG', 'KeyH', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'Numpad1', 'Numpad2'];
 for (let i = 0; i < 600; i++) {
