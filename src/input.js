@@ -4,6 +4,8 @@
 // Forme d'une entrée joueur :
 // {
 //   axisX: -1..1, axisY: -1..1,            // -1 gauche/haut, 1 droite/bas
+//   downDigital: bool,                     // bas clavier/croix (tout ou rien)
+//   stickAxisY: -1..1,                     // axe Y analogique seul (0 au clavier)
 //   held:    { jump, attack, special, shield, dodge, grab, ult, pause, confirm, back },
 //   pressed: { ...held, left, right, up, down }  // front montant uniquement
 // }
@@ -120,13 +122,15 @@ function neutralInput() {
   const pressed = {};
   for (const a of ACTIONS) { held[a] = false; pressed[a] = false; }
   for (const d of DIRECTIONS) pressed[d] = false;
-  return { axisX: 0, axisY: 0, held, pressed };
+  return { axisX: 0, axisY: 0, downDigital: false, stickAxisY: 0, held, pressed };
 }
 
 function cloneInput(input) {
   return {
     axisX: input.axisX,
     axisY: input.axisY,
+    downDigital: !!input.downDigital,
+    stickAxisY: input.stickAxisY || 0,
     held: { ...input.held },
     pressed: { ...input.pressed },
   };
@@ -723,6 +727,11 @@ export class InputManager {
     }
     input.axisX = (dirs.right ? 1 : 0) - (dirs.left ? 1 : 0);
     input.axisY = (dirs.down ? 1 : 0) - (dirs.up ? 1 : 0);
+    // Bas tout-ou-rien : le moteur distingue tap bref (traversée de
+    // plateforme fine) et maintien (accroupi), là où le stick se juge
+    // à la vitesse d'axe (tilt lent = accroupi, flick = traversée).
+    input.downDigital = !!dirs.down;
+    input.stickAxisY = 0;
     for (const a of ACTIONS) {
       input.held[a] = map[a].some(active);
     }
@@ -772,6 +781,11 @@ export class InputManager {
       up: buttonDown(PAD_DPAD.up),
       down: buttonDown(PAD_DPAD.down),
     };
+    // Axe analogique conservé avant l'écrasement par la croix : le
+    // moteur mesure la vitesse du stick (flick) séparément du bas
+    // digital de la croix (tap/maintien comme le clavier).
+    input.stickAxisY = clamp(ay, -1, 1);
+    input.downDigital = !!dpad.down;
     if (dpad.left || dpad.right) ax = (dpad.right ? 1 : 0) - (dpad.left ? 1 : 0);
     if (dpad.up || dpad.down) ay = (dpad.down ? 1 : 0) - (dpad.up ? 1 : 0);
 

@@ -2,7 +2,7 @@
 // Assemble elements.js, input.js, render.js, audio.js. Simulation 60 Hz à pas fixe.
 import { ELEMENTS, ELEMENT_ORDER } from './elements.js';
 import { InputManager } from './input.js';
-import { Particles, drawArena, drawStickman, drawProjectile, drawEffect, drawTrainingOverlay } from './render.js';
+import { Particles, drawArena, drawStickman, drawProjectile, drawEffect, drawObject, drawSurface, drawTrainingOverlay } from './render.js';
 import { SoundEngine } from './audio.js';
 import { MatchJournal } from './journal.js';
 import { resolveInteraction } from './interactions.js';
@@ -89,28 +89,39 @@ const TAP_JUMP = {
   axis: 0.65,  // seuil de déclenchement (angle >= ~41° à pleine magnitude)
   rearm: 0.35, // seuil bas de réarmement
 };
-// Descente de plateforme fine façon Smash : un appui bas franc seul suffit
-// (plus besoin de bas+saut, qui reste accepté). Front montant uniquement :
-// bas maintenu ne redescend pas sur la plateforme suivante, il faut
-// relâcher puis ré-appuyer. L'immunité de re-collision ne vise que la
-// plateforme traversée (pas toutes les fines), la principale est solide.
+// Descente de plateforme fine façon Smash (playtest 2026-12-26, 22:36) :
+// tilt bas progressif/maintenu = accroupi SANS traverser, seul un flick
+// bas franc rapide traverse. Stick : au franchissement de l'axe 0,6, la
+// vitesse d'axe mesurée sur les 0,06 s précédentes doit dépasser
+// 4,5 axe/s (course complète 0->1 en ~0,2 s ou moins ; un tilt 0->1 en
+// 0,25 s ou plus, soit <= 4 axe/s, accroupit). Clavier/croix (digital) :
+// la décision est différée — relâcher dans la fenêtre de 0,14 s =
+// traversée à la relâche (tap bref), tenir au-delà = accroupi, aucune
+// traversée tardive. Bas+attaque pendant la fenêtre = attaque bas
+// (annule la traversée en attente), bas+saut = traversée immédiate
+// (accord historique). Bas déjà tenu à l'atterrissage sur une fine =
+// accroupi après le landing lag, jamais de descente en chaîne.
+// L'immunité de re-collision ne vise que la plateforme traversée.
 const DROP = {
-  axis: 0.6,        // axe Y franc : clavier/croix = 1, stick poussé à fond
-  immunity: 0.25,   // s sans re-collision avec la plateforme traversée
-  jumpGrace: 0.11,  // s : un saut pressé dans l'accord bas+saut est absorbé
+  axis: 0.6,          // seuil de franchissement du flick (axe Y)
+  flickSpeed: 4.5,    // axe/s minimal au franchissement pour traverser
+  flickWindow: 0.06,  // s de recul pour mesurer la vitesse d'axe
+  tapWindow: 0.14,    // s : relâche digital avant = traversée, après = accroupi
+  immunity: 0.25,     // s sans re-collision avec la plateforme traversée
+  jumpGrace: 0.11,    // s : un saut pressé dans l'accord bas+saut est absorbé
 };
-// Accroupissement (playtest 2026-12-26) : bas maintenu au sol sur la
-// plateforme PRINCIPALE uniquement. Sur plateforme fine, le bas franc
-// reste la descente (prioritaire, front montant) et le bas maintenu
-// après descente n'enchaîne ni descente ni accroupissement. Jamais en
-// l'air, en hitstun/stun/gel, en attaque, en esquive ni en bouclier.
-// Hurtbox : 92 -> 54 px de haut (-41 %, le haut léger adverse passe
-// au-dessus), 34 -> 36 px de large. Déplacement : ramper à 55 px/s
-// max (pas de dash), facing libre. Bas+attaque depuis l'accroupi =
-// attaque bas existante. Relâcher bas = relevé en 0,05 s, aucun lag.
-// Signaux rendu : f.crouching (bool), f.crouchAmount (0..1, fondu
-// d'entrée 0,08 s / sortie 0,05 s), f.state = 'crouch', hurtbox
-// interpolée par crouchAmount (f.hurtW/f.hurtH tenus à jour).
+// Accroupissement : bas maintenu au sol, plateforme principale ET fines
+// (tilt/maintien, voir DROP). Jamais en l'air, en hitstun/stun/gel, en
+// attaque, en esquive ni en bouclier. Hurtbox : 92 -> 54 px de haut
+// (-41 %, le haut léger adverse passe au-dessus), 34 -> 36 px de large.
+// Déplacement : ramper à 55 px/s max (pas de dash), facing libre.
+// Bas+attaque depuis l'accroupi = attaque bas existante. Relâcher bas
+// = relevé en 0,05 s, aucun lag. Éjection reçue accroupi : -15 %
+// (knockbackMul ci-dessous, appliqué dans applyHit à la vitesse
+// d'éjection V et au hitstun qui en dérive ; dégâts inchangés,
+// push/pull d'Eau inchangés). Signaux rendu : f.crouching (bool),
+// f.crouchAmount (0..1, fondu d'entrée 0,08 s / sortie 0,05 s),
+// f.state = 'crouch', hurtbox interpolée par crouchAmount.
 const CROUCH = {
   axis: 0.55,        // entrée : axe Y au-delà (clavier/croix = 1)
   releaseAxis: 0.35, // sortie : hystérésis, relevé dès repassage sous
@@ -119,6 +130,25 @@ const CROUCH = {
   crawlSpeed: 55,    // px/s max en rampant
   enterTime: 0.08,   // s pour crouchAmount 0 -> 1
   exitTime: 0.05,    // s pour crouchAmount 1 -> 0 (relevé rapide)
+  knockbackMul: 0.85, // éjection reçue accroupi : -15 %, dégâts intacts
+};
+// Poussée corporelle (jostle façon Smash, playtest 2026-12-26) : avant,
+// la séparation positionnelle moitié-moitié déplaçait une cible immobile
+// à 50 % de la vitesse du pousseur (mesuré : Feu pleine course 431 px/s
+// -> cible 216 px/s quel que soit son poids, éjectée du bord en ~0,1 s).
+// Maintenant la cible ne recule qu'à min(16 % de la vitesse du pousseur
+// vers elle, 80 / son poids) px/s : Feu -> Foudre 69 px/s, Feu -> Terre
+// 66, Foudre -> Terre 66, Terre -> Foudre 54 (mesures tests/smoke.mjs).
+// Le pousseur absorbe le reste du chevauchement (il ralentit au contact,
+// sa vx vers la cible est aussi plafonnée). Près du bord de la
+// plateforme de la cible (< 56 px), la poussée tombe jusqu'à 20 % :
+// on ne pousse plus quelqu'un hors scène en courant dessus.
+const JOSTLE = {
+  speedFraction: 0.16, // fraction max de la vitesse du pousseur transmise
+  baseSpeed: 80,       // px/s, divisé par le poids (weightKg) de la cible
+  edgeRange: 56,       // px du bord où la résistance de bord s'applique
+  edgeMinMul: 0.2,     // facteur de poussée au bord même
+  separation: 34,      // écart centre-centre maintenu (historique)
 };
 // Attaques chargées (branche G). Le startup se paie d'abord, comme un tap :
 // relâcher avant la fin du startup = attaque normale, timing et chiffres
@@ -201,14 +231,18 @@ loadSettings();
 const game = {
   screen: 'menu', time: 0, shake: 0, hitstop: 0, slowmo: 0,
   cursors: [0, 3], locked: [false, false], choices: ['feu', 'glace'],
-  fighters: [], projectiles: [], effects: [], timer: 300, countdown: 0,
+  fighters: [], projectiles: [], effects: [], objects: [], surfaces: [], timer: 300, countdown: 0,
   winner: null, stats: null,
   cam: { x: 0, y: -90, scale: 0.92, vx: 0, vy: 0, vLog: 0, weights: [1, 1],
     shakeX: 0, shakeY: 0, shakeT: 0, tx: 0, ty: -90, tScale: 0.92 },
   suddenDeath: false, matchOver: false,
   mode: 'match', // 'match' | 'training' | 'tournament'
   matchElapsed: 0, initialStocks: 3, // vies au départ du match (intensité musicale)
-  training: { playerElement: 'feu', dummyElement: 'glace', dummyMode: 'idle', percent: 0, showHitboxes: true },
+  training: { playerElement: 'feu', dummyElement: 'glace', dummyMode: 'idle', percent: 0, showHitboxes: true,
+    // Catégories de l'overlay hitboxes (réglables à l'écran entraînement
+    // et dans la pause) : hurtboxes, hitboxes de mêlée, entités
+    // (projectiles/zones/objets/surfaces), étiquettes nom/phase/dégâts.
+    boxCats: { hurt: true, hit: true, entities: true, labels: true } },
   tournament: null,
   names: ['Joueur 1', 'Joueur 2'],
 };
@@ -677,6 +711,11 @@ function makeFighter(playerIndex, elementKey) {
     hitstun: 0, stun: 0, frozen: 0, freezeImmune: 0, freezeGauge: 0, freezeGaugeDelay: 0, slow: 0, slowFactor: 1,
     _ultCapId: null, _ultCapTotal: 0,
     burn: 0, burnDps: 0, invuln: 0, shieldHp: 60, shielding: false, shieldStun: 0, shieldRegenDelay: 0,
+    // Statuts vague 1 (voir section primitives) : durées restantes en
+    // secondes, lues par le rendu (wet/marked > 0), source pour les
+    // interactions (surcharge, conduction). Aucune immobilisation propre.
+    wet: 0, wetBy: null, wetTotal: 0, marked: 0, markedBy: null, markedTotal: 0,
+    _statusEvent: null, grapple: null, _axisX: 0, _axisY: 0, _landObjectPending: null,
     dodgeTime: 0, dodgeCooldown: 0, attack: null, cooldowns: { attack: 0, special: 0 },
     // Ressenti : buffer d'entrées, combo jab, signaux pour le rendu.
     inputBuffer: {}, bufferSeq: 0, nextComboStep: 0, comboWindow: 0, comboQueued: false,
@@ -688,6 +727,9 @@ function makeFighter(playerIndex, elementKey) {
     // Descente de plateforme : axe Y précédent (front montant), plateforme
     // traversée en immunité, verrou chute rapide, grâce d'accord bas+saut.
     _prevAxisY: 0, _dropPlatform: null, _dropFastFallLatch: false, _dropLatchRelease: 0, _dropJumpGrace: 0,
+    // Tilt/flick : historique d'axe Y analogique (vitesse de flick),
+    // traversée digital en attente de décision tap/maintien.
+    _axisYHist: [], _prevStickY: 0, _dropPending: null,
     // Tap jump : verrou d'hystérésis armé, saut bufferisé issu du stick,
     // maintien du stick valant bouton tenu (full/short hop). _prevAxisX
     // sert au front de seuil du dash initial.
@@ -697,7 +739,7 @@ function makeFighter(playerIndex, elementKey) {
 }
 function startMatch() {
   game.fighters = [makeFighter(0, game.choices[0]), makeFighter(1, game.choices[1])];
-  game.projectiles = []; game.effects = []; particles.clear();
+  game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = []; particles.clear();
   game.timer = settings.time; game.winner = null; game.countdown = 3.2; game.hitstop = 0; game.shake = 0;
   game.slowmo = 0; game.suddenDeath = false; game.matchOver = false;
   game.matchElapsed = 0; game.initialStocks = settings.stocks;
@@ -725,6 +767,8 @@ function flushUltJournal(f) {
   }
 }
 function endMatch(winnerIndex, reason) {
+  game.objects = []; game.surfaces = []; // fin de match : rien ne survit
+  for (const f of game.fighters) f.grapple = null;
   game.winner = winnerIndex;
   sound.stopMusic();
   const [a, b] = game.fighters;
@@ -763,6 +807,946 @@ const dodgeIframe = (f) => f.dodgeTime > 0.067 && f.dodgeTime < 0.25;
 const shieldUp = (f) => f.shielding && f.shieldHp > 0 && f.onGround;
 // Garde commune des forces/statuts (D10) : mêmes immunités que applyHit.
 const canAffect = (f) => !f.dead && f.invuln <= 0 && !dodgeIframe(f) && !shieldUp(f);
+// =====================================================================
+// PRIMITIVES VAGUE 1 (moteur générique pour les kits élémentaires)
+// ---------------------------------------------------------------------
+// Conventions déclaratives pour src/elements.js (vague 2), aucun kit
+// n'a besoin de code moteur propre :
+//
+// 1. Aérienne arrière : lights.airBack { name, damage, knockback, angle,
+//    startup, active, recovery, box, anim, ... }. La box suit la
+//    convention des autres légères (relative au facing, miroir auto) :
+//    pour frapper DERRIÈRE, bx négatif, ex. box: [-64, -80, 56, 46]
+//    couvre -64..-8 derrière. Input : en l'air, axe horizontal opposé
+//    au facing (|axe| > 0,4) + attaque, hors haut/bas. Facing inchangé,
+//    éjection vers l'arrière (dir = -facing), chargeable comme les
+//    autres aériennes, clash power 1 comme l'aérienne avant.
+//    REPLI documenté : sans lights.airBack, l'input donne l'aérienne
+//    avant actuelle (lights.air), comportement historique inchangé.
+//    def.lunge propulse vers l'AVANT (talonnade rétropropulsée feu).
+//
+// 2. Statuts : champ de coup wet: { duration } / mark: { duration }
+//    (ou nombre = durée) sur n'importe quelle définition (légère,
+//    spécial, projectile, zone, objet, projection de grab). Appliqués
+//    seulement sur coup non bloqué/non armuré (bouclier/esquive/
+//    i-frames : rien, règles D10/D11). Rafraîchissement = max(restant,
+//    durée). État public pour le rendu : f.wet, f.marked (secondes
+//    restantes), f.wetBy / f.markedBy (index source), f.wetTotal /
+//    f.markedTotal (durée d'application, ratio d'affichage),
+//    f._statusEvent = { type, t } au moment de l'application.
+//    Expiration auto, nettoyage KO/respawn. Aucune immobilisation.
+//
+// 3. Rebond : def.bounceOnHit = vitesse verticale de rebond (px/s,
+//    positive) sur un plongeon ; sur coup touché (pas bouclier/armure),
+//    l'attaquant repart à vy = -bounceOnHit, un seul rebond par
+//    activation même en multi-hit.
+//
+// 4. Objets persistants : game.objects, spawnObject(owner, spec) ou
+//    déclaratif : spécial kind: 'object' + def.object = spec, ou champ
+//    def.spawnObject = spec sur n'importe quel spécial/légère (spawn à
+//    l'ouverture de la fenêtre active pour une légère), ou
+//    def.onLandObject (à l'atterrissage d'une aérienne), ou
+//    def.onGroundObject sur un projectile (au contact d'une plateforme,
+//    rocher-marche), ou spec.onTriggerSurface / expireSurface.
+//    spec : {
+//      type: 'meche'|'piege'|'balise'|'bulle'|'rocher'|...,  // libre
+//      x, y,                 // CENTRE de la boîte (monde)
+//      offsetX, offsetY,     // alternative déclarative : x = f.x +
+//                            // facing*offsetX, y = f.y + offsetY
+//      w, h,                 // boîte ; ou radius (w = h = 2*radius)
+//      duration,             // s avant expiration (défaut 4)
+//      armDelay,             // s avant armement du contact (défaut 0)
+//      fuse,                 // s avant déclenchement auto (mèche)
+//      triggers: ['contact','fuse','ownerAttack'], // défaut : contact
+//                            // si damage sans fuse ; fuse = délai seul ;
+//      ownerAttackTrigger: true, // raccourci d'ajout ownerAttack
+//      triggerRadius,        // zone de déclenchement élargie (défaut :
+//      triggerW, triggerH,   // la boîte) ; blast au déclenchement
+//      damage, knockback, angle, dir, // dir fixe, sinon depuis le centre
+//      burn, slow, stun, push, freezeGauge, wet, mark,
+//      hitOwner,             // peut aussi toucher le propriétaire
+//      hp,                   // PV : détruit par coups adverses (mêlée
+//                            // une fois par activation, projectile
+//                            // consommé) ; absent = indestructible
+//      explodeOnDestroy,     // destruction par PV = déclenchement
+//      persistAfterTrigger, retriggerCooldown, // piège réutilisable :
+//                            // hitDone par cible jusqu'au réarmement
+//      platform: true,       // plateforme temporaire solide par le
+//                            // dessus (voir point 7), w = largeur,
+//                            // dessus = y - h/2
+//      vx, vy, gravity,      // objet mobile (bulle qui flotte/dérive)
+//      pullForce, pushForce, // force de zone continue sur l'adversaire
+//                            // dans la zone (bulle/trombe), gardes D10 ;
+//                            // au sol, viser > 1900 pour vaincre la friction
+//      maxPerType,           // plafond par joueur ET par type (défaut 3)
+//      maxPerOwner,          // plafond par joueur tous types (défaut 6)
+//      capMode: 'replace'|'refuse', // défaut 'replace' : le plus
+//                            // ancien du même type (puis du joueur)
+//                            // disparaît ; 'refuse' : spawn annulé,
+//                            // spawnObject renvoie null
+//      element, color, color2, glow, clashPower, name,
+//    }
+//    Déclencheurs : contact adversaire (bouclier = déclenche et bloque,
+//    esquive i-frames = déclenche et consomme, invuln respawn = rien),
+//    fuse écoulée, attaque du propriétaire touchant l'objet (mêlée ou
+//    projectile du propriétaire ; mèche feu), triggerObject(obj)
+//    manuel. hitDone par activation et par cible. Nettoyage : KO du
+//    propriétaire, fin de match, mort subite, reset entraînement.
+//    Sert : mèche feu (fuse + ownerAttack), piège de faille terre
+//    (contact, triggerW large au sol), balise foudre (aucun damage,
+//    type 'balise', lue par le kit via game.objects), bulle d'air
+//    (radius, vx/vy, contact), rocher/plaque/disque (platform).
+//
+// 5. Surfaces de friction : game.surfaces, spawnSurface(owner, spec)
+//    ou spécial kind: 'surface' + def.surface, ou def.spawnSurface
+//    (spécial/légère), def.onLandSurface (aérienne, cratère boue).
+//    spec : { type: 'eau'|'glace'|'boue'|libre, x (centre), y (surface
+//    du sol), offsetX, w, duration (défaut 4), ownerEffect, foeEffect,
+//    maxPerType (défaut 2), maxPerOwner (défaut 4), capMode,
+//    applyWet, applyWetTo: 'foe'|'owner'|'both' }.
+//    Effet : { frictionMul, accelMul, capMul } appliqués au sol dans
+//    la zone (|x - centre| <= w/2, pieds à moins de 8 px de y) :
+//    friction d'arrêt, accélération/retournement, plafond de course.
+//    Préréglages : eau = propriétaire accéléré (cap ×1,18, accel ×1,6,
+//    friction ×1,4 pour changer de direction), adversaire glisse
+//    (friction ×0,35) ; glace = adversaire sans adhérence (friction
+//    ×0,18, accel ×0,45, cap ×0,85), propriétaire patine léger ;
+//    boue = adversaire englué (cap ×0,55, accel ×0,5, friction ×2),
+//    propriétaire peu gêné. ownerEffect/foeEffect remplacent le
+//    préréglage champ par champ. La surface la plus récente gagne.
+//    Nettoyage comme les objets.
+//
+// 6. Grappin : spécial kind: 'grapple', def : { range (défaut 340),
+//    anchorTolerance (46), maxTime (1,6 s), foeMode: 'attach'|
+//    'pullSelf', pullSpeed (720), pumpAccel (900), releaseBoost }.
+//    Vise selon l'axe d'input (sinon diagonale avant-haut) : bord de
+//    plateforme le plus proche dans le cône = ancre fixe, adversaire
+//    dans le trajet = ancre mobile sur lui (attach) ou impulsion vers
+//    lui (pullSelf, lasso eau). Pendule : corde de longueur = distance
+//    initiale (bornée 90..range), contrainte projetée chaque pas,
+//    vitesse radiale retirée, tangentielle conservée, gravité normale,
+//    axe horizontal = pompage. Relâche : saut pressé (momentum conservé
+//    + releaseBoost vertical optionnel), esquive, atterrissage,
+//    timeout, coup reçu non bloqué, KO. État public : f.grapple =
+//    { x, y, length, t, maxTime, targetFoe } ou null.
+//    API directe : startGrapple(f, x, y, opts), releaseGrapple(f).
+//
+// 7. Plateformes temporaires : objet platform: true (point 4).
+//    Solides par le dessus comme les plateformes fines : atterrissage,
+//    traversée bas (descente), pas de collision latérale/dessous.
+//    Durée = duration, destruction = hp, plafond = maxPerType.
+//    Spawn sur un combattant : éjection douce vers le haut (pieds
+//    posés sur le dessus), jamais piégé dedans. Expiration sous les
+//    pieds : chute normale avec coyote.
+//
+// 8. Double impulsion : spécial kind: 'doubleDash' (ou kind: 'dash'
+//    + def.doubleDash = true / { window }). def : { speed, distance,
+//    duration (actif par impulsion), window (défaut 0,28 s),
+//    secondSpeed, secondDuration, secondDistance, damage, ... }.
+//    Première impulsion dans le facing (def.omni : direction d'axe),
+//    puis fenêtre : deuxième direction lue sur l'axe (stick/clavier,
+//    8 directions) — direction différente, appui directionnel frais,
+//    ou repassage par le neutre puis poussée. Chaque impulsion a son
+//    hitDone (peut toucher deux fois), recharge spéciale unique
+//    partagée (cooldown du spécial), chargeable comme un dash.
+//    Fenêtre expirée sans direction : recovery directe.
+//
+// 10. Extensions kit Eau (vague 2) : pull/pullDecay sur un coup =
+//    attraction vers l'attaquant décroissante avec le % cible
+//    (pullEff = max(0, pull - pullDecay·%) : attire à bas %, éjecte
+//    normalement à haut %, là où un push négatif constant empêcherait
+//    tout KO) ; spec.vxByFacing/dirByFacing (objet voyageur orienté) ;
+//    dash def.carryPush (poussée soutenue sur cible touchée proche) +
+//    def.waveAmp/waveFreq (trajectoire ondulante en l'air) ; grappin
+//    def.reelSpeed/minLength (treuil : corde raccourcie) +
+//    def.fallbackImpulse {vx,vy} (aucun accrochage en l'air =
+//    impulsion liquide, récupération rendue, recharge conservée) ;
+//    objet def.chargeScaleObject {champ:[min,max]} sur la variante
+//    neutre chargée (échelle selon le maintien au-delà du seuil) ;
+//    vague def.finalEject/finalAfter/finalDamage/finalKnockback/
+//    finalAngle (carry puis projection finale), ult tsunami :
+//    direction = axe horizontal tenu pendant le startup, sinon facing.
+//
+// 11. Extensions kit Terre (vague 2) : recovery def.diagonalImpulse
+//    (catapulte : diagonale choisie à l'axe horizontal, sinon facing,
+//    impulsion soutenue def.thrustTime à vx = ±driftSpeed, vy =
+//    -riseVel, direction verrouillée ; plaque = def.spawnObject
+//    platform posé au point de départ), ult pattern 'rupture'
+//    (plaques piliers en séquence qui projettent en hauteur et
+//    restent brièvement des plateformes temporaires, plafond 32 %).
+//
+// 9. Déviation : def.deflect = { window, mode: 'reflect'|'destroy',
+//    speedMul, radius, pushDamage, pushKnockback, pushAngle } sur un
+//    spécial kind: 'deflect' ou n'importe quel coup. Fenêtre courte
+//    dès la fin du startup (window, défaut = actif du coup). Renvoie
+//    (propriétaire et élément deviennent ceux du déviant, direction
+//    vers l'adversaire) ou détruit les projectiles adverses entrants
+//    dans hurtbox + radius ; repousse un attaquant au contact si
+//    pushKnockback/pushDamage définis (une fois par activation).
+//    Jamais contre un projectile d'ultime/transcendant (clash power
+//    3), jamais si le déviant ou le tireur est en i-frames/invuln,
+//    la poussée respecte bouclier/esquive via applyHit.
+//
+// 12. Extensions kit Air (vague 2) : objet spec.axisEject (expulsion
+//    selon l'axe du propriétaire AU DÉCLENCHEMENT : horizontal =
+//    sens, haut/bas = angle 68°/28°, neutre = facing) ; objet
+//    spec.expireBurst (éclatement visuel à l'expiration, bulle de
+//    rebond) ; dash def.dashCancel { after, until } (secondes depuis
+//    l'ouverture de l'actif : saut/attaque/esquive pressés coupent
+//    le dash et partent aussitôt avec le momentum, recharge du
+//    spécial conservée) ; recovery def.verticalIfNeutral (diagonale
+//    choisie à l'axe, axe neutre = rebond vertical renforcé) ; ult
+//    pattern 'ouragan' (cyclone mobile : def.speed/steer, orientation
+//    légère à l'axe du lanceur pendant sa vie, def.liftForce soulève
+//    et transporte latéralement, projection finale def.finalDamage/
+//    finalKnockback/finalAngle, plafond 32 %).
+// 13. Extensions kit Foudre (vague 2) : projectile def.homing
+//    { turnRate (rad/s), duration } = poursuite limitée (vitesse
+//    constante, virage total borné, aucun retournement) ; spécial
+//    kind 'surcharge' (arc instantané vers adversaire marqué par le
+//    lanceur et/ou balise type 'balise' de game.objects, dégâts
+//    selon la charge def.damage->maxDamage, marque consommée au
+//    contact, sinon décharge frontale courte) ; balise-relais : les
+//    attaques électriques du propriétaire (légères à l'ouverture de
+//    l'actif, spéciaux au spawn, 2e impulsion) créent une ligne de
+//    décharge personnage-balise (dégâts si l'adversaire est sur le
+//    segment, recharge 0,55 s, plafond 14 % par balise, marque
+//    rafraîchie) ; téléport def.correctable (une correction de
+//    direction pendant le startup) + def.arrivalSpeed, clamp blast
+//    avec vitesse sortante annulée ; ult pattern 'reseauOrage'
+//    (marque, télégraphie def.telegraph, décharge suivant la
+//    balise, plafond 32 %) ; stun Foudre plafonné à 0,4 s dans
+//    applyHit. Aucune conduction inter-éléments nouvelle :
+//    interactions.js intact, mouillé/marque restent des statuts.
+// 14. Extensions kit Glace (vague 2) : projectile def.groundBounce
+//    {count, vyMul, vxMul, minVy} = rebonds au sol bornés (Éclat de
+//    grêle : 1 rebond, puis brisure) ; def.shardBurst = objet
+//    fragments posé à l'impact final (sol après le dernier rebond,
+//    ou contact adversaire), armé en différé ; variante neutre
+//    def.chargeScaleProjectile {champ:[min,max]} (échelle selon le
+//    maintien au-delà du seuil, comme chargeScaleObject) +
+//    def.prison {threshold, minDuration, maxDuration} = hit
+//    prisonFreeze, immobilisation PLAFONNÉE à 0,75 s dans applyHit
+//    (même plafond que la jauge de gel, immunité 3,5 s ensuite,
+//    bouclier/esquive/armure annulent, faible charge = slow/jauge
+//    seulement) ; dash def.dashSteer {accel, minMul, maxMul} =
+//    correction légère de vitesse à l'axe pendant l'actif (frein/
+//    poussée bornés, jamais de retournement) ; def.dashCancel
+//    attackOnly = annulation par attaque seulement ; dash
+//    def.trailSurface = segments de surface posés sous les pieds
+//    pendant la glissade ; ult pattern 'glacier' (vague au sol,
+//    def.surfaceTrail surfaces gelées, cristaux surgissants
+//    def.crystalInterval/crystalDamage, slow + jauge au contact,
+//    projection de brisure finale, plafond 32 %). Interactions
+//    v2 mises de côté : interactions.js intact.
+// =====================================================================
+let _objectSeq = 0;
+const statusDuration = (v) => v == null ? 0 : (typeof v === 'number' ? v : (v.duration || 0));
+// Champs de statut/rebond propagés de toute définition vers le hit.
+const hitStatusFields = (def) => def ? {
+  wet: def.wet, mark: def.mark, bounceOnHit: def.bounceOnHit,
+} : {};
+const isWet = (f) => (f?.wet || 0) > 0;
+const isMarked = (f) => (f?.marked || 0) > 0;
+const objectBox = (o) => ({ x: o.x - o.w / 2, y: o.y - o.h / 2, w: o.w, h: o.h });
+function objectTriggerBox(o) {
+  const w = o.triggerW ?? (o.triggerRadius ? o.triggerRadius * 2 : o.w);
+  const h = o.triggerH ?? (o.triggerRadius ? o.triggerRadius * 2 : o.h);
+  return { x: o.x - w / 2, y: o.y - h / 2, w, h };
+}
+function enforceCap(list, owner, type, maxPerType, maxPerOwner, capMode) {
+  const mine = list.filter(e => e.owner === owner);
+  const sameType = mine.filter(e => e.type === type);
+  if (capMode === 'refuse') {
+    return sameType.length < maxPerType && mine.length < maxPerOwner;
+  }
+  // replace : plus ancien du même type d'abord, puis du joueur.
+  while (sameType.length >= maxPerType && sameType.length) {
+    const old = sameType.shift();
+    list.splice(list.indexOf(old), 1);
+    mine.splice(mine.indexOf(old), 1);
+  }
+  while (mine.length >= maxPerOwner && mine.length) {
+    const old = mine.shift();
+    list.splice(list.indexOf(old), 1);
+  }
+  return true;
+}
+function resolveOffsets(f, spec) {
+  const out = { ...spec };
+  if (out.vxByFacing != null) out.vx = f.facing * out.vxByFacing;
+  if (out.dirByFacing) out.dir = f.facing;
+  if (out.x == null) out.x = f.x + f.facing * (out.offsetX || 0);
+  if (out.y == null) out.y = f.y + (out.offsetY ?? (out.platform ? -(out.h || 36) / 2 : -30));
+  return out;
+}
+function spawnObject(owner, spec = {}) {
+  const f = typeof owner === 'number' ? game.fighters[owner] : owner;
+  if (!f) return null;
+  const type = spec.type || 'objet';
+  const capMode = spec.capMode || 'replace';
+  if (!enforceCap(game.objects, f.playerIndex, type,
+      spec.maxPerType ?? 3, spec.maxPerOwner ?? 6, capMode)) return null;
+  const w = spec.w ?? (spec.radius ? spec.radius * 2 : 48);
+  const h = spec.h ?? (spec.radius ? spec.radius * 2 : 48);
+  // Défaut : fuse défini = délai seul (mèche, pas de contact) ;
+  // sinon contact si l'objet peut toucher. ownerAttackTrigger: true
+  // ajoute le déclenchement par l'attaque du propriétaire.
+  const triggers = spec.triggers
+    || [...(spec.fuse != null ? ['fuse']
+          : (spec.damage != null || spec.wet || spec.mark ? ['contact'] : [])),
+        ...(spec.ownerAttackTrigger ? ['ownerAttack'] : [])];
+  const obj = {
+    id: ++_objectSeq, type, owner: f.playerIndex,
+    element: spec.element || f.element,
+    color: spec.color || f.color, color2: spec.color2 || f.color2,
+    glow: spec.glow || f.glow, name: spec.name || type, spec,
+    x: spec.x ?? f.x, y: spec.y ?? (f.y - h / 2), w, h,
+    radius: spec.radius || Math.max(w, h) / 2,
+    vx: spec.vx || 0, vy: spec.vy || 0, gravity: spec.gravity || 0,
+    age: 0, life: spec.duration ?? 4, duration: spec.duration ?? 4,
+    armDelay: spec.armDelay || 0, fuse: spec.fuse ?? null,
+    triggers, triggerRadius: spec.triggerRadius,
+    triggerW: spec.triggerW, triggerH: spec.triggerH,
+    damage: spec.damage, knockback: spec.knockback ?? 300,
+    angle: spec.angle ?? 45, dir: spec.dir,
+    burn: spec.burn, slow: spec.slow, stun: spec.stun, push: spec.push,
+    pull: spec.pull, pullDecay: spec.pullDecay,
+    freezeGauge: spec.freezeGauge, wet: spec.wet, mark: spec.mark,
+    bounceOnHit: spec.bounceOnHit,
+    hitOwner: !!spec.hitOwner, hp: spec.hp ?? null, maxHp: spec.hp ?? null,
+    pullForce: spec.pullForce || 0, pushForce: spec.pushForce || 0,
+    explodeOnDestroy: !!spec.explodeOnDestroy,
+    persistAfterTrigger: !!spec.persistAfterTrigger,
+    retriggerCooldown: spec.retriggerCooldown ?? 0.8, _retriggerT: 0,
+    platform: !!(spec.platform || spec.solidTop),
+    clashPower: spec.clashPower,
+    triggered: false, hitDone: false, _hitTargets: new Set(),
+    _damagedBy: new Set(),
+  };
+  game.objects.push(obj);
+  // Plateforme créée sur un combattant : éjection douce vers le haut,
+  // pieds sur le dessus, jamais piégé dans la boîte.
+  if (obj.platform) {
+    const top = obj.y - obj.h / 2;
+    for (const g of game.fighters) {
+      if (g.dead) continue;
+      if (overlap(hurtbox(g), objectBox(obj)) && g.y > top + 1) {
+        g.y = top; if (g.vy > 0) g.vy = 0; g.onGround = true;
+      }
+    }
+  }
+  particles.burst(obj.x, obj.y, obj.color, 10, 200);
+  return obj;
+}
+function triggerObject(obj, reason = 'manual') {
+  if (!obj || obj.life <= 0) return false;
+  if (obj.triggered && !obj.persistAfterTrigger) return false;
+  if (obj._retriggerT > 0) return false;
+  obj.triggered = true; obj._retriggerT = obj.retriggerCooldown;
+  const owner = game.fighters[obj.owner];
+  const zone = objectTriggerBox(obj);
+  // Cyclone aspirant : direction d'expulsion lue sur l'axe du
+  // propriétaire au moment de l'éclatement (pas au spawn).
+  let axisDir = null, axisAngle = null;
+  if (obj.spec.axisEject && owner) {
+    axisDir = Math.abs(owner._axisX || 0) > 0.4
+      ? Math.sign(owner._axisX) : owner.facing;
+    axisAngle = (owner._axisY || 0) < -0.5 ? 68
+      : (owner._axisY || 0) > 0.5 ? 28 : obj.angle;
+  }
+  if (owner && (obj.damage != null || obj.wet || obj.mark || obj.stun)) {
+    for (const target of game.fighters) {
+      if (!target || target.dead) continue;
+      if (target.playerIndex === obj.owner && !obj.hitOwner) continue;
+      if (obj._hitTargets.has(target.playerIndex)) continue;
+      if (!overlap(zone, hurtbox(target))) continue;
+      obj._hitTargets.add(target.playerIndex); obj.hitDone = true;
+      queueHit(owner, target, {
+        damage: obj.damage ?? 0, knockback: obj.knockback,
+        angle: axisAngle ?? obj.angle,
+        dir: axisDir ?? obj.dir ?? (target.x >= obj.x ? 1 : -1),
+        burn: obj.burn, slow: obj.slow, stun: obj.stun, push: obj.push,
+        pull: obj.pull, pullDecay: obj.pullDecay,
+        freezeGauge: obj.freezeGauge, wet: obj.wet, mark: obj.mark,
+        move: obj.name, elemental: true, moveKind: 'object',
+      }, { source: obj });
+    }
+  }
+  if (obj.spec.onTriggerSurface && owner) {
+    spawnSurface(owner, resolveOffsets(owner,
+      { x: obj.x, y: obj.y + obj.h / 2, ...obj.spec.onTriggerSurface }));
+  }
+  particles.burst(obj.x, obj.y, obj.color, 22, 340);
+  playAt('explosion', obj.x);
+  if (!obj.persistAfterTrigger) obj.life = 0;
+  else if (obj.retriggerCooldown > 0) {
+    // Réarmement différé : hitDone par cible jusqu'à la fin du délai.
+    obj._resetHitsAt = obj.age + obj.retriggerCooldown;
+  }
+  void reason;
+  return true;
+}
+function damageObject(obj, amount, source) {
+  if (obj.hp == null || obj.life <= 0) return false;
+  obj.hp -= amount;
+  particles.burst(obj.x, obj.y, obj.color2, 10, 260);
+  playAt('hit', obj.x);
+  if (obj.hp <= 0) {
+    if (obj.explodeOnDestroy) triggerObject(obj, 'destroyed');
+    obj.life = 0;
+    return true;
+  }
+  void source;
+  return false;
+}
+// --- Kit Foudre : arcs, balise-relais, surcharge ---
+// Distance segment-rectangle (0 si intersection) pour tester si un
+// adversaire est SUR une ligne de décharge, épaisseur comprise.
+function segSegDist(ax, ay, bx, by, cx, cy, dx, dy) {
+  const ptSeg = (px, py, x1, y1, x2, y2) => {
+    const vx = x2 - x1, vy = y2 - y1;
+    const len2 = vx * vx + vy * vy || 1;
+    const t = clamp(((px - x1) * vx + (py - y1) * vy) / len2, 0, 1);
+    return Math.hypot(px - (x1 + vx * t), py - (y1 + vy * t));
+  };
+  const orient = (px, py, qx, qy, rx, ry) =>
+    Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
+  const o1 = orient(ax, ay, bx, by, cx, cy), o2 = orient(ax, ay, bx, by, dx, dy);
+  const o3 = orient(cx, cy, dx, dy, ax, ay), o4 = orient(cx, cy, dx, dy, bx, by);
+  if (o1 !== o2 && o3 !== o4) return 0; // segments croisés
+  return Math.min(ptSeg(ax, ay, cx, cy, dx, dy), ptSeg(bx, by, cx, cy, dx, dy),
+    ptSeg(cx, cy, ax, ay, bx, by), ptSeg(dx, dy, ax, ay, bx, by));
+}
+function segmentHitsFighter(x1, y1, x2, y2, foe, thickness = 28, tRange = [0, 1]) {
+  if (!foe || foe.dead) return false;
+  const hb = hurtbox(foe);
+  const edges = [
+    [hb.x, hb.y, hb.x + hb.w, hb.y], [hb.x + hb.w, hb.y, hb.x + hb.w, hb.y + hb.h],
+    [hb.x + hb.w, hb.y + hb.h, hb.x, hb.y + hb.h], [hb.x, hb.y + hb.h, hb.x, hb.y],
+  ];
+  const inside = (px, py) => px >= hb.x && px <= hb.x + hb.w && py >= hb.y && py <= hb.y + hb.h;
+  const dist = (inside(x1, y1) || inside(x2, y2)) ? 0
+    : Math.min(...edges.map(([a, b, c, d]) => segSegDist(x1, y1, x2, y2, a, b, c, d)));
+  if (dist > thickness) return false;
+  // Paramètre du point du segment le plus proche du centre cible :
+  // exclut les extrémités pour la ligne de balise (être collé au
+  // lanceur ou à la balise ne suffit pas, il faut être ENTRE les deux).
+  const vx = x2 - x1, vy = y2 - y1, len2 = vx * vx + vy * vy || 1;
+  const t = clamp(((foe.x - x1) * vx + ((foe.y - 46) - y1) * vy) / len2, 0, 1);
+  return t >= tRange[0] && t <= tRange[1];
+}
+const baliseOf = (f) => (game.objects || []).find(o =>
+  o.owner === f.playerIndex && o.type === 'balise' && o.life > 0) || null;
+const baliseTip = (o) => [o.x, o.y - o.h / 2 + 6];
+// Arc visuel inerte (aucune hitbox propre : les dégâts sont collectés
+// par queueHit au moment de la décharge, règles D4/D10/D11 via applyHit).
+function spawnArc(f, points, opts = {}) {
+  const e = { owner: f.playerIndex, element: f.element, color: f.color,
+    color2: f.color2, glow: f.glow, def: {}, type: 'arc', inert: true,
+    x: points[0][0], y: points[0][1], radius: 44, w: 88, h: 88,
+    points, telegraph: !!opts.telegraph, width: opts.width || 3.5,
+    life: opts.life || 0.22, age: 0, hitDone: true, damageMul: 1, damageBonus: 0 };
+  game.effects.push(e);
+  return e;
+}
+// Ligne de décharge personnage-balise déclenchée par une attaque
+// électrique du propriétaire. Plafonds : recharge 0,55 s entre deux
+// lignes et 14 % de dégâts de relais par balise sur toute sa vie ;
+// longueur utile 70..760 px. Dégâts seulement si l'adversaire est
+// sur le segment (épaisseur 30, extrémités exclues).
+function relayLine(f, sourceKind) {
+  if (!f || f.element !== 'foudre' || f.dead) return false;
+  const balise = baliseOf(f);
+  if (!balise || game.time < (balise._relayReadyAt || 0)) return false;
+  const x1 = f.x, y1 = f.y - 52;
+  const [x2, y2] = baliseTip(balise);
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  if (len < 70 || len > 760) return false;
+  balise._relayReadyAt = game.time + 0.55;
+  spawnArc(f, [[x1, y1], [x2, y2]], { width: 3, life: 0.18 });
+  playAt('zap', f);
+  const foe = game.fighters[1 - f.playerIndex];
+  const capLeft = Math.max(0, 14 - (balise._relayTotal || 0));
+  const damage = Math.min(sourceKind === 'special' ? 4.2 : 3.2, capLeft);
+  if (damage > 0 && segmentHitsFighter(x1, y1, x2, y2, foe, 30, [0.10, 0.90])) {
+    queueHit(f, foe, { damage, knockback: 250, angle: 46,
+      dir: foe.x >= (x1 + x2) / 2 ? 1 : -1, stun: 0.12,
+      mark: { duration: 2.5 }, move: 'Paratonnerre',
+      elemental: true, moveKind: 'object' },
+      { onResult: (result) => {
+        if (result === 'hit' || result === 'armor') {
+          balise._relayTotal = (balise._relayTotal || 0) + damage;
+        }
+      } });
+  }
+  return true;
+}
+// Surcharge (spécial neutre chargé Foudre) : arc instantané vers
+// l'adversaire marqué par le lanceur (portée def.range) et/ou la
+// balise ; marqué + balise = trajet personnage-balise-adversaire et
+// dégâts +25 %. Marque consommée seulement si la décharge touche
+// (bouclier/esquive la conservent). Sans cible : décharge frontale
+// courte de 150 px à dégâts réduits, documentée dans elements.js.
+function spawnSurcharge(f, def) {
+  const foe = game.fighters[1 - f.playerIndex];
+  const balise = baliseOf(f);
+  const hold = f.attack?.holdT ?? CHARGE.neutralThreshold;
+  const r = clamp((hold - CHARGE.neutralThreshold)
+    / (CHARGE.maxHold - CHARGE.neutralThreshold), 0, 1);
+  let damage = (def.damage ?? 9) + ((def.maxDamage ?? 16) - (def.damage ?? 9)) * r;
+  let knockback = (def.knockback ?? 360)
+    + ((def.maxKnockback ?? 470) - (def.knockback ?? 360)) * r;
+  const stun = Math.min(0.4, (def.stun ?? 0.22)
+    + ((def.maxStun ?? 0.35) - (def.stun ?? 0.22)) * r);
+  const origin = [f.x, f.y - 54];
+  const foeCenter = [foe.x, foe.y - 46];
+  const marked = !foe.dead && isMarked(foe) && foe.markedBy === f.playerIndex
+    && Math.hypot(foeCenter[0] - origin[0], foeCenter[1] - origin[1]) <= (def.range ?? 680);
+  playAt('zap', f);
+  game.shake = Math.max(game.shake, 6);
+  if (marked) {
+    const points = balise ? [origin, baliseTip(balise), foeCenter] : [origin, foeCenter];
+    if (balise) { damage = Math.min(20, damage * 1.25); knockback *= 1.08; }
+    spawnArc(f, points, { width: 5, life: 0.26 });
+    queueHit(f, foe, { damage, knockback, angle: def.angle ?? 42,
+      dir: foe.x >= f.x ? 1 : -1, stun, move: def.name || 'Surcharge',
+      elemental: true, moveKind: 'zone' },
+      { onResult: (result) => {
+        if (result === 'hit' || result === 'armor') {
+          foe.marked = 0; foe.markedBy = null; // marque consommée
+        }
+      } });
+    return 'marked';
+  }
+  if (balise) {
+    const tip = baliseTip(balise);
+    spawnArc(f, [origin, tip], { width: 5, life: 0.26 });
+    if (segmentHitsFighter(origin[0], origin[1], tip[0], tip[1], foe, 32, [0.08, 0.95])) {
+      queueHit(f, foe, { damage, knockback, angle: def.angle ?? 42,
+        dir: foe.x >= f.x ? 1 : -1, stun, move: def.name || 'Surcharge',
+        elemental: true, moveKind: 'zone' });
+    }
+    return 'balise';
+  }
+  const end = [f.x + f.facing * 150, f.y - 52];
+  spawnArc(f, [origin, end], { width: 4, life: 0.22 });
+  if (segmentHitsFighter(origin[0], origin[1], end[0], end[1], foe, 30)) {
+    queueHit(f, foe, { damage: damage * 0.6, knockback: knockback * 0.85,
+      angle: def.angle ?? 42, dir: f.facing, stun,
+      move: def.name || 'Surcharge', elemental: true, moveKind: 'zone' });
+  }
+  return 'frontal';
+}
+const reseauPoints = (f, foe, balise) => balise
+  ? [[f.x, f.y - 54], baliseTip(balise), [foe.x, foe.y - 46]]
+  : [[f.x, f.y - 54], [foe.x, foe.y - 46]];
+
+function updateObjects(dt) {
+  for (const obj of game.objects) {
+    obj.age += dt; obj.life -= dt;
+    if (obj._retriggerT > 0) obj._retriggerT -= dt;
+    if (obj._resetHitsAt != null && obj.age >= obj._resetHitsAt) {
+      obj._hitTargets.clear(); obj.hitDone = false; obj.triggered = false;
+      obj._resetHitsAt = null;
+    }
+    if (obj.vx || obj.vy || obj.gravity) {
+      obj.vy += obj.gravity * dt;
+      obj.x += obj.vx * dt; obj.y += obj.vy * dt;
+    }
+    if (obj.life <= 0) {
+      const owner = game.fighters[obj.owner];
+      if (obj.spec.expireBurst && !obj._expired) {
+        obj._expired = true; // bulle qui éclate à l'expiration (visuel)
+        particles.burst(obj.x, obj.y, obj.color, 20, 300);
+        playAt('shield', obj.x);
+      }
+      if (obj.spec.expireSurface && owner && !obj._expired) {
+        obj._expired = true;
+        spawnSurface(owner, { x: obj.x, y: obj.y + obj.h / 2, ...obj.spec.expireSurface });
+      }
+      continue;
+    }
+    const box = objectBox(obj);
+    // Force de zone continue (bulle aspirante, plaque répulsive) :
+    // mêmes gardes que les coups (D10), adversaire seul sauf hitOwner.
+    if (obj.pullForce || obj.pushForce) {
+      const zone = objectTriggerBox(obj);
+      for (const target of game.fighters) {
+        if (!target || target.dead || !canAffect(target)) continue;
+        if (target.playerIndex === obj.owner && !obj.hitOwner) continue;
+        if (!overlap(zone, hurtbox(target))) continue;
+        const dir = target.x >= obj.x ? 1 : -1;
+        if (obj.pullForce) {
+          target.vx += -dir * obj.pullForce * dt;
+          target.vy -= obj.pullForce * 0.35 * dt;
+        }
+        if (obj.pushForce) target.vx += dir * obj.pushForce * dt;
+      }
+    }
+    // Attaque du propriétaire (mèche) : mêlée active ou projectile à lui
+    // touchant l'objet le déclenche, avant toute destruction adverse.
+    if (obj.triggers.includes('ownerAttack')) {
+      const owner = game.fighters[obj.owner];
+      const melee = owner && !owner.dead ? meleeBoxOf(owner) : null;
+      const proj = game.projectiles.find(p => p.owner === obj.owner
+        && p.life > 0 && overlap(entityBox(p, true), box));
+      if ((melee && overlap(melee, box)) || proj) {
+        triggerObject(obj, 'ownerAttack');
+        continue;
+      }
+    }
+    // Destruction par coups reçus (PV) : mêlée adverse une fois par
+    // activation, projectile adverse consommé. Le propriétaire ne
+    // détruit pas son objet sauf ownerCanDestroy.
+    if (obj.hp != null) {
+      for (const g of game.fighters) {
+        if (g.dead || !g.attack || obj._damagedBy.has(g.attack)) continue;
+        if (g.playerIndex === obj.owner && !obj.spec.ownerCanDestroy) continue;
+        const melee = meleeBoxOf(g);
+        if (melee && overlap(melee, box)) {
+          obj._damagedBy.add(g.attack);
+          damageObject(obj, g.attack.def.damage ?? 5, g);
+          if (obj.life <= 0) break;
+        }
+      }
+      if (obj.life > 0) {
+        for (const p of game.projectiles) {
+          if (p.owner === obj.owner || p.life <= 0) continue;
+          if (!overlap(entityBox(p, true), box)) continue;
+          p.life = 0;
+          for (const e of pendingHits) if (e.source === p) e.cancelled = true;
+          damageObject(obj, p.def?.damage ?? 5, p);
+          break;
+        }
+      }
+      if (obj.life <= 0) continue;
+    }
+    if (obj.fuse != null && obj.triggers.includes('fuse')) {
+      obj.fuse -= dt;
+      if (obj.fuse <= 0) { triggerObject(obj, 'fuse'); continue; }
+    }
+    if (obj.triggers.includes('contact') && obj.age >= obj.armDelay
+        && obj._retriggerT <= 0) {
+      const zone = objectTriggerBox(obj);
+      for (const target of game.fighters) {
+        if (!target || target.dead || target.invuln > 0) continue;
+        if (target.playerIndex === obj.owner && !obj.hitOwner) continue;
+        // Traînée de braises : pas de double touche sur la cible que le
+        // balayage vient de lancer (elle est en hitstun pendant la traînée).
+        if (obj.spec.noHitstunContact && target.hitstun > 0) continue;
+        if (obj._hitTargets.has(target.playerIndex)) continue;
+        if (overlap(zone, hurtbox(target))) {
+          triggerObject(obj, 'contact');
+          break;
+        }
+      }
+    }
+  }
+  game.objects = game.objects.filter(o => o.life > 0);
+}
+// --- Surfaces de friction ---
+const SURFACE_PRESETS = {
+  eau: {
+    owner: { frictionMul: 1.4, accelMul: 1.6, capMul: 1.18 },
+    foe: { frictionMul: 0.35, accelMul: 0.7, capMul: 1 },
+  },
+  glace: {
+    owner: { frictionMul: 0.6, accelMul: 0.9, capMul: 1.05 },
+    foe: { frictionMul: 0.18, accelMul: 0.45, capMul: 0.85 },
+  },
+  boue: {
+    owner: { frictionMul: 1.2, accelMul: 0.85, capMul: 0.9 },
+    foe: { frictionMul: 2.0, accelMul: 0.5, capMul: 0.55 },
+  },
+};
+function spawnSurface(owner, spec = {}) {
+  const f = typeof owner === 'number' ? game.fighters[owner] : owner;
+  if (!f) return null;
+  const type = spec.type || 'eau';
+  if (!enforceCap(game.surfaces, f.playerIndex, type,
+      spec.maxPerType ?? 2, spec.maxPerOwner ?? 4,
+      spec.capMode || 'replace')) return null;
+  const surf = {
+    id: ++_objectSeq, type, owner: f.playerIndex,
+    element: spec.element || f.element,
+    color: spec.color || f.color, color2: spec.color2 || f.color2,
+    glow: spec.glow || f.glow, spec,
+    x: spec.x ?? (f.x + f.facing * (spec.offsetX || 0)),
+    y: spec.y ?? f.y, w: spec.w ?? 240,
+    age: 0, life: spec.duration ?? 4, duration: spec.duration ?? 4,
+    ownerEffect: spec.ownerEffect, foeEffect: spec.foeEffect,
+    applyWet: !!spec.applyWet, applyWetTo: spec.applyWetTo || 'foe',
+  };
+  game.surfaces.push(surf);
+  particles.burst(surf.x, surf.y - 4, surf.color, 12, 180);
+  return surf;
+}
+const NEUTRAL_SURFACE = { frictionMul: 1, accelMul: 1, capMul: 1, surface: null };
+function surfaceEffectFor(f) {
+  if (!f.onGround || !game.surfaces?.length) return NEUTRAL_SURFACE;
+  // La plus récente gagne (dernière du registre).
+  for (let i = game.surfaces.length - 1; i >= 0; i--) {
+    const s = game.surfaces[i];
+    if (s.life <= 0) continue;
+    if (Math.abs(f.x - s.x) > s.w / 2 || Math.abs(f.y - s.y) >= 8) continue;
+    const preset = SURFACE_PRESETS[s.type] || {};
+    const mine = s.owner === f.playerIndex;
+    const base = (mine ? preset.owner : preset.foe) || {};
+    const over = (mine ? s.ownerEffect : s.foeEffect) || {};
+    return { ...NEUTRAL_SURFACE, ...base, ...over, surface: s };
+  }
+  return NEUTRAL_SURFACE;
+}
+function updateSurfaces(dt) {
+  for (const s of game.surfaces) {
+    s.age += dt; s.life -= dt;
+    if (s.life > 0 && s.applyWet) {
+      for (const f of game.fighters) {
+        if (f.dead || !f.onGround || !canAffect(f)) continue;
+        const mine = s.owner === f.playerIndex;
+        if (s.applyWetTo === 'foe' && mine) continue;
+        if (s.applyWetTo === 'owner' && !mine) continue;
+        if (Math.abs(f.x - s.x) <= s.w / 2 && Math.abs(f.y - s.y) < 8) {
+          f.wet = Math.max(f.wet || 0, 0.4);
+          f.wetBy = s.owner; f.wetTotal = Math.max(f.wetTotal || 0, 0.4);
+        }
+      }
+    }
+  }
+  game.surfaces = game.surfaces.filter(s => s.life > 0);
+}
+// Spawn déclaratif depuis une définition de coup (spécial ou légère).
+function spawnFromDef(f, def) {
+  if (def.spawnObject) spawnObject(f, resolveOffsets(f, def.spawnObject));
+  if (def.spawnSurface) {
+    spawnSurface(f, { x: f.x + f.facing * (def.spawnSurface.offsetX || 0),
+      y: f.y, ...def.spawnSurface });
+  }
+}
+// --- Grappin pendulaire ---
+function startGrapple(f, x, y, opts = {}) {
+  const cx = f.x, cy = f.y - 46;
+  const dist = Math.hypot(x - cx, y - cy);
+  const length = clamp(opts.length ?? dist, 70, opts.range ?? 420);
+  f.grapple = {
+    x, y, length, t: 0, maxTime: opts.maxTime ?? 1.6,
+    targetFoe: !!opts.targetFoe, pumpAccel: opts.pumpAccel ?? 900,
+    releaseBoost: opts.releaseBoost || 0,
+    reelSpeed: opts.reelSpeed || 0, minLength: opts.minLength || 90,
+  };
+  f.onGround = false;
+  f.jumpBuffer = 0; // le haut qui a visé ne relâche pas la corde
+  playAt('swing', f);
+  return f.grapple;
+}
+function releaseGrapple(f, opts = {}) {
+  if (!f.grapple) return false;
+  const boost = opts.boost ? (f.grapple.releaseBoost || 0) : 0;
+  f.grapple = null;
+  if (boost) f.vy -= boost; // momentum tangentiel conservé tel quel
+  return true;
+}
+// Contrainte de corde après intégration : projection sur le cercle,
+// retrait de la seule composante radiale sortante de la vitesse.
+function applyGrappleConstraint(f) {
+  const g = f.grapple;
+  if (!g) return;
+  if (g.targetFoe) {
+    const foe = game.fighters[1 - f.playerIndex];
+    if (!foe || foe.dead) { releaseGrapple(f); return; }
+    g.x = foe.x; g.y = foe.y - 70;
+  }
+  const cx = f.x, cy = f.y - 46;
+  const dx = cx - g.x, dy = cy - g.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist === 0) return;
+  // Corde tendue (treuil) : projection systématique sur le cercle,
+  // sinon le momentum initial rentre dans le cercle et le balancement
+  // meurt en chute libre. Exception : au sol sous l'ancre, la corde
+  // se détend pour laisser l'atterrissage relâcher le grappin.
+  if (dist < g.length && f.onGround && f.vy >= 0) return;
+  const ux = dx / dist, uy = dy / dist;
+  f.x = g.x + ux * g.length;
+  f.y = g.y + uy * g.length + 46;
+  const radial = f.vx * ux + f.vy * uy;
+  f.vx -= radial * ux; f.vy -= radial * uy; // tangentiel seul conservé
+  if (f.vy < 0 || f.y < (g.y + 46)) f.onGround = false;
+}
+// Recherche d'ancre pour kind: 'grapple' : adversaire dans le trajet
+// d'abord (si foeMode), sinon bord de plateforme le plus proche dans
+// le cône de visée. Renvoie true si accroché / projeté.
+function spawnGrapple(f, def) {
+  const range = def.range ?? 340;
+  let ax = f._axisX || 0, ay = f._axisY || 0;
+  // Spécial haut/bas sans axe horizontal franc : diagonale avant, la
+  // direction utile d'un lasso de récupération.
+  if (Math.hypot(ax, ay) < 0.3 || (Math.abs(ay) > 0.5 && Math.abs(ax) < 0.4)) {
+    ax = f.facing * 0.7; ay = ay > 0.5 ? 0.7 : -0.7;
+  }
+  const len = Math.hypot(ax, ay) || 1;
+  ax /= len; ay /= len;
+  const cx = f.x, cy = f.y - 46;
+  const foe = game.fighters[1 - f.playerIndex];
+  if (foe && !foe.dead && def.foeMode !== 'none') {
+    const fx = foe.x - cx, fy = (foe.y - 46) - cy;
+    const along = fx * ax + fy * ay;
+    const perp = Math.abs(fx * -ay + fy * ax);
+    if (along > 30 && along <= range && perp < 52 && foe.invuln <= 0
+        && !dodgeIframe(foe)) {
+      if (def.foeMode === 'pullSelf') {
+        const d = Math.hypot(fx, fy) || 1;
+        const sp = def.pullSpeed ?? 720;
+        f.vx = fx / d * sp; f.vy = fy / d * sp;
+        f.onGround = false; f.fastFalling = false;
+        particles.burst(foe.x, foe.y - 46, f.color, 14, 280);
+        return true;
+      }
+      startGrapple(f, foe.x, foe.y - 70,
+        { range, maxTime: def.maxTime, targetFoe: true,
+          pumpAccel: def.pumpAccel, releaseBoost: def.releaseBoost,
+          reelSpeed: def.reelSpeed, minLength: def.minLength });
+      return true;
+    }
+  }
+  let best = null, bestDist = Infinity;
+  for (const p of allPlatforms()) {
+    for (const ex of [p.x, p.x + p.w]) {
+      const dx = ex - cx, dy = p.y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 70 || dist > range) continue;
+      if ((dx * ax + dy * ay) / (dist || 1) < 0.35) continue; // cône
+      if (dist < bestDist) { bestDist = dist; best = { x: ex, y: p.y }; }
+    }
+  }
+  if (!best) return false; // whiff : rien, recharge consommée
+  startGrapple(f, best.x, best.y,
+    { range, maxTime: def.maxTime, pumpAccel: def.pumpAccel,
+      releaseBoost: def.releaseBoost,
+      reelSpeed: def.reelSpeed, minLength: def.minLength });
+  return true;
+}
+// --- Double impulsion ---
+function manageDoubleDash(f, at, inp, dt) {
+  const dd = at.doubleDash, def = at.def;
+  const startup = def.startup ?? 0.1;
+  const dur1 = def.duration ?? 0.2;
+  const speed1 = def.speed ?? 760;
+  if (dd.phase === 1) {
+    at.dashActive = at.t >= startup && at.t <= startup + dur1
+      && Math.hypot(f.x - at.dashStartX, f.y - at.dashStartY) < (def.distance ?? 9999);
+    if (at.dashActive) { f.vx = dd.dirX * speed1; f.vy = dd.dirY * speed1; f.fastFalling = false; }
+    else if (at.t > startup) {
+      dd.phase = 'window'; dd.windowStart = at.t;
+      dd.neutralSeen = Math.hypot(inp.axisX, inp.axisY) < 0.3;
+      at.dashHit = false;
+      f.vx *= 0.35; if (f.vy > 60) f.vy = 60; // suspension brève
+    }
+  } else if (dd.phase === 'window') {
+    at.dashActive = false;
+    const mag = Math.hypot(inp.axisX, inp.axisY);
+    if (mag < 0.3) dd.neutralSeen = true;
+    const qx = inp.axisX > 0.35 ? 1 : inp.axisX < -0.35 ? -1 : 0;
+    const qy = inp.axisY > 0.35 ? 1 : inp.axisY < -0.35 ? -1 : 0;
+    const pressedDir = inp.pressed.left || inp.pressed.right
+      || inp.pressed.up || inp.pressed.down;
+    const newDir = (qx !== 0 || qy !== 0)
+      && (qx !== Math.sign(dd.dirX) || qy !== Math.sign(dd.dirY));
+    if (mag > 0.55 && (qx || qy) && (pressedDir || dd.neutralSeen || newDir)) {
+      const l = Math.hypot(qx, qy) || 1;
+      dd.phase = 2; dd.phaseStart = at.t;
+      dd.dirX = qx / l; dd.dirY = qy / l;
+      at.hitDone = false; // hitDone séparé par impulsion
+      at._clashed?.clear();
+      at.dashHit = true; at.dashStopped = false;
+      at.dashStartX = f.x; at.dashStartY = f.y;
+      if (qx) f.facing = qx;
+      const sp = def.secondSpeed ?? speed1;
+      f.vx = dd.dirX * sp; f.vy = dd.dirY * sp; f.fastFalling = false;
+      at.totalOverride = at.t + (def.secondDuration ?? dur1) + (def.recovery ?? 0.3);
+      particles.burst(f.x, f.y - 46, f.color, 16, 300);
+      playAt('swingHeavy', f);
+      relayLine(f, 'special'); // 2e impulsion = attaque électrique
+    } else if (at.t - dd.windowStart >= dd.window) {
+      dd.phase = 'done';
+      at.totalOverride = at.t + (def.recovery ?? 0.3);
+    }
+  } else if (dd.phase === 2) {
+    const dur2 = def.secondDuration ?? dur1;
+    const dist2 = def.secondDistance ?? def.distance ?? 9999;
+    at.dashActive = at.t - dd.phaseStart <= dur2
+      && Math.hypot(f.x - at.dashStartX, f.y - at.dashStartY) < dist2;
+    if (at.dashActive) {
+      const sp = def.secondSpeed ?? speed1;
+      f.vx = dd.dirX * sp; f.vy = dd.dirY * sp; f.fastFalling = false;
+    } else if (dd.phase === 2) {
+      dd.phase = 'done'; at.dashHit = false;
+      at.totalOverride = Math.min(at.totalOverride ?? Infinity,
+        at.t + (def.recovery ?? 0.3));
+    }
+  }
+  void dt;
+}
+// --- Déviation de projectiles ---
+function deflectActive(f) {
+  const at = f.attack;
+  if (!at || at.charging || f.dead) return null;
+  const def = at.def;
+  const cfg = def.deflect || (def.kind === 'deflect' ? {} : null);
+  if (!cfg) return null;
+  const startup = def.startup ?? 0.1;
+  const window = cfg.window ?? def.active ?? def.duration ?? 0.18;
+  if (at.t < startup || at.t > startup + window) return null;
+  return cfg;
+}
+function resolveDeflect() {
+  for (const f of game.fighters) {
+    const cfg = deflectActive(f);
+    if (!cfg) continue;
+    if (f.invuln > 0 || dodgeIframe(f)) continue; // jamais en i-frames
+    const foe = game.fighters[1 - f.playerIndex];
+    const hb = hurtbox(f), r = cfg.radius ?? 38;
+    const zone = { x: hb.x - r, y: hb.y - r, w: hb.w + r * 2, h: hb.h + r * 2 };
+    for (const p of game.projectiles) {
+      if (p.owner === f.playerIndex || p.life <= 0) continue;
+      if (p.ult || clashPowerOf(p, true) >= 3) continue; // transcendant
+      const shooter = game.fighters[p.owner];
+      if (shooter && (shooter.invuln > 0 || dodgeIframe(shooter))) continue;
+      if (!overlap(zone, p._swept || entityBox(p, true))) continue;
+      for (const e of pendingHits) if (e.source === p) e.cancelled = true;
+      particles.burst(p.x, p.y, f.color, 18, 340);
+      playAt('shield', p.x);
+      if ((cfg.mode || 'reflect') === 'destroy') { p.life = 0; continue; }
+      const speed = Math.hypot(p.vx, p.vy) * (cfg.speedMul ?? 1.05);
+      const dir = foe && foe.x !== f.x ? Math.sign(foe.x - f.x) : f.facing;
+      p.owner = f.playerIndex; p.element = f.element;
+      p.color = f.color; p.color2 = f.color2; p.glow = f.glow;
+      p.vx = dir * Math.max(320, speed);
+      p.vy = -Math.abs(p.vy) * 0.25;
+      p.hitDone = false; p.deflected = true;
+      p.clashPower = Math.max(1, Math.min(2, clashPowerOf(p, true)));
+    }
+    game.projectiles = game.projectiles.filter(p => p.life > 0);
+    // Repousse d'un attaquant au contact, une fois par activation.
+    if (foe && !foe.dead && !f.attack._deflectPushed
+        && (cfg.pushKnockback || cfg.pushDamage)
+        && foe.invuln <= 0 && !dodgeIframe(foe)
+        && foe.attack?.kind !== 'ult') {
+      const foeBox = meleeBoxOf(foe);
+      if (foeBox && overlap(zone, foeBox)) {
+        f.attack._deflectPushed = true;
+        queueHit(f, foe, {
+          damage: cfg.pushDamage ?? 0,
+          knockback: cfg.pushKnockback ?? 260,
+          angle: cfg.pushAngle ?? 35,
+          dir: foe.x >= f.x ? 1 : -1,
+          move: f.attack.def.name || 'Déviation',
+        }, {});
+      }
+    }
+  }
+}
+
 function clearAttack(f) {
   if (f.attack?.grabbedFoe) { f.attack.grabbedFoe.grabbedBy = null; f.attack.grabbedFoe = null; }
   f.attack = null; f.attackAnim = null; f.hitbox = null;
@@ -880,7 +1864,11 @@ function applyHit(attacker, target, hit) {
   if (target.ulting <= 0) target.ultGauge = clamp(target.ultGauge + hit.damage * 0.55, 0, ULT_MAX);
   const base = hit.knockback * 0.75;
   const growth = Math.min(hit.knockback * 0.016, 8.5);
-  const V = (base + growth * target.percent) * KNOCKBACK_MUL / el.physics.weightKg;
+  // Accroupi : éjection reçue -15 % (CROUCH.knockbackMul), dégâts
+  // inchangés (percent déjà ajouté ci-dessus), hitstun dérivé de V
+  // réduit d'autant. Push/pull d'Eau ajoutés plus bas non réduits.
+  const crouchMul = target.crouching ? CROUCH.knockbackMul : 1;
+  const V = (base + growth * target.percent) * KNOCKBACK_MUL * crouchMul / el.physics.weightKg;
   let ang = (hit.angle ?? 35) * Math.PI / 180;
   // DI : la cible incline sa trajectoire de ±12° avec son axe horizontal
   const di = clamp(target._diAxis || 0, -1, 1);
@@ -889,6 +1877,12 @@ function applyHit(attacker, target, hit) {
   target.vx = Math.cos(ang) * V * dir;
   target.vy = -Math.sin(ang) * V;
   if (hit.push) target.vx += dir * hit.push * KNOCKBACK_MUL; // Eau : déplacement sans éjection
+  // Fouet liquide : attraction décroissante avec le % (attire à bas %,
+  // éjection normale à haut % ; un push négatif constant tuerait le KO).
+  if (hit.pull) {
+    const pullEff = Math.max(0, hit.pull - (hit.pullDecay || 0) * target.percent);
+    target.vx -= dir * pullEff * KNOCKBACK_MUL;
+  }
   if (hit.pushOnly) { target.vy = Math.min(target.vy, -60); }
   target.hitstun = clamp(5 + V / 30, 10, 50) / 60;
   // Indicateur de DI : angle monde corrigé (y vers le bas) + temps d'affichage.
@@ -898,7 +1892,7 @@ function applyHit(attacker, target, hit) {
   // L'éjection remplace tout état de déplacement : pas de jump-cut sur la
   // trajectoire reçue, pas de dash/skid/landing lag résiduel.
   target.jumpHold = false; target._tapJumpHold = false; target.fastFalling = false;
-  target.crouching = false; target.crouchAmount = 0; // un coup reçu déplie net
+  target.crouching = false; target.crouchAmount = 0; target._dropPending = null; // un coup reçu déplie net
   target._dropFastFallLatch = false; target._dropJumpGrace = 0; // récupération libre après un coup
   target.dashTime = 0; target.skidTime = 0; target.landingLag = 0; target.landingLagTotal = 0;
   target.recoveryLeft = 1; // un coup reçu rend le spécial haut, sinon éjection = mort certaine
@@ -907,10 +1901,50 @@ function applyHit(attacker, target, hit) {
   if (target._ultPending) { target._ultPending = null; target.ulting = 0; } // ultime interrompu pendant son startup
   if (hit.burn) { target.burn = hit.burn.duration; target.burnDps = hit.burn.dps; }
   if (hit.slow) { target.slow = hit.slow.duration; target.slowFactor = hit.slow.factor; }
-  if (hit.stun) target.stun = Math.max(target.stun, hit.stun);
+  // Statuts vague 1 : mouillé / marque électrique. Ici seulement, donc
+  // jamais sur bouclier, armure, esquive ni i-frames (retours plus haut).
+  const wetDur = statusDuration(hit.wet), markDur = statusDuration(hit.mark);
+  if (wetDur > 0) {
+    target.wet = Math.max(target.wet || 0, wetDur);
+    target.wetTotal = wetDur; target.wetBy = attacker.playerIndex;
+    target._statusEvent = { type: 'wet', t: game.time };
+    particles.burst(target.x, target.y - 56, '#38bdf8', 12, 240);
+  }
+  if (markDur > 0) {
+    target.marked = Math.max(target.marked || 0, markDur);
+    target.markedTotal = markDur; target.markedBy = attacker.playerIndex;
+    target._statusEvent = { type: 'marked', t: game.time };
+    particles.burst(target.x, target.y - 70, '#facc15', 12, 280);
+  }
+  // Coup reçu non bloqué : le grappin casse (momentum d'éjection gardé).
+  if (target.grapple) target.grapple = null;
+  // Rebond de plongeon : un seul par activation (multi-hit compris).
+  if (hit.bounceOnHit && attacker !== target && !attacker.dead
+      && !(hit._bounceActivation && hit._bounceActivation._bounced)) {
+    if (hit._bounceActivation) hit._bounceActivation._bounced = true;
+    // Plongeon météore : l'explosion au sol survit au rebond (l'attaque
+    // se termine en l'air) le temps de retomber, 1,4 s max.
+    if (attacker.attack?.def?.onLandObject) {
+      attacker._landObjectPending = { spec: attacker.attack.def.onLandObject,
+        until: game.time + 1.4 };
+    }
+    attacker.vy = -hit.bounceOnHit;
+    attacker.onGround = false; attacker.fastFalling = false;
+    attacker.jumpHold = false; attacker._tapJumpHold = false;
+  }
+  // Talonnade rétropropulsée : l'explosion au contact propulse
+  // l'attaquant vers l'avant (jamais au whiff, bouclier ou armure :
+  // ces branches sont déjà sorties plus haut).
+  if (hit.recoilOnHit && attacker !== target && !attacker.dead) {
+    attacker.vx = attacker.facing * hit.recoilOnHit;
+  }
+  // Micro-stun Foudre plafonné à 0,4 s, charge comprise (identité :
+  // immobilisations courtes, contre-jeu préservé).
+  if (hit.stun) target.stun = Math.max(target.stun,
+    attacker.element === 'foudre' ? Math.min(hit.stun, 0.4) : hit.stun);
   if (hit.freeze && target.freezeImmune <= 0 && target.percent >= 40) {
-    target.frozen = Math.min(hit.freeze.duration, 0.9);
-    target.freezeImmune = 3;
+    target.frozen = Math.min(hit.freeze.duration, 0.75);
+    target.freezeImmune = 3.5;
     target.freezeGauge = 0;
     playAt('freeze', target);
   }
@@ -928,6 +1962,22 @@ function applyHit(attacker, target, hit) {
       playAt('freeze', target);
       particles.burst(target.x, target.y - 52, '#bae6fd', 24, 300);
     }
+  }
+  // Prison cristalline (Glace) : immobilisation courte PLAFONNÉE à
+  // 0,75 s quel que soit le champ reçu, immunité 3,5 s ensuite (la
+  // jauge ne s'accumule pas pendant l'immunité, bloc ci-dessus).
+  // Bouclier, esquive et armure sont déjà sortis plus haut : rien
+  // ne s'applique. Le cristal enferme sur place : l'éjection du
+  // coup est presque annulée, la cible reste là où elle est prise.
+  if (hit.prisonFreeze > 0 && target.freezeImmune <= 0 && target.frozen <= 0) {
+    target.frozen = Math.min(0.75, hit.prisonFreeze);
+    target.freezeImmune = 3.5;
+    target.freezeGauge = 0;
+    target.vx *= 0.22;
+    target.vy = Math.min(target.vy, 0) * 0.25;
+    announce('PRISON CRISTALLINE', 500);
+    playAt('freeze', target);
+    particles.burst(target.x, target.y - 52, '#bae6fd', 26, 320);
   }
   // Hitstop calibré par force du coup : sec sur les jabs (le combo respire),
   // marqué sur les gros coups, jamais assez long pour rendre le jeu mou.
@@ -977,16 +2027,17 @@ function clashPowerOf(ent, isProjectile) {
 function meleeClashPower(f) {
   const at = f.attack;
   if (!at || at.kind === 'grab') return 0;
-  const base = at.kind === 'special' ? 2 : (at.key === 'jab' || at.key === 'air') ? 1 : 2;
+  const base = at.kind === 'special' ? 2 : (at.key === 'jab' || at.key === 'air' || at.key === 'airBack') ? 1 : 2;
   // Pleine charge (branche G) : +1 catégorie, plafond ultime (3).
   return Math.min(3, base + (at.fullCharge ? 1 : 0));
 }
-function meleeBoxOf(f) {
+// Géométrie de la boîte de mêlée, indépendante de la phase : c'est la
+// forme exacte que meleeBoxOf expose pendant la fenêtre active, et que
+// l'overlay d'entraînement dessine aussi en startup (fantôme de la
+// boîte à venir) et en recovery (boîte passée), couleurs distinctes.
+function meleeBoxGeometry(f) {
   const at = f.attack;
   if (!at) return null;
-  const startup = at.def.startup ?? 0.1, active = at.def.active ?? at.def.duration ?? 0.12;
-  if (at.charging) return null; // gelée au point prêt : aucune hitbox (branche G)
-  if (at.t < startup || at.t > startup + active) return null;
   if (at.kind === 'grab') {
     return at.grabbedFoe ? null
       : { x: f.facing > 0 ? f.x + 4 : f.x - 4 - (at.def.range ?? GRAB.range), y: f.y - 88, w: at.def.range ?? GRAB.range, h: 56 };
@@ -995,10 +2046,36 @@ function meleeBoxOf(f) {
     const [bx, by, bw, bh] = at.def.box;
     return { x: f.facing > 0 ? f.x + bx : f.x - bx - bw, y: f.y + by, w: bw, h: bh };
   }
-  if (at.dashHit) { // boîte décalée vers l'avant, rien derrière (D8)
+  // Dash/double impulsion : boîte décalée vers l'avant, rien derrière
+  // (D8). dashHit n'est posé qu'au spawn : pendant le startup, le kind
+  // suffit à prévisualiser la même boîte.
+  if (at.dashHit || at.def.kind === 'dash' || at.def.kind === 'doubleDash') {
     return { x: f.facing > 0 ? f.x - 6 : f.x - 54, y: f.y - 92, w: 60, h: 92 };
   }
   return null;
+}
+// Phase d'attaque pour l'overlay : mêmes bornes que le moteur.
+function attackPhaseOf(f) {
+  const at = f.attack;
+  if (!at) return null;
+  const startup = at.def.startup ?? 0.1, active = at.def.active ?? at.def.duration ?? 0.12;
+  if (at.charging) return 'startup';
+  if (at.doubleDash) {
+    if (at.dashActive) return 'active';
+    return at.doubleDash.phase === 'window' || at.t < startup ? 'startup' : 'recovery';
+  }
+  return at.t < startup ? 'startup' : at.t <= startup + active ? 'active' : 'recovery';
+}
+function meleeBoxOf(f) {
+  const at = f.attack;
+  if (!at) return null;
+  const startup = at.def.startup ?? 0.1, active = at.def.active ?? at.def.duration ?? 0.12;
+  if (at.charging) return null; // gelée au point prêt : aucune hitbox (branche G)
+  // Double impulsion : deux fenêtres actives séparées, rien pendant la
+  // fenêtre de choix de la deuxième direction.
+  if (at.doubleDash && !at.dashActive) return null;
+  if (!at.doubleDash && (at.t < startup || at.t > startup + active)) return null;
+  return meleeBoxGeometry(f);
 }
 function meleeHitEntry(f) {
   const at = f.attack, foe = game.fighters[1 - f.playerIndex], def = at.def;
@@ -1014,8 +2091,12 @@ function meleeHitEntry(f) {
   return { attacker: f, target: foe, attack: at, box, melee: true, result: null, cancelled: false,
     hit: { damage: def.damage,
       knockback: isFinalHit && def.finalKnockback ? def.finalKnockback : def.knockback,
-      angle: isFinalHit && def.finalAngle != null ? def.finalAngle : def.angle, dir: f.facing,
-      burn: def.burn, slow: def.slow, stun: def.stun, push: def.push, freezeGauge: def.freezeGauge,
+      angle: isFinalHit && def.finalAngle != null ? def.finalAngle : def.angle,
+      dir: at.hitDir ?? f.facing, // airBack : éjection vers l'arrière
+      burn: def.burn, slow: def.slow, stun: def.stun, push: def.push, pull: def.pull,
+      pullDecay: def.pullDecay, freezeGauge: def.freezeGauge,
+      recoilOnHit: def.recoilOnHit,
+      ...hitStatusFields(def), _bounceActivation: at,
       move: def.name || at.key,
       elemental: at.kind === 'special', moveKind: def.kind },
     onResult: (result) => {
@@ -1200,10 +2281,13 @@ function scaledChargeDef(def, r) {
   d.knockback = (def.knockback ?? 0) * (1 + CHARGE.knockbackMul * r);
   if (def.finalKnockback) d.finalKnockback = def.finalKnockback * (1 + CHARGE.knockbackMul * r);
   if (def.push) d.push = def.push * (1 + CHARGE.pushMul * r);
+  if (def.pull) d.pull = def.pull * (1 + CHARGE.pushMul * r);
   if (def.pushForce) d.pushForce = def.pushForce * (1 + CHARGE.pushMul * r);
   if (def.pullForce) d.pullForce = def.pullForce * (1 + 0.3 * r);
   if (def.freezeGauge) d.freezeGauge = Math.round(def.freezeGauge * (1 + CHARGE.freezeMul * r));
   if (def.stun) d.stun = def.stun * (1 + 0.3 * r);
+  if (def.wet) d.wet = { duration: statusDuration(def.wet) * (1 + 0.3 * r) };
+  if (def.mark) d.mark = { duration: statusDuration(def.mark) * (1 + 0.3 * r) };
   if (def.radius) d.radius = def.radius * (1 + 0.15 * r);
   if (def.width) d.width = def.width * (1 + 0.1 * r);
   if (def.height) d.height = def.height * (1 + 0.1 * r);
@@ -1211,7 +2295,12 @@ function scaledChargeDef(def, r) {
   // dash) : la charge y achète de la distance, plafonnée comme le reste.
   if (def.riseVel) d.riseVel = def.riseVel * (1 + 0.25 * r);
   if (def.kind === 'teleport' && def.distance) d.distance = def.distance * (1 + 0.25 * r);
-  if (def.kind === 'dash' && def.distance) {
+  if (def.endExplosion) {
+    d.endExplosion = { ...def.endExplosion,
+      damage: def.endExplosion.damage * (1 + CHARGE.damageMul * r),
+      knockback: def.endExplosion.knockback * (1 + CHARGE.knockbackMul * r) };
+  }
+  if ((def.kind === 'dash' || def.kind === 'doubleDash') && def.distance) {
     d.distance = def.distance * (1 + 0.15 * r);
     if (def.speed) d.speed = def.speed * (1 + 0.1 * r);
   }
@@ -1234,7 +2323,7 @@ function releaseCharge(f, at, auto) {
       at.totalOverride = (at.def.startup ?? 0.1) + (at.def.duration ?? 0.12)
         + (at.def.recovery ?? 0.25);
       f.cooldowns.special = at.def.cooldown;
-      f.attackAnim = at.def.kind === 'pillar' ? 'up' : 'forward';
+      f.attackAnim = at.def.anim || (at.def.kind === 'pillar' ? 'up' : 'forward');
       playAt('charge', f);
     }
     return;
@@ -1268,8 +2357,17 @@ function startGrab(f, inp) {
 }
 function startCommonAttack(f, inp) {
   f.comboQueued = false;
+  f._landObjectPending = null; // une nouvelle attaque remplace l'atterrissage différé
   let key = null, a = null, comboStep = -1;
-  if (!f.onGround) key = inp.axisY < -0.5 ? 'airUp' : inp.axisY > 0.5 ? 'airDown' : 'air';
+  if (!f.onGround) {
+    if (inp.axisY < -0.5) key = 'airUp';
+    else if (inp.axisY > 0.5) key = 'airDown';
+    // Aérienne arrière : direction opposée au facing. Repli documenté
+    // sans lights.airBack (kits vague 2) : aérienne avant actuelle.
+    else if (Math.abs(inp.axisX) > 0.4 && Math.sign(inp.axisX) === -f.facing
+        && ELEMENTS[f.element].lights.airBack) key = 'airBack';
+    else key = 'air';
+  }
   else if (inp.axisY < -0.5) key = 'up';
   else if (inp.axisY > 0.5) key = 'down';
   else if (Math.abs(inp.axisX) > 0.4) { key = 'forward'; f.facing = Math.sign(inp.axisX); }
@@ -1285,6 +2383,7 @@ function startCommonAttack(f, inp) {
     f.comboWindow = a.startup + a.active + a.recovery + 0.24;
   }
   f.attack = { kind: 'common', def: a, key: key || 'jab', comboStep, t: 0, hitDone: false, hitsDone: 0, nextHitT: 0, airborne: !f.onGround,
+    hitDir: key === 'airBack' ? -f.facing : null, // facing inchangé pendant le coup
     // Charge (branche G) : toutes les légères sauf jab 2/3 (combo).
     chargeable: comboStep <= 0, holdAction: 'attack', holdT: inp.pressAge || 0,
     released: false, charging: false, chargeRatio: 0, fullCharge: false, neutralVariant: false };
@@ -1292,6 +2391,7 @@ function startCommonAttack(f, inp) {
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null; setAttackTiming(f, a);
   f.cooldowns.attack = a.startup + a.active + a.recovery + (comboStep === 2 ? 0.12 : 0);
   if (a.lunge) f.vx = f.facing * Math.max(f.vx * f.facing, a.lunge);
+  if (a.diveVel && !f.onGround) f.vy = Math.max(f.vy, a.diveVel); // plongeon météore
   playAt(a.damage >= 8 || comboStep === 2 ? 'swingHeavy' : 'swing', f);
   return true;
 }
@@ -1302,6 +2402,7 @@ function specialDirection(f, inp) {
   return 'neutral';
 }
 function startSpecial(f, inp) {
+  f._landObjectPending = null;
   const dirKey = specialDirection(f, inp);
   const def = ELEMENTS[f.element].specials[dirKey];
   if (def.groundOnly && !f.onGround) return false;
@@ -1316,7 +2417,7 @@ function startSpecial(f, inp) {
     released: false, charging: false, chargeRatio: 0, fullCharge: false,
     neutralVariant: dirKey === 'neutral', variantDef: def.charged || null, variantReady: false };
   f.state = 'special'; f.stateTime = 0;
-  f.attackAnim = dirKey === 'up' ? 'up' : dirKey === 'down' ? 'down' : 'forward';
+  f.attackAnim = def.anim || (dirKey === 'up' ? 'up' : dirKey === 'down' ? 'down' : 'forward');
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null; setAttackTiming(f, def);
   // Startup long : on entend la charge ; sinon le geste part tout de suite.
   playAt((def.startup ?? 0.1) >= 0.17 ? 'charge' : 'swingHeavy', f);
@@ -1332,15 +2433,39 @@ function spawnSpecial(f, def, dirKey) {
     base.clashPower = Math.min(3, ((def.kind === 'projectile' && (def.damage ?? 99) <= 6) ? 1 : 2) + 1);
   }
   switch (def.kind) {
-    case 'projectile':
+    case 'projectile': {
       // Naissance rapprochée (18 px) + collision balayée : un spécial à bout
       // portant ne naît plus derrière la cible sans effet.
-      game.projectiles.push({ ...base, x: f.x + f.facing * 18, y: f.y - 58,
-        vx: Math.cos((def.launchAngle || 0) * Math.PI / 180) * def.speed * f.facing,
-        vy: -Math.sin((def.launchAngle || 0) * Math.PI / 180) * def.speed,
-        gravity: def.gravity || 0, radius: def.radius || 15, life: def.life || 1,
-        clashPower: base.clashPower ?? ((def.damage ?? 99) <= 6 ? 1 : 2) });
+      // Prison cristalline : la variante chargée scale son projectile
+      // selon le maintien au-delà du seuil (0,35 s = min, 1,2 s =
+      // max) ; l'immobilisation n'existe qu'au-delà de
+      // prison.threshold de l'échelle, de minDuration à maxDuration
+      // (plafond moteur 0,75 s dans applyHit de toute façon).
+      let pdef = def;
+      if (def.chargeScaleProjectile && f.attack?.variant) {
+        const hold = f.attack.holdT ?? CHARGE.neutralThreshold;
+        const r = clamp((hold - CHARGE.neutralThreshold)
+          / (CHARGE.maxHold - CHARGE.neutralThreshold), 0, 1);
+        pdef = { ...def };
+        for (const [k, [lo, hi]] of Object.entries(def.chargeScaleProjectile)) {
+          pdef[k] = lo + (hi - lo) * r;
+        }
+        if (def.prison) {
+          const th = def.prison.threshold ?? 0.45;
+          pdef.prisonFreeze = r < th ? 0
+            : (def.prison.minDuration ?? 0.35)
+              + ((def.prison.maxDuration ?? 0.75)
+                - (def.prison.minDuration ?? 0.35)) * ((r - th) / (1 - th));
+        }
+      }
+      game.projectiles.push({ ...base, def: pdef, x: f.x + f.facing * 18, y: f.y - 58,
+        vx: Math.cos((pdef.launchAngle || 0) * Math.PI / 180) * pdef.speed * f.facing,
+        vy: -Math.sin((pdef.launchAngle || 0) * Math.PI / 180) * pdef.speed,
+        gravity: pdef.gravity || 0, radius: pdef.radius || 15, life: pdef.life || 1,
+        bouncesLeft: pdef.groundBounce?.count || 0,
+        clashPower: base.clashPower ?? ((pdef.damage ?? 99) <= 6 ? 1 : 2) });
       break;
+    }
     case 'wave': {
       // Vague : x = centre visuel, boîte = étendue visuelle (-0,55w..+0,5w),
       // spawn reculé pour que le bord arrière touche le lanceur : aucun trou
@@ -1355,12 +2480,93 @@ function spawnSpecial(f, def, dirKey) {
       break;
     }
     case 'dash':
+      if (def.doubleDash) { // alias : kind dash + doubleDash = double impulsion
+        spawnSpecial(f, { ...def, kind: 'doubleDash' }, dirKey);
+        break;
+      }
       f.vx = f.facing * def.speed; if (!f.onGround) f.vy = Math.min(f.vy, 40);
       if (def.invuln) f.invuln = Math.max(f.invuln, def.invuln);
       f.attack.dashHit = true; f.attack.dashStartX = f.x; f.attack.dashStopped = false;
       particles.burst(f.x, f.y - 46, f.color, 16, 260);
       break;
+    case 'cone': {
+      // Souffle du dragon : portée et durée scalent avec la charge au-delà
+      // du seuil de variante (0,35 s -> base, 1,2 s -> max). Quasi
+      // immobile (rooted, momentum coupé), ancré au lanceur, interrompu
+      // si le lanceur est touché (voir updateEntities).
+      const hold = f.attack?.holdT ?? CHARGE.neutralThreshold;
+      const r = clamp((hold - CHARGE.neutralThreshold)
+        / (CHARGE.maxHold - CHARGE.neutralThreshold), 0, 1);
+      const range = (def.baseRange ?? 165) + ((def.maxRange ?? 315) - (def.baseRange ?? 165)) * r;
+      const dur = (def.baseDuration ?? 0.45) + ((def.maxDuration ?? 0.92) - (def.baseDuration ?? 0.45)) * r;
+      f.vx *= 0.15;
+      game.effects.push({ ...base, type: 'cone', x: f.x + f.facing * 14, y: f.y - 58,
+        facing: f.facing, range, w: range, h: 60 + range * 0.72,
+        life: dur, tick: 0, hitOnce: false, chargeRatio: r });
+      if (f.attack) {
+        f.attack.totalOverride = (def.startup ?? 0.1) + dur + (def.recovery ?? 0.25);
+        setAttackTiming(f, def, f.attack.totalOverride);
+      }
+      particles.burst(f.x + f.facing * 40, f.y - 58, f.color, 20, 340);
+      break;
+    }
     case 'recovery':
+      if (def.diagonalImpulse) {
+        // Catapulte tectonique : plaque sous les pieds (spawnObject
+        // déclaratif, plateforme temporaire au point de départ) et
+        // propulsion diagonale choisie à l'axe horizontal (sinon
+        // facing), direction verrouillée, impulsion soutenue courte
+        // le temps que la plaque se déploie (thrustTime). Aucun
+        // correctif en route : l'axe au départ décide de tout.
+        const axisX = clamp(f._axisX || 0, -1, 1);
+        // Sphère rebondissante : axe neutre = rebond vertical renforcé
+        // (momentum horizontal conservé borné), axe franc = diagonale
+        // choisie. Catapulte Terre : toujours diagonale (facing).
+        const vertical = def.verticalIfNeutral && Math.abs(axisX) <= 0.4;
+        const dir = Math.abs(axisX) > 0.4 ? Math.sign(axisX) : f.facing;
+        const vx = vertical ? clamp(f.vx, -190, 190)
+          : dir * (def.driftSpeed || 520);
+        const vy = -(def.riseVel || 820) * (vertical ? 1.08 : 1);
+        f.vx = vx; f.vy = vy; f.onGround = false;
+        if (!vertical) f.facing = dir;
+        f.fastFalling = false;
+        if (f.attack) {
+          f.attack.thrustVx = vx; f.attack.thrustVy = vy;
+          f.attack.thrustUntil = (def.startup ?? 0.1) + (def.thrustTime ?? 0.32);
+        }
+        if ((def.damage ?? 0) > 0 && (def.radius ?? 0) > 0) {
+          game.effects.push({ ...base, type: 'explosion', x: f.x, y: f.y - 14,
+            radius: def.radius, h: def.radius * 1.15, life: 0.3, hitOnce: true,
+            facing: dir, damage: def.damage, knockback: def.knockback,
+            angle: def.angle });
+        }
+        particles.burst(f.x, f.y - 4, f.color, 22, 340);
+        break;
+      }
+      if (def.blastBelow) {
+        // Réacteur inversé : explosion sous le personnage + poussée
+        // soutenue haut ou diagonale choisie à l'axe, verrouillée.
+        const axisX = clamp(f._axisX || 0, -1, 1);
+        const diagonal = Math.abs(axisX) > 0.4;
+        const vx = diagonal ? Math.sign(axisX) * (def.driftSpeed || 480)
+          : clamp(f.vx, -280, 280);
+        const vy = -def.riseVel * (diagonal ? 0.88 : 1);
+        f.vx = vx; f.vy = vy; f.onGround = false;
+        if (f.attack) {
+          f.attack.thrustVx = vx; f.attack.thrustVy = vy;
+          f.attack.thrustUntil = (def.startup ?? 0.1)
+            + (f.attack.airborne ? (def.thrustTime ?? 0.4)
+              : (def.thrustTimeGround ?? def.thrustTime ?? 0.4));
+        }
+        if ((def.damage ?? 0) > 0 && (def.radius ?? 0) > 0) {
+          game.effects.push({ ...base, type: 'explosion', x: f.x, y: f.y + 30,
+            radius: def.radius, h: def.radius * 1.3, life: 0.3, hitOnce: true,
+            facing: f.facing, damage: def.damage, knockback: def.knockback,
+            angle: def.angle });
+        }
+        particles.burst(f.x, f.y + 6, f.color, 24, 360);
+        break;
+      }
       f.vy = -def.riseVel; f.vx = clamp(f.vx, -def.driftSpeed, def.driftSpeed);
       // Air : damage 0 / radius 0 = récupération pure, aucune explosion.
       // (def.radius || 50 créait un hitbox fantôme qui annulait la vitesse adverse.)
@@ -1370,14 +2576,31 @@ function spawnSpecial(f, def, dirKey) {
       }
       particles.burst(f.x, f.y - 10, f.color, 20, 320);
       break;
+    case 'surcharge': // Surcharge Foudre : arc marqué/balise/frontal
+      spawnSurcharge(f, def);
+      break;
     case 'teleport': {
+      // Arc de retour : trajet électrique choisi à l'axe (correction
+      // unique pendant le startup, voir updateFighter), clampé dans
+      // la blast zone — la vitesse sortante est annulée au clamp,
+      // jamais de suicide par téléport. Arrivée vulnérable : seule
+      // l'invulnérabilité du trajet (def.invuln) couvre l'arrivée.
+      const sx = f.x, sy = f.y;
       particles.burst(f.x, f.y - 46, f.color, 18, 300);
       const dx = (f._tpX ?? 0), dy = (f._tpY ?? -1);
       const len = Math.hypot(dx, dy) || 1;
-      f.x = clamp(f.x + dx / len * def.distance, BLAST.left + 40, BLAST.right - 40);
-      f.y = clamp(f.y + dy / len * def.distance, BLAST.top + 40, BLAST.bottom - 40);
-      f.vx = dx / len * 160; f.vy = dy / len * 160;
+      const rawX = f.x + dx / len * def.distance;
+      const rawY = f.y + dy / len * def.distance;
+      f.x = clamp(rawX, BLAST.left + 40, BLAST.right - 40);
+      f.y = clamp(rawY, BLAST.top + 40, BLAST.bottom - 40);
+      const arrival = def.arrivalSpeed ?? 160;
+      f.vx = dx / len * arrival; f.vy = dy / len * arrival;
+      if (f.x !== rawX && Math.sign(f.vx) === Math.sign(dx)) f.vx = 0;
+      if (f.y !== rawY && Math.sign(f.vy) === Math.sign(dy)) f.vy = 0;
+      if (Math.abs(dx) > 0.3) f.facing = Math.sign(dx);
+      f.onGround = false; f.fastFalling = false;
       if (def.invuln) f.invuln = Math.max(f.invuln, def.invuln);
+      spawnArc(f, [[sx, sy - 52], [f.x, f.y - 52]], { width: 4, life: 0.24 });
       particles.burst(f.x, f.y - 46, f.color, 18, 300);
       break;
     }
@@ -1397,6 +2620,74 @@ function spawnSpecial(f, def, dirKey) {
         life: def.trapDuration || 4, trap: true, hitDone: false,
         frictionScale: def.frictionScale ?? 0.18 });
       break;
+    case 'object': { // objet persistant déclaratif (mèche, piège, balise…)
+      let spec = def.object || def.spawnObject || {};
+      // Trombe spiralée : la variante chargée scale son objet selon le
+      // maintien au-delà du seuil (0,35 s = min, 1,2 s = max), comme le
+      // cône du Souffle. L'aspiration démarre au relâchement (le système
+      // de charge gèle l'attaque, aucun spawn pendant le maintien).
+      if (def.chargeScaleObject && f.attack?.variant) {
+        const hold = f.attack.holdT ?? CHARGE.neutralThreshold;
+        const r = clamp((hold - CHARGE.neutralThreshold)
+          / (CHARGE.maxHold - CHARGE.neutralThreshold), 0, 1);
+        spec = { ...spec };
+        for (const [k, [lo, hi]] of Object.entries(def.chargeScaleObject)) {
+          spec[k] = lo + (hi - lo) * r;
+        }
+        if (spec.fuse != null) spec.duration = spec.fuse + 0.35;
+      }
+      spawnObject(f, resolveOffsets(f, spec));
+      break;
+    }
+    case 'surface': // surface de friction déclarative (flaque, glace…)
+      spawnSurface(f, { x: f.x + f.facing * ((def.surface || def.spawnSurface || {}).offsetX || 0),
+        y: f.y, ...(def.surface || def.spawnSurface || {}) });
+      break;
+    case 'grapple': { // lasso : ancre plateforme ou adversaire, pendule
+      const hooked = spawnGrapple(f, def);
+      // Repli documenté (récupération lasso) : hors de portée des bords
+      // en l'air, le fouet liquide se replie en impulsion diagonale vers
+      // l'axe tenu (sinon facing) et rend la récupération : un second
+      // lasso, à portée cette fois, peut accrocher. Au sol, whiff sec.
+      if (!hooked && def.fallbackImpulse && !f.onGround) {
+        const dir = Math.abs(f._axisX || 0) > 0.3
+          ? Math.sign(f._axisX) : f.facing;
+        f.vx = dir * (def.fallbackImpulse.vx || 560);
+        f.vy = -(def.fallbackImpulse.vy || 720);
+        f.fastFalling = false;
+        f.recoveryLeft = 1; // la récupération n'est pas consommée au whiff
+        particles.burst(f.x, f.y - 30, f.color, 20, 340);
+        playAt('swingHeavy', f);
+      }
+      break;
+    }
+    case 'deflect': // fenêtre de déviation : rien à spawner, voir
+      particles.burst(f.x, f.y - 52, f.color, 14, 260); // resolveDeflect
+      break;
+    case 'doubleDash': {
+      // Double impulsion : phase 1 ici, fenêtre + phase 2 dans
+      // manageDoubleDash. Total étendu pour couvrir les deux temps.
+      const startup = def.startup ?? 0.1, dur = def.duration ?? 0.2;
+      const window = (typeof def.doubleDash === 'object' ? def.doubleDash.window : null)
+        ?? def.window ?? 0.28;
+      let dirX = f.facing, dirY = 0;
+      if (def.omni && Math.hypot(f._axisX || 0, f._axisY || 0) > 0.4) {
+        const qx = f._axisX > 0.35 ? 1 : f._axisX < -0.35 ? -1 : 0;
+        const qy = f._axisY > 0.35 ? 1 : f._axisY < -0.35 ? -1 : 0;
+        const l = Math.hypot(qx, qy) || 1;
+        dirX = qx / l; dirY = qy / l;
+        if (qx) f.facing = qx;
+      }
+      f.attack.doubleDash = { phase: 1, dirX, dirY, window, neutralSeen: false };
+      f.attack.dashHit = true; f.attack.dashActive = false;
+      f.attack.dashStartX = f.x; f.attack.dashStartY = f.y;
+      f.attack.dashStopped = false;
+      f.attack.totalOverride = startup + dur + window + dur + (def.recovery ?? 0.3);
+      f.vx = dirX * (def.speed ?? 760); f.vy = dirY * (def.speed ?? 760);
+      if (def.invuln) f.invuln = Math.max(f.invuln, def.invuln);
+      particles.burst(f.x, f.y - 46, f.color, 16, 300);
+      break;
+    }
     case 'zone':
     default:
       game.effects.push({ ...base, type: f.element === 'air' && dirKey === 'down' ? 'tornado' : 'zone',
@@ -1406,7 +2697,33 @@ function spawnSpecial(f, def, dirKey) {
       particles.burst(f.x, f.y - 30, f.color, 22, 340);
       break;
   }
+  // Déclaratif transverse : un spécial quelconque peut aussi poser un
+  // objet/surface (ex. zone + mèche, dash + traînée de surface).
+  if (def.kind !== 'object' && def.kind !== 'surface') spawnFromDef(f, def);
+  // Balise-relais Foudre : tout spécial électrique (étincelle, double
+  // impulsion, arc de retour) crée la ligne personnage-balise ; la
+  // pose de la balise et la Surcharge ont déjà leur propre arc.
+  if (def.kind !== 'object' && def.kind !== 'surcharge') relayLine(f, 'special');
   void foe;
+}
+// Bélier pyrotechnique : explosion à la fin de la propulsion. Une seule
+// touche par activation : si la ruée a déjà touché/bloqué/été esquivée,
+// l'explosion est visuelle ; sinon elle couvre le point d'arrivée.
+// Recul propre ensuite : le whiff se punit.
+function spawnEndExplosion(f, at) {
+  const def = at.def, ex = def.endExplosion;
+  game.effects.push({ owner: f.playerIndex, element: f.element, color: f.color,
+    color2: f.color2, glow: f.glow,
+    def: { ...def, damage: ex.damage, knockback: ex.knockback, angle: ex.angle },
+    type: 'explosion', x: f.x + f.facing * 34, y: f.y - 46,
+    radius: ex.radius, h: ex.height, life: 0.3, age: 0, hitOnce: true,
+    hitDone: !!at.hitDone, facing: f.facing, damage: ex.damage,
+    knockback: ex.knockback, angle: ex.angle, damageMul: 1, damageBonus: 0 });
+  particles.burst(f.x + f.facing * 34, f.y - 46, f.color, 28, 440);
+  playAt('explosion', f.x);
+  game.shake = Math.max(game.shake, 7);
+  f.vx = -f.facing * (ex.recoil || 0);
+  at.dashHit = false;
 }
 function startUlt(f) {
   if (!settings.ults || f.ultGauge < ULT_MAX || f.ulting > 0) return;
@@ -1418,7 +2735,7 @@ function startUlt(f) {
   // (ni course, ni attaque, ni bouclier, ni saut ; un coup reçu annule).
   f.attack = { kind: 'ult', def, key: 'ult', t: 0, hitDone: true, spawned: false,
     totalOverride: def.startup ?? 0.4 };
-  f.attackAnim = 'ult'; f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null;
+  f.attackAnim = def.anim || 'ult'; f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null;
   setAttackTiming(f, def, def.startup ?? 0.4);
   announce(def.name.toUpperCase(), 800);
   playAt('ult-' + f.element, f); game.shake = Math.max(game.shake, 7); // signature ultime
@@ -1435,20 +2752,108 @@ function spawnUlt(f, def) {
     case 'meteors': case 'boulders':
       game.effects.push({ ...base, type: 'spawner', life: def.duration, count: def.count, spawned: 0, interval: def.duration / def.count, tick: 0 });
       break;
-    case 'tsunami':
-      game.effects.push({ ...base, type: 'wave', x: f.x + f.facing * (def.width * 0.55 - 12), y: f.y, vx: def.speed * f.facing,
-        facing: f.facing, w: def.width, h: def.height, life: def.life, tick: 0, ult: true });
+    case 'tsunami': {
+      // Raz-de-marée : direction choisie pendant le startup (axe
+      // horizontal tenu), sinon facing au lancement.
+      const dir = Math.abs(f._axisX || 0) > 0.4
+        ? Math.sign(f._axisX) : f.facing;
+      f.facing = dir;
+      game.effects.push({ ...base, type: 'wave', x: f.x + dir * (def.width * 0.55 - 12), y: f.y, vx: def.speed * dir,
+        facing: dir, w: def.width, h: def.height, life: def.life, tick: 0, ult: true });
       break;
+    }
+    case 'glacier': {
+      // Glacier : vague de glace au sol, direction choisie pendant
+      // le startup (axe horizontal tenu, sinon facing), surfaces
+      // gelées et cristaux surgissants sur son trajet (voir
+      // updateEntities), brisure finale projetante.
+      const dir = Math.abs(f._axisX || 0) > 0.4
+        ? Math.sign(f._axisX) : f.facing;
+      f.facing = dir;
+      const gy = groundAt(f.x, f.y) ?? f.y;
+      game.effects.push({ ...base, type: 'wave', x: f.x + dir * (def.width * 0.55 - 12), y: gy,
+        vx: def.speed * dir, facing: dir, w: def.width, h: def.height,
+        life: def.life, tick: 0, ult: true });
+      game.shake = Math.max(game.shake, 8);
+      break;
+    }
+    case 'ouragan': {
+      // Ouragan : cyclone mobile né sur le lanceur, direction initiale
+      // = axe horizontal tenu sinon facing ; orientation légère à
+      // l'axe pendant sa vie (voir ultZone), soulève et transporte.
+      const dir = Math.abs(f._axisX || 0) > 0.4
+        ? Math.sign(f._axisX) : f.facing;
+      game.effects.push({ ...base, type: 'tornado',
+        x: f.x + dir * 30, y: -def.height / 2 + 10,
+        vx: dir * (def.speed || 235), facing: dir,
+        radius: def.radius, h: def.height,
+        life: def.duration, tick: 0, ultZone: true });
+      break;
+    }
     case 'cyclone': case 'blizzard':
       game.effects.push({ ...base, type: def.pattern === 'cyclone' ? 'tornado' : 'blizzard',
         x: def.pattern === 'cyclone' ? 0 : f.x, y: def.pattern === 'cyclone' ? -def.height / 2 : -80,
         radius: def.radius, h: def.height,
         life: def.duration, tick: 0, ultZone: true });
       break;
+    case 'phenix': {
+      // Phénix : comète dirigée vers la position de l'adversaire au
+      // départ (visée figée), trajet borné à def.travel : pas de
+      // traversée libre de l'arène, le lanceur voyage avec la comète.
+      const sx = f.x, sy = f.y - 58;
+      const tx = foe.x, ty = foe.y - 46;
+      let dx = tx - sx, dy = ty - sy;
+      const dist = Math.hypot(dx, dy) || 1;
+      dx /= dist; dy /= dist;
+      const travel = Math.min(def.travel || 580, Math.max(200, dist));
+      const endX = clamp(sx + dx * travel, BLAST.left + 70, BLAST.right - 70);
+      let endY = clamp(sy + dy * travel, BLAST.top + 90, BLAST.bottom - 70);
+      if (foe.onGround) endY = Math.min(endY, foe.y - 58); // arrivée pieds au sol
+      const realTravel = Math.hypot(endX - sx, endY - sy) || 1;
+      const ux = (endX - sx) / realTravel, uy = (endY - sy) / realTravel;
+      game.effects.push({ ...base, type: 'phenix', x: sx, y: sy,
+        vx: ux * (def.speed || 1020), vy: uy * (def.speed || 1020),
+        facing: ux >= 0 ? 1 : -1, radius: def.radius || 56,
+        life: realTravel / (def.speed || 1020), hitOnce: false,
+        _cometHit: false, endX, endY, ult: true });
+      f.vx = ux * (def.speed || 1020); f.vy = uy * (def.speed || 1020);
+      f.onGround = false; f.facing = ux >= 0 ? 1 : -1;
+      break;
+    }
+    case 'rupture': {
+      // Rupture tectonique : sol fracturé autour du lanceur, plaques
+      // soulevées en séquence (voir updateEntities) qui projettent
+      // en hauteur puis retombent (plateformes temporaires brèves).
+      const centerX = clamp(f.x, -360, 360);
+      const baseY = groundAt(centerX, f.y) ?? 0;
+      game.effects.push({ ...base, type: 'rupture', x: centerX, y: baseY,
+        w: (def.count || 5) * (def.spacing || 155), h: 24,
+        life: def.duration, count: def.count || 5, spawned: 0,
+        interval: def.interval || 0.17, tick: 0, facing: f.facing });
+      game.shake = Math.max(game.shake, 8);
+      break;
+    }
     case 'lightningStrikes':
       game.effects.push({ ...base, type: 'strikes', life: def.duration, count: def.count, spawned: 0,
         interval: def.strikeInterval, tick: 0, targetX: foe.x });
       break;
+    case 'reseauOrage': {
+      // Réseau d'orage : marque posée au spawn (gardes D10 : ni sur
+      // bouclier, ni en i-frames d'esquive, ni invulnérable), puis
+      // télégraphie visible avant la décharge (voir updateEntities).
+      if (canAffect(foe)) {
+        const dur = statusDuration(def.mark) || 5;
+        foe.marked = Math.max(foe.marked || 0, dur);
+        foe.markedTotal = dur; foe.markedBy = f.playerIndex;
+        foe._statusEvent = { type: 'marked', t: game.time };
+        particles.burst(foe.x, foe.y - 70, '#facc15', 16, 300);
+      }
+      game.effects.push({ ...base, type: 'reseau-orage', x: f.x, y: f.y - 54,
+        radius: 60, w: 120, h: 120, life: (def.telegraph ?? 0.38) + 0.32,
+        telegraph: true, telegraphT: def.telegraph ?? 0.38, discharged: false,
+        points: reseauPoints(f, foe, baliseOf(f)), hitDone: false });
+      break;
+    }
   }
   updateHud();
 }
@@ -1460,7 +2865,12 @@ function spawnUlt(f, def) {
 function allPlatforms() {
   const walls = game.effects.filter(e => e.iceWall && e.life > 0)
     .map(e => ({ x: e.x - e.w / 2, y: e.y - e.h, w: e.w, iceWall: true, src: e }));
-  return walls.length ? [...PLATFORMS, ...walls] : PLATFORMS;
+  // Plateformes temporaires créées (rocher-marche, plaque, disque) :
+  // fines, solides par le dessus, traversables par le bas (descente).
+  const temps = (game.objects || []).filter(o => o.platform && o.life > 0)
+    .map(o => ({ x: o.x - o.w / 2, y: o.y - o.h / 2, w: o.w,
+      tempPlatform: true, src: o }));
+  return (walls.length || temps.length) ? [...PLATFORMS, ...walls, ...temps] : PLATFORMS;
 }
 // La plateforme traversée est-elle celle en immunité de re-collision ?
 const dropImmune = (f, p) => !p.main && f.dropThrough > 0
@@ -1485,6 +2895,8 @@ function standingPlatform(f) {
 // normale : l'appui bas qui déclenche ne vaut pas chute rapide, il faut
 // relâcher puis ré-appuyer bas en l'air pour chuter vite.
 function startDropThrough(f, p) {
+  f._dropPending = null;
+  f.crouching = false;
   f.dropThrough = DROP.immunity;
   f._dropPlatform = p.src ?? p;
   f.onGround = false; f.y += 4; f.vy = 0;
@@ -1504,35 +2916,81 @@ function groundAt(x, y) {
   return best;
 }
 // Accroupissement : recalculé depuis les conditions à chaque pas, aucun
-// verrou. Plateforme principale seule (standingPlatform().main), bas
-// maintenu avec hystérésis, libre d'agir (busy = hitstun/stun/gel/
-// shieldStun, plus attaque/esquive/bouclier/landing lag/ultime exclus).
-// Sur plateforme fine : jamais accroupi, la descente bas franc garde la
-// priorité et le bas maintenu après descente n'enchaîne rien.
+// verrou. Toute plateforme (principale et fines : tilt/maintien bas sur
+// fine = accroupi, seul le flick/tap traverse, voir DROP), bas maintenu
+// avec hystérésis, libre d'agir (busy = hitstun/stun/gel/shieldStun,
+// plus attaque/esquive/bouclier/landing lag/ultime exclus). Pendant la
+// fenêtre de décision digital (tap/maintien) on reste debout : l'accroupi
+// ne commence qu'une fois le maintien confirmé, sans traversée tardive.
 function refreshCrouch(f, inp, busy) {
   const axis = f.crouching ? CROUCH.releaseAxis : CROUCH.axis;
   f.crouching = !busy && !f.dead && f.grabbedBy === null && f.onGround
     && inp.axisY > axis && !inp.held.shield && !f.shielding
     && !f.attack && f.dodgeTime === 0 && f.landingLag <= 0
     && f.ulting <= 0 && !f._ultPending && !f._pendingThrow
-    && !!standingPlatform(f)?.main;
+    && !f._dropPending
+    && !!standingPlatform(f);
   if (f.crouching) { f.dashTime = 0; f.skidTime = 0; }
   return f.crouching;
+}
+// Vitesse d'axe Y analogique (axe/s) mesurée sur DROP.flickWindow de
+// recul dans l'historique du combattant. L'historique est alimenté à
+// chaque pas dans updateFighter, quel que soit l'état.
+function stickYVelocity(f, currentY) {
+  const hist = f._axisYHist || [];
+  if (!hist.length) return 0;
+  const now = f._axisClock || 0;
+  // Échantillon le plus proche de now - flickWindow (historique horodaté).
+  let back = hist[0];
+  for (const h of hist) {
+    if (Math.abs(h.t - (now - DROP.flickWindow)) < Math.abs(back.t - (now - DROP.flickWindow))) back = h;
+  }
+  const span = Math.max(1 / 240, now - back.t);
+  return (currentY - back.y) / span;
 }
 function updateFighter(f, inp, dt) {
   const el = ELEMENTS[f.element];
   const foe = game.fighters[1 - f.playerIndex];
   f._diAxis = inp.axisX;
+  f._axisX = inp.axisX; f._axisY = inp.axisY; // visée grappin/double dash
   f.stateTime += dt;
-  // Front montant bas franc, suivi dans tous les états (mort, saisi,
-  // attaque, bouclier…) : un bas pressé pendant un état engagé puis
-  // maintenu ne déclenchera pas de descente à la sortie de l'état.
-  const downFront = inp.axisY > DROP.axis && (f._prevAxisY ?? 0) <= DROP.axis;
+  // Tilt/flick/tap (voir DROP) : fronts suivis dans tous les états
+  // (mort, saisi, attaque, bouclier…) : un bas pressé pendant un état
+  // engagé puis maintenu ne déclenchera pas de descente à la sortie de
+  // l'état, il accroupira. Stick : vitesse d'axe analogique mesurée sur
+  // l'historique horodaté. Digital (clavier/croix) : front d'appui, la
+  // décision tap/maintien se joue dans le bloc canAct. Entrées sans
+  // champs dédiés (IA, mannequin) : axisY vaut axe analogique, un
+  // passage instantané à 1 est donc un flick.
+  const stickY = inp.stickAxisY ?? inp.axisY;
+  const digitalDown = !!inp.downDigital;
+  f._axisClock = (f._axisClock || 0) + dt;
+  f._axisYHist = (f._axisYHist || []).filter(h => h.t >= f._axisClock - DROP.flickWindow - dt);
+  f._stickYVel = stickYVelocity(f, stickY);
+  f._axisYHist.push({ y: stickY, t: f._axisClock });
+  const flickFront = !digitalDown && stickY > DROP.axis
+    && (f._prevStickY ?? 0) <= DROP.axis && f._stickYVel > DROP.flickSpeed;
+  const digitalFront = digitalDown && !f._prevDigitalDown;
+  f._prevStickY = stickY;
+  f._prevDigitalDown = digitalDown;
   f._prevAxisY = inp.axisY;
   const prevAxisX = f._prevAxisX ?? 0;
   f._prevAxisX = inp.axisX;
-  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', '_dropJumpGrace', 'ulting', 'diTime']) {
+  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', '_dropJumpGrace', 'ulting', 'diTime', 'wet', 'marked']) {
     if (f[k] > 0) f[k] = Math.max(0, f[k] - dt);
+  }
+  if (f.wet <= 0) { f.wet = 0; f.wetBy = null; }
+  if (f.marked <= 0) { f.marked = 0; f.markedBy = null; }
+  // Grappin : timeout = relâche avec momentum conservé.
+  if (f.grapple) {
+    f.grapple.t += dt;
+    // Treuil liquide (lasso) : la corde se raccourcit, le pendule
+    // remonte vers l'ancre au lieu de plonger sous la blast zone.
+    if (f.grapple.reelSpeed) {
+      f.grapple.length = Math.max(f.grapple.minLength || 90,
+        f.grapple.length - f.grapple.reelSpeed * dt);
+    }
+    if (f.grapple.t >= f.grapple.maxTime) releaseGrapple(f);
   }
   if (f.jumpBuffer <= 0) f._jumpTap = false; // buffer expiré : pas d'impulsion résiduelle
   if (f.dropThrough <= 0) f._dropPlatform = null;
@@ -1556,6 +3014,8 @@ function updateFighter(f, inp, dt) {
     if (f.respawn <= 0 && f.stocks > 0) {
       f.dead = false; f.x = 0; f.y = -340; f.vx = 0; f.vy = 0; f.percent = 0;
       f.burn = 0; f.burnDps = 0; f.slow = 0; f.slowFactor = 1; f.frozen = 0; f.freezeImmune = 0;
+      f.wet = 0; f.wetBy = null; f.marked = 0; f.markedBy = null; f.grapple = null;
+      f._landObjectPending = null;
       f.freezeGauge = 0; f.freezeGaugeDelay = 0; f._ultCapId = null; f._ultCapTotal = 0;
       f.stun = 0; f.hitstun = 0; f.shieldStun = 0; f.shielding = false; f.dodgeTime = 0;
       f.ulting = 0; f.cooldowns = { attack: 0, special: 0 }; f.landing = 0; f.landingTime = 0;
@@ -1634,6 +3094,35 @@ function updateFighter(f, inp, dt) {
     }
   }
 
+  // Annulation de dash (Courant porteur) : saut/attaque/esquive
+  // pressés pendant la fenêtre coupent le courant ; l'action
+  // bufferisée part aussitôt dans le bloc canAct ci-dessous, avec le
+  // momentum conservé. Un saut sans ressource (ni sol, ni coyote, ni
+  // double saut) ou une esquive indisponible ne gaspillent pas
+  // l'annulation. La recharge du spécial reste consommée.
+  if (f.attack?.kind === 'special' && f.attack.spawned && f.attack.dashHit
+      && f.attack.def.dashCancel && !busy) {
+    const dc = f.attack.def.dashCancel;
+    const tActive = f.attack.t - (f.attack.def.startup ?? 0.1);
+    if (tActive >= (dc.after ?? 0) && tActive <= (dc.until ?? Infinity)) {
+      // Patin de banquise : attackOnly = seule l'attaque interrompt
+      // la glissade (ni saut, ni esquive : elle est engagée).
+      const wantJump = !dc.attackOnly && f.jumpBuffer > 0
+        && (f.onGround || f.coyote > 0 || f.jumpsLeft > 0);
+      const wantAttack = !!f.inputBuffer.attack;
+      const wantDodge = !dc.attackOnly && !!f.inputBuffer.dodge && f.dodgeCooldown <= 0
+        && (f.onGround || f.airDodgeLeft > 0);
+      if (wantJump || wantAttack || wantDodge) {
+        clearAttack(f);
+        f.cooldowns.attack = 0;
+        f.vx *= 0.85; // momentum du courant conservé, légèrement freiné
+        if (!f.onGround) f.vy = Math.min(f.vy, 40);
+        particles.burst(f.x, f.y - 46, f.color, 14, 280);
+        playAt('dodge', f);
+      }
+    }
+  }
+
   // Attaque en cours
   if (f.attack) {
     const at = f.attack;
@@ -1687,13 +3176,91 @@ function updateFighter(f, inp, dt) {
       f.vx = f.facing * Math.max(f.vx * f.facing, lungeSpeed);
       if (at.key === 'jab' && lungeSpeed < def.lunge * 0.5) f.vx = f.facing * lungeSpeed;
     }
+    // Arc de retour : correction légère de direction UNE fois pendant
+    // le startup (axe franc différent de la direction figée à
+    // l'appui) ; les changements suivants sont ignorés.
+    if (at.kind === 'special' && def.kind === 'teleport' && def.correctable
+        && !at.spawned && !at._tpCorrected
+        && Math.hypot(inp.axisX, inp.axisY) > 0.4) {
+      const cur = Math.atan2(f._tpY ?? -1, f._tpX ?? 0);
+      const want = Math.atan2(inp.axisY, inp.axisX);
+      let diff = Math.abs(want - cur) % (Math.PI * 2);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff > 0.35) {
+        f._tpX = inp.axisX; f._tpY = inp.axisY; at._tpCorrected = true;
+        particles.burst(f.x, f.y - 46, f.color, 10, 220);
+      }
+    }
     if (at.kind === 'special' && !at.spawned && !at.charging && at.t >= startup) { at.spawned = true; spawnSpecial(f, def, at.dirKey); }
-    const inActive = !at.charging && at.t >= startup && at.t <= startup + active;
+    // Réacteur inversé : poussée soutenue, direction verrouillée.
+    if (at.thrustVy != null && !at.charging && at.t <= at.thrustUntil) {
+      f.vx = at.thrustVx; f.vy = at.thrustVy; f.onGround = false;
+    }
+    // Bélier : explosion quand la distance est couverte ou l'actif fini.
+    if (at.dashHit && !at.doubleDash && def.endExplosion && !at._endBoom
+        && ((def.distance && Math.abs(f.x - (at.dashStartX ?? f.x)) >= def.distance)
+          || at.t >= startup + active)) {
+      at._endBoom = true; spawnEndExplosion(f, at);
+    }
+    if (at.doubleDash && !at.charging) manageDoubleDash(f, at, inp, dt);
+    const inActive = !at.charging && ((at.t >= startup && at.t <= startup + active)
+      || (at.doubleDash && at.dashActive));
+    // Légère déclarative : objet/surface posé à l'ouverture de l'actif
+    // (balayage givrant = surface courte, faille = objet piège…).
+    if (inActive && at.kind === 'common' && !at._sideSpawned
+        && (def.spawnObject || def.spawnSurface)) {
+      at._sideSpawned = true; spawnFromDef(f, def);
+    }
+    // Balise-relais Foudre : la légère électrique crée la ligne
+    // personnage-balise à l'ouverture de sa fenêtre active (une fois
+    // par activation, recharge/plafond dans relayLine).
+    if (inActive && at.kind === 'common' && !at._relayDone) {
+      at._relayDone = true; relayLine(f, 'light');
+    }
     // Dash (D8) : vitesse maintenue pendant l'actif, indépendamment de
     // l'axe ; la distance déclarée borne le déplacement.
-    if (at.dashHit && inActive && !at.dashStopped) {
+    if (at.dashHit && !at.doubleDash && inActive && !at.dashStopped) {
       if (def.distance && Math.abs(f.x - (at.dashStartX ?? f.x)) >= def.distance) at.dashHit = false;
-      else f.vx = f.facing * def.speed;
+      else {
+        // Patin de banquise : correction légère à l'axe — pousser
+        // dans le sens accélère (plafond maxMul), pousser contre
+        // freine (plancher minMul), axe neutre revient à la vitesse
+        // de croisière. Jamais de retournement, facing inchangé.
+        if (def.dashSteer) {
+          const along = clamp((inp.axisX || 0) * f.facing, -1, 1);
+          const cur = Math.max(Math.abs(f.vx), def.speed * (def.dashSteer.minMul ?? 0.55));
+          const target = along === 0 ? def.speed
+            : clamp(cur + along * (def.dashSteer.accel ?? 1500) * dt,
+                def.speed * (def.dashSteer.minMul ?? 0.55),
+                def.speed * (def.dashSteer.maxMul ?? 1.16));
+          const next = along === 0
+            ? cur + clamp(target - cur, -(def.dashSteer.accel ?? 1500) * 0.6 * dt,
+                (def.dashSteer.accel ?? 1500) * 0.6 * dt)
+            : target;
+          f.vx = f.facing * next;
+        } else f.vx = f.facing * def.speed;
+        // Patin de banquise : glace créée sous les pieds, segments
+        // de surface gelée posés derrière la glissade.
+        if (def.trailSurface && f.onGround) {
+          at._surfTimer = (at._surfTimer || 0) - dt;
+          if (at._surfTimer <= 0) {
+            at._surfTimer = def.trailSurface.interval ?? 0.09;
+            spawnSurface(f, { x: f.x, y: f.y, ...def.trailSurface });
+          }
+        }
+        // Surf : trajectoire ondulante en l'air (au sol, la vague glisse
+        // au ras du sol, pas de décollage parasite).
+        if (def.waveAmp && !f.onGround) {
+          f.vy = Math.cos((at.t - startup) * (def.waveFreq || 18)) * def.waveAmp;
+          f.fastFalling = false;
+        }
+        // Surf : l'adversaire touché est emporté brièvement (poussée
+        // soutenue tant qu'il est proche et en hitstun, gardes D10).
+        if (def.carryPush && at.hitDone && foe.hitstun > 0
+            && Math.abs(foe.x - f.x) < 140 && canAffect(foe)) {
+          foe.vx += f.facing * def.carryPush * dt;
+        }
+      }
     }
     // Attrapage : saisie collectée, résolue simultanément (D4). Traverse
     // le bouclier, ignore l'armure, perd contre hitbox active/grab miroir.
@@ -1714,7 +3281,8 @@ function updateFighter(f, inp, dt) {
           at.totalOverride = at.t + 0.3;
           queueHit(f, victim, { damage: def.damage, knockback: def.knockback,
             angle: def.angle, dir: f.facing, burn: def.burn, slow: def.slow, stun: def.stun,
-            push: def.push, freezeGauge: def.freezeGauge,
+            push: def.push, pull: def.pull, pullDecay: def.pullDecay,
+            freezeGauge: def.freezeGauge, ...hitStatusFields(def),
             move: def.name || 'Projection', ignoreArmor: true },
             { onResult: () => { victim._pendingThrow = false; } });
         }
@@ -1785,18 +3353,42 @@ function updateFighter(f, inp, dt) {
       .filter(a => f.inputBuffer[a])
       .sort((a, b) => f.inputBuffer[b].seq - f.inputBuffer[a].seq);
     let acted = false;
-    // Descente bas seul : uniquement libre d'agir (canAct exclut déjà
-    // attaque/esquive en cours, hitstun, stun, gel, landing lag) et sans
-    // intention engagée simultanée — bouclier tenu = on reste en garde,
-    // bas+attaque/spécial/grab/esquive bufferisé = l'action part (down
-    // tilt façon Smash), ultime en cours ou pressé = pas d'annulation.
-    // Un saut simultané, lui, fait partie de l'accord bas+saut : la
-    // descente l'absorbe (startDropThrough vide le jumpBuffer).
-    const dropPlat = downFront && !inp.held.shield && !inp.pressed.ult
-      && queued.length === 0 && !(f.comboQueued && f.comboWindow > 0)
-      && f.ulting <= 0 && !f._ultPending
-      ? standingPlatform(f) : null;
-    if (dropPlat && !dropPlat.main) { startDropThrough(f, dropPlat); acted = true; }
+    // Descente de plateforme fine (voir DROP) : uniquement libre d'agir
+    // (canAct exclut attaque/esquive en cours, hitstun, stun, gel,
+    // landing lag) et sans intention engagée simultanée — bouclier tenu
+    // = on reste en garde, bas+attaque/spécial/grab/esquive bufferisé =
+    // l'action part (attaque bas façon Smash, annule une traversée
+    // digital en attente), ultime pressé/en cours = pas d'annulation.
+    // Flick stick : traversée immédiate au franchissement. Digital :
+    // appui = décision en attente, relâche dans tapWindow = traversée,
+    // maintien au-delà = accroupi (refreshCrouch) sans traversée
+    // tardive. Un saut pendant l'attente ou l'accroupi bas tenu fait
+    // partie de l'accord bas+saut (bloc saut ci-dessous, qui absorbe
+    // le jumpBuffer via startDropThrough).
+    const standing = standingPlatform(f);
+    const dropEligible = standing && !standing.main && !inp.held.shield
+      && !inp.pressed.ult && queued.length === 0
+      && !(f.comboQueued && f.comboWindow > 0)
+      && f.ulting <= 0 && !f._ultPending;
+    if (f._dropPending) {
+      const pend = f._dropPending;
+      pend.t += dt;
+      if (queued.length || inp.held.shield || inp.pressed.ult
+          || !standing || standing.main) {
+        f._dropPending = null; // action/garde/sortie de plateforme : annulé
+      } else if (!digitalDown && inp.axisY <= DROP.axis) {
+        f._dropPending = null;
+        if (pend.t <= DROP.tapWindow && dropEligible) {
+          startDropThrough(f, standing); acted = true;
+        }
+      } else if (pend.t > DROP.tapWindow) {
+        f._dropPending = null; // maintien confirmé : accroupi, pas de traversée
+      }
+    }
+    if (!acted && dropEligible) {
+      if (flickFront) { startDropThrough(f, standing); acted = true; }
+      else if (digitalFront) f._dropPending = { t: 0 };
+    }
     else if (inp.pressed.ult) { startUlt(f); acted = true; }
     else if (f.comboQueued && f.comboWindow > 0 && f.cooldowns.attack <= 0) {
       startCommonAttack(f, { axisX: 0, axisY: 0, held: inp.held, pressed: {} });
@@ -1815,6 +3407,7 @@ function updateFighter(f, inp, dt) {
         if (startGrab(f, binp)) { delete f.inputBuffer.grab; acted = true; }
       } else if (action === 'dodge' && f.dodgeCooldown <= 0 && (f.onGround || f.airDodgeLeft > 0)) {
         delete f.inputBuffer.dodge;
+        if (f.grapple) releaseGrapple(f); // esquive = lâcher la corde
         f.dodgeTime = 0.0001; f.dodgeCooldown = 0.75;
         f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
         if (!f.onGround) f.airDodgeLeft--;
@@ -1833,6 +3426,12 @@ function updateFighter(f, inp, dt) {
       f.shieldHp -= 11 * dt; f.shieldRegenDelay = 1;
       if (f.shieldHp <= 0) { f.shieldHp = 0; f.shielding = false; f.stun = 2.2; announce('BOUCLIER BRISÉ', 650); }
     }
+  }
+  // Saut pressé en grappin : relâche avec momentum (+ boost éventuel),
+  // pas de double saut consommé.
+  if (f.grapple && f.grapple.t > 0.15 && f.jumpBuffer > 0 && !busy) {
+    releaseGrapple(f, { boost: true });
+    f.jumpBuffer = 0; f._jumpTap = false;
   }
   if (canAct && !f.attack && !f.shielding && f.jumpBuffer > 0) {
     // Accord bas+saut : le bas a déjà fait descendre, le saut pressé juste
@@ -1883,8 +3482,9 @@ function updateFighter(f, inp, dt) {
   // Cible = courbe saturée de l'axe (stick partiel = marche, stick franc
   // = course pleine), plafond historique inchangé, momentum supérieur au
   // plafond préservé.
+  const surf = surfaceEffectFor(f); // flaque/glace/boue sous les pieds
   const maxSpeed = (f.onGround ? el.physics.runSpeed : el.physics.airSpeed) * slowMul;
-  const cap = maxSpeed * MOVE.topMul;
+  const cap = maxSpeed * MOVE.topMul * (f.onGround ? surf.capMul : 1);
   // Dash initial : appui directionnel franc depuis quasi-arrêt au sol.
   // Front montant sur le seuil 0,7 lui-même : l'ancien pressed (0,5)
   // + axe ≥0,7 la même frame ratait tout flick en 2-3 frames (pressed
@@ -1911,6 +3511,9 @@ function updateFighter(f, inp, dt) {
   }
   if (!busy && f.frozen <= 0 && !f.shielding && f.dodgeTime === 0 && f.landingLag <= 0
       && !f._ultPending && !f.attack?.charging
+      && !f.attack?.def?.rooted
+      && !(f.attack?.thrustVy != null && f.attack.t <= f.attack.thrustUntil)
+      && !f.grapple && !f.attack?.doubleDash
       && !(f.attack?.dashHit && f.attackPhase === 'active')) {
     if (Math.abs(inp.axisX) > MOVE.moveThreshold) {
       const dir = Math.sign(inp.axisX);
@@ -1932,7 +3535,7 @@ function updateFighter(f, inp, dt) {
       // (accel renforcé ci-dessous), aucun dash possible.
       if (f.crouching) target = dir * Math.min(Math.abs(target), CROUCH.crawlSpeed);
       if (f.dashTime > 0 && f.onGround && dir === f.dashDir) {
-        target = dir * el.physics.runSpeed * MOVE.dashMul * slowMul;
+        target = dir * el.physics.runSpeed * MOVE.dashMul * slowMul * surf.capMul;
       }
       if (Math.sign(f.vx) === dir && Math.abs(f.vx) > Math.abs(target)
           && Math.abs(target) >= cap * 0.99) {
@@ -1942,10 +3545,11 @@ function updateFighter(f, inp, dt) {
         const decay = f.onGround ? MOVE.overspeedDecayGround : MOVE.overspeedDecayAir;
         f.vx = dir * Math.max(Math.abs(target), Math.abs(f.vx) - decay * dt);
       } else {
-        const accel = f.crouching && f.onGround ? 5200
+        const accel = (f.crouching && f.onGround ? 5200
           : f.onGround
             ? (turning ? MOVE.groundTurnAccel : MOVE.groundAccel)
-            : (turning ? MOVE.airTurnAccel : MOVE.airAccel);
+            : (turning ? MOVE.airTurnAccel : MOVE.airAccel))
+          * (f.onGround ? surf.accelMul : 1);
         f.vx += clamp(target - f.vx, -accel * dt, accel * dt);
       }
       if (!f.attack) { f.facing = dir; f._faceIntent = 0; }
@@ -1954,13 +3558,18 @@ function updateFighter(f, inp, dt) {
         && Math.abs(f.x - e.x) < e.w / 2 && Math.abs(f.y - e.y) < 8);
       // Piège glace : friction historique 2600×0,18 préservée ; sol normal
       // plus doux (1900) pour une courte glissade contrôlée à l'arrêt.
-      const friction = trap ? 2600 * (trap.frictionScale ?? 0.18) : MOVE.groundFriction;
+      const friction = trap ? 2600 * (trap.frictionScale ?? 0.18)
+        : MOVE.groundFriction * surf.frictionMul;
       f.vx -= clamp(f.vx, -friction * dt, friction * dt);
     } else {
       // Air sans direction : le momentum du saut est conservé, érosion
       // lente seulement (avant : aucune, dérive infinie à vitesse pleine).
       f.vx -= clamp(f.vx, -MOVE.airDrag * dt, MOVE.airDrag * dt);
     }
+  } else if (f.grapple && !busy && f.frozen <= 0) {
+    // Pompage pendulaire : l'axe horizontal pousse le balancement,
+    // la contrainte de corde fait le reste (tangentiel conservé).
+    f.vx += inp.axisX * (f.grapple.pumpAccel || 900) * dt;
   } else if (f.hitstun > 0) {
     f.vx -= clamp(f.vx, -520 * dt, 520 * dt); // décélération d'éjection
   } else if (f.attack?.charging && f.onGround) {
@@ -2038,7 +3647,25 @@ function updateFighter(f, inp, dt) {
       else { f.x = e.x + e.w / 2 + 17; if (f.vx < 0) f.vx = 0; }
     }
   }
+  applyGrappleConstraint(f); // corde tendue : projection + tangentiel
   if (landedSpeed > 0) {
+    if (f.grapple) releaseGrapple(f); // atterrissage = lâcher la corde
+    // Aérienne déclarative : cratère/pointe/surface à l'impact.
+    const landDef = f.attack?.airborne ? f.attack.def : null;
+    if (landDef && !f.attack._landSpawned
+        && (landDef.onLandObject || landDef.onLandSurface)) {
+      f.attack._landSpawned = true;
+      if (landDef.onLandObject) spawnObject(f, resolveOffsets(f, landDef.onLandObject));
+      if (landDef.onLandSurface) spawnSurface(f,
+        { x: f.x + f.facing * (landDef.onLandSurface.offsetX || 0), y: f.y,
+          ...landDef.onLandSurface });
+    } else if (f._landObjectPending) {
+      // Explosion du plongeon météore après rebond sur l'adversaire.
+      if (game.time <= f._landObjectPending.until) {
+        spawnObject(f, resolveOffsets(f, f._landObjectPending.spec));
+      }
+      f._landObjectPending = null;
+    }
     // Landing lag différencié : attaque aérienne > chute rapide > chute
     // dure > chute douce. Annulable en seconde moitié (esquive/bouclier).
     // En hitstun ou esquive, ces états gouvernent déjà, pas de double peine.
@@ -2046,7 +3673,7 @@ function updateFighter(f, inp, dt) {
     if (f.hitstun <= 0 && f.dodgeTime === 0) {
       if (f.attack?.airborne) {
         lag = f.attack.key === 'airDown' ? 0.20
-          : f.attack.key === 'airUp' ? 0.12
+          : f.attack.key === 'airUp' || f.attack.key === 'airBack' ? 0.12
           : f.attack.kind === 'special' ? 0.14 : 0.10;
       } else if (landedSpeed > 900) lag = MOVE.landingLagFast;
       else if (landedSpeed > 520) lag = MOVE.landingLagHard;
@@ -2127,6 +3754,12 @@ function updateFighter(f, inp, dt) {
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
     announce('K.O. !', 800);
     f.dead = true; f.respawn = 1.1; clearAttack(f); f.ulting = 0; f._ultPending = null; f.shielding = false;
+    f.wet = 0; f.wetBy = null; f.marked = 0; f.markedBy = null; f.grapple = null;
+    f._landObjectPending = null;
+    if (foe.grapple?.targetFoe) foe.grapple = null;
+    // KO : objets et surfaces du propriétaire nettoyés (pas d'héritage).
+    game.objects = game.objects.filter(o => o.owner !== f.playerIndex);
+    game.surfaces = game.surfaces.filter(s2 => s2.owner !== f.playerIndex);
     f.crouching = false; f.crouchAmount = 0;
     f.inputBuffer = {}; f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
     f.jumpBuffer = 0; f._jumpTap = false; f.jumpHold = false; f._tapJumpHold = false;
@@ -2134,7 +3767,8 @@ function updateFighter(f, inp, dt) {
     // Les ultimes à génération continue ne doivent pas continuer à frapper
     // après le KO de leur lanceur (les projectiles déjà tirés restent).
     game.effects = game.effects.filter(e => e.owner !== f.playerIndex
-      || (e.type !== 'spawner' && e.type !== 'strikes' && !e.ultZone));
+      || (e.type !== 'spawner' && e.type !== 'strikes' && e.type !== 'rupture' && e.type !== 'phenix'
+        && e.type !== 'cone' && e.type !== 'reseau-orage' && !e.ultZone));
     updateHud();
     // Fin différée à la fin du pas de simulation : si les deux combattants
     // sortent dans la même frame, c'est une mort subite, pas une victoire
@@ -2143,29 +3777,110 @@ function updateFighter(f, inp, dt) {
   }
 }
 
-// Poussée corporelle : les combattants ne se traversent plus en courant.
-// Désactivée pendant esquive, dash et éjection pour ne pas casser ces états.
-function separateFighters() {
+// Poussée corporelle (jostle, voir JOSTLE) : les combattants ne se
+// traversent pas, mais une cible immobile ne recule plus qu'à
+// min(16 % de la vitesse du pousseur, 80 / poids cible) px/s, encore
+// moins près du bord de sa plateforme (jusqu'à 20 % au bord). Le pousseur absorbe le reste du
+// chevauchement : il ralentit au contact au lieu de labourer à pleine
+// course. Deux pousseurs face à face : seul l'écart des plafonds
+// déplace la paire (quasi immobile à forces égales). Chevauchement
+// sans vitesse d'approche (téléportation, réapparition) : séparation
+// graduelle partagée selon l'inverse des poids. Désactivée pendant
+// esquive, dash et éjection pour ne pas casser ces états.
+function jostleCap(pusher, pusherToward, target, dirToTarget) {
+  if (!(pusherToward > 0)) return 0;
+  // Vitesse de référence du pousseur : sa vitesse voulue (axe tenu vers
+  // la cible × plafond de course), pas sa vx déjà ralentie au contact
+  // (sinon le plafond s'effondre en boucle : cap -> vx -> cap...).
+  const axisToward = (pusher._axisX || 0) * dirToTarget;
+  const runCap = (ELEMENTS[pusher.element]?.physics.runSpeed || 360) * MOVE.topMul
+    * (pusher.slow > 0 ? pusher.slowFactor : 1);
+  const ref = Math.max(pusherToward,
+    axisToward > MOVE.moveThreshold ? moveFactor(axisToward) * runCap : 0);
+  const weight = ELEMENTS[target.element]?.physics.weightKg || 1;
+  let cap = Math.min(JOSTLE.speedFraction * ref, JOSTLE.baseSpeed / weight);
+  // Résistance de bord : cible au sol poussée vers le bord proche de
+  // sa plateforme, la poussée tombe jusqu'à edgeMinMul au bord même.
+  if (target.onGround) {
+    const plat = standingPlatform(target);
+    if (plat) {
+      const edgeDist = Math.min(target.x - plat.x, plat.x + plat.w - target.x);
+      if (edgeDist < JOSTLE.edgeRange) {
+        const k = Math.max(0, edgeDist) / JOSTLE.edgeRange;
+        cap *= JOSTLE.edgeMinMul + (1 - JOSTLE.edgeMinMul) * k;
+      }
+    }
+  }
+  return cap;
+}
+function separateFighters(dt = STEP) {
   const [a, b] = game.fighters;
   if (!a || !b || a.dead || b.dead) return;
   if (a.dodgeTime > 0 || b.dodgeTime > 0 || a.hitstun > 0 || b.hitstun > 0) return;
   if (a.grabbedBy !== null || b.grabbedBy !== null) return;
   if (a.attack?.dashHit || b.attack?.dashHit) return;
+  if (a.grapple || b.grapple) return; // pendule libre
+  // Au sol seulement : en l'air, un combattant transporté/éjecté qui
+  // traverse l'autre ne doit pas être repoussé par la séparation
+  // (Ouragan : la cible portée retombait hors de la zone).
+  if (!a.onGround || !b.onGround) return;
   const dx = b.x - a.x;
-  if (Math.abs(dx) < 34 && Math.abs(a.y - b.y) < 70) {
-    const push = (34 - Math.abs(dx)) / 2;
-    const dir = dx >= 0 ? 1 : -1;
-    a.x -= dir * push; b.x += dir * push;
+  if (Math.abs(dx) >= JOSTLE.separation || Math.abs(a.y - b.y) >= 70) return;
+  const dir = dx >= 0 ? 1 : -1; // de a vers b
+  const overlap = JOSTLE.separation - Math.abs(dx);
+  const aToward = a.vx * dir;   // vitesse de a vers b
+  const bToward = -b.vx * dir;  // vitesse de b vers a
+  const capOnB = jostleCap(a, aToward, b, dir); // recul max de b sous la poussée de a
+  const capOnA = jostleCap(b, bToward, a, -dir);
+  if (capOnB > 0 && capOnA > 0) {
+    // Poussée mutuelle : la paire dérive à l'écart des plafonds, écart
+    // maintenu. Correction asymétrique : chacun absorbe sa propre
+    // approche du pas (vx·dt) au-delà de la dérive, sinon la résorption
+    // moitié-moitié réinjecterait la moitié de la vitesse de fermeture.
+    const drift = (capOnB - capOnA) * dt;
+    a.x += dir * (drift - aToward * dt);
+    b.x += dir * (drift + bToward * dt);
+    // Chevauchement résiduel (approche réelle != vx·dt : bord, surface).
+    const dx2 = b.x - a.x;
+    if (Math.abs(dx2) < JOSTLE.separation) {
+      const rest = JOSTLE.separation - Math.abs(dx2);
+      a.x -= dir * rest / 2; b.x += dir * rest / 2;
+    }
+  } else if (capOnB > 0 || capOnA > 0) {
+    // Un seul pousseur : la cible recule au plafond, le pousseur
+    // absorbe le reste du chevauchement (ralentissement au contact).
+    const targetShare = Math.min(overlap, (capOnB || capOnA) * dt);
+    if (capOnB > 0) { b.x += dir * targetShare; a.x -= dir * (overlap - targetShare); }
+    else { a.x -= dir * targetShare; b.x += dir * (overlap - targetShare); }
+  } else {
+    // Aucune approche : séparation graduelle, le plus léger recule plus.
+    const wa = ELEMENTS[a.element]?.physics.weightKg || 1;
+    const wb = ELEMENTS[b.element]?.physics.weightKg || 1;
+    const total = Math.min(overlap, 240 * dt);
+    a.x -= dir * total * (wb / (wa + wb));
+    b.x += dir * total * (wa / (wa + wb));
+  }
+  // Plafonner aussi la vx du pousseur vers la cible (sinon elle reste
+  // affichée à pleine course et le pas suivant re-laboure) : vitesse de
+  // la cible + plafond de poussée + marge d'accélération d'un pas.
+  if (capOnB > 0) {
+    const capVx = Math.max(0, b.vx * dir + capOnB + 40);
+    if (aToward > capVx) a.vx = dir * capVx;
+  }
+  if (capOnA > 0) {
+    const capVx = Math.max(0, -a.vx * dir + capOnA + 40);
+    if (bToward > capVx) b.vx = -dir * capVx;
   }
 }
 function startSuddenDeath() {
   game.suddenDeath = true; game.matchOver = false; game.timer = 30;
-  game.projectiles = []; game.effects = [];
+  game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = [];
   game.fighters.forEach((f, i) => {
     f.dead = false; f.stocks = 1; f.percent = 150;
     f.x = i === 0 ? -190 : 190; f.y = -2; f.vx = 0; f.vy = 0;
     f.facing = i === 0 ? 1 : -1; f.invuln = 1; f.hitstun = 0; f.stun = 0; f.frozen = 0;
     f.burn = 0; f.slow = 0; f.attack = null; f.inputBuffer = {}; f.crouching = false; f.crouchAmount = 0;
+    f.wet = 0; f.wetBy = null; f.marked = 0; f.markedBy = null; f.grapple = null;
     f.dropThrough = 0; f._dropPlatform = null; f._dropFastFallLatch = false; f._dropJumpGrace = 0;
   });
   announce('MORT SUBITE', 1000);
@@ -2181,6 +3896,7 @@ function resolveMatchOver() {
 function entityMoveKind(ent, isProjectile) {
   if (isProjectile) return ent.element === 'foudre' ? 'lightning' : 'projectile';
   if (ent.type === 'beam') return 'wave';
+  if (ent.type === 'cone' || ent.type === 'phenix') return 'zone';
   if (ent.type === 'wave' && ent.element === 'air') return 'tornado'; // Tornade horizontale
   if (ent.type === 'blizzard') return 'zone';
   return ent.type; // wave, trap, pillar, zone, tornado, explosion
@@ -2192,6 +3908,11 @@ function entityBox(ent, isProjectile) {
   if (ent.type === 'wave') { // étendue visuelle exacte (D7)
     return { x: ent.facing > 0 ? ent.x - ent.w * 0.55 : ent.x - ent.w * 0.5,
       y: ent.y - ent.h, w: ent.w * 1.05, h: ent.h };
+  }
+  if (ent.type === 'cone') { // cône devant le lanceur (Souffle du dragon)
+    const halfH = 30 + (ent.range || 200) * 0.36;
+    return { x: ent.facing > 0 ? ent.x : ent.x - (ent.range || 200),
+      y: ent.y - halfH, w: ent.range || 200, h: halfH * 2 };
   }
   if (ent.type === 'beam') { // centré sur y (torse), rectangle dessiné
     return { x: ent.facing > 0 ? ent.x : ent.x - ent.w, y: ent.y - ent.h / 2, w: ent.w, h: ent.h };
@@ -2317,7 +4038,7 @@ function resolveInteractions() {
       if (!tryInteraction(a, b, true, true)) tryInteraction(b, a, true, true);
     }
   }
-  const ents = game.effects.filter(e => !e.inert && e.type !== 'spawner' && e.type !== 'strikes');
+  const ents = game.effects.filter(e => !e.inert && e.type !== 'spawner' && e.type !== 'strikes' && e.type !== 'rupture' && e.type !== 'reseau-orage');
   for (const p of projs) {
     for (const e of ents) {
       if (p.owner === e.owner || p.life <= 0) continue;
@@ -2358,7 +4079,8 @@ function resolveGenericClash() {
     }
   }
   const ents = game.effects.filter(e => !e.inert && !e.trap
-    && e.type !== 'spawner' && e.type !== 'strikes' && e.life > 0);
+    && e.type !== 'spawner' && e.type !== 'strikes' && e.type !== 'rupture'
+    && e.type !== 'reseau-orage' && e.life > 0);
   for (const p of projs) {
     if (p.life <= 0 || p._interactionDone) continue;
     for (const e of ents) {
@@ -2375,10 +4097,42 @@ function resolveGenericClash() {
   }
   game.projectiles = game.projectiles.filter(p => p.life > 0);
 }
+// Éclat de grêle : à l'impact final (sol après le dernier rebond ou
+// contact adversaire), le projectile se brise en fragments
+// ralentissants posés au point d'impact (objet armé en différé :
+// ils punissent la retombée, ne doublent pas la touche directe).
+function spawnShardBurst(p, y) {
+  const spec = p.def?.shardBurst;
+  if (!spec || p._shardDone) return;
+  p._shardDone = true;
+  const owner = game.fighters[p.owner];
+  if (!owner) return;
+  spawnObject(owner, { x: p.x, y: y ?? (p.y + (spec.h || 44) / 2), ...spec });
+  particles.burst(p.x, (y ?? p.y), p.color, 18, 340);
+  playAt('hit', p.x);
+}
 function updateEntities(dt) {
   resolveInteractions();
   for (const p of game.projectiles) {
     p.age += dt; p.vy += (p.gravity || 0) * dt;
+    // Étincelle traqueuse : poursuite limitée (virage borné en
+    // rad/s pendant def.homing.duration, vitesse constante : virage
+    // total max ~58°, aucun retournement, saut/esquive la font rater).
+    if (p.def?.homing && p.age <= (p.def.homing.duration ?? 0.6)) {
+      const target = game.fighters[1 - p.owner];
+      const speed = Math.hypot(p.vx, p.vy);
+      if (target && !target.dead && speed > 0) {
+        const cur = Math.atan2(p.vy, p.vx);
+        const want = Math.atan2((target.y - 46) - p.y, target.x - p.x);
+        let diff = (want - cur) % (Math.PI * 2);
+        if (diff > Math.PI) diff -= Math.PI * 2;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        const turn = clamp(diff, -(p.def.homing.turnRate ?? 1.7) * dt,
+          (p.def.homing.turnRate ?? 1.7) * dt);
+        p.vx = Math.cos(cur + turn) * speed;
+        p.vy = Math.sin(cur + turn) * speed;
+      }
+    }
     const prevBottom = p.y + p.radius;
     const prevX = p.x, prevY = p.y;
     p.x += p.vx * dt; p.y += p.vy * dt;
@@ -2399,7 +4153,31 @@ function updateEntities(dt) {
         // plateformes fines (sinon 0 touché sous une fine), pas la principale.
         if (p.ult && !plat.main) continue;
         if (p.x >= plat.x && p.x <= plat.x + plat.w
-            && prevBottom <= plat.y + 2 && p.y + p.radius >= plat.y) { p.life = 0; break; }
+            && prevBottom <= plat.y + 2 && p.y + p.radius >= plat.y) {
+          // Éclat de grêle : rebond au sol borné (groundBounce), la
+          // vie est prolongée le temps du second arc ; au-delà, brisure.
+          if (p.bouncesLeft > 0 && p.def?.groundBounce && !p.hitDone) {
+            p.bouncesLeft--;
+            p.y = plat.y - p.radius - 1;
+            p.vy = -Math.max(p.def.groundBounce.minVy ?? 300,
+              Math.abs(p.vy) * (p.def.groundBounce.vyMul ?? 0.58));
+            p.vx *= p.def.groundBounce.vxMul ?? 0.82;
+            p.life = Math.max(p.life, 0.75);
+            particles.burst(p.x, plat.y - 4, p.color, 14, 300);
+            playAt('hit', p.x);
+            break;
+          }
+          spawnShardBurst(p, plat.y - ((p.def?.shardBurst?.h || 44) / 2));
+          p.life = 0;
+          // Rocher lancé : au sol sans toucher, devient marche/objet.
+          if (p.def?.onGroundObject && !p.hitDone) {
+            const own = game.fighters[p.owner];
+            if (own) spawnObject(own, { x: p.x,
+              y: plat.y - ((p.def.onGroundObject.h || 36) / 2),
+              ...p.def.onGroundObject });
+          }
+          break;
+        }
       }
     }
     const foe = game.fighters[1 - p.owner], owner = game.fighters[p.owner];
@@ -2413,10 +4191,27 @@ function updateEntities(dt) {
     if (!p.hitDone && p.life > 0 && overlap(swept, hurtbox(foe))) {
       queueHit(owner, foe, { damage: entDamage(p, p.def.damage), knockback: p.def.knockback, angle: p.def.angle,
         dir: Math.sign(p.vx) || owner.facing, burn: p.def.burn, slow: p.def.slow, stun: p.def.stun,
-        freezeGauge: p.def.freezeGauge,
+        push: p.def.push, pull: p.def.pull, pullDecay: p.def.pullDecay,
+        freezeGauge: p.def.freezeGauge, prisonFreeze: p.def.prisonFreeze,
+        ...hitStatusFields(p.def),
         move: p.def.name || 'projectile', ult: !!p.ult, ultUid: p.ultUid, elemental: true, moveKind: 'projectile' },
         { source: p, onResult: (result) => {
-          if (result === 'hit' || result === 'shield' || result === 'armor') { p.hitDone = true; p.life = 0; }
+          if (result === 'hit' || result === 'shield' || result === 'armor') {
+            p.hitDone = true; p.life = 0;
+            spawnShardBurst(p); // grêle : fragments à l'impact final
+            // Boule ardente : elle explose au contact (visuel seul, la
+            // touche est déjà appliquée par le projectile).
+            if (p.def?.explodeVisual) {
+              game.effects.push({ owner: p.owner, element: p.element, color: p.color,
+                color2: p.color2, glow: p.glow, def: p.def, type: 'explosion',
+                x: p.x, y: p.y, radius: p.def.explodeVisual,
+                h: p.def.explodeVisual * 1.6, life: 0.26, age: 0, hitOnce: true,
+                hitDone: true, facing: Math.sign(p.vx) || 1,
+                damageMul: 1, damageBonus: 0 });
+              particles.burst(p.x, p.y, p.color, 18, 360);
+              playAt('explosion', p.x);
+            }
+          }
           if (result === 'dodged') p.hitDone = true; // traversé en i-frames : ne touche plus cette cible
         } });
     }
@@ -2453,7 +4248,69 @@ function updateEntities(dt) {
         }
       }
     }
-    if (e.type === 'spawner') {
+    if (e.type === 'reseau-orage') {
+      // Réseau d'orage : télégraphie (lignes suivent lanceur, balise
+      // et adversaire en temps réel), puis décharge unique suivant la
+      // balise si elle est encore là. Contre-jeu : bouclier/esquive
+      // au moment de la décharge (applyHit), sortir de portée,
+      // détruire la balise (dégâts réduits), interrompre le lanceur
+      // pendant la télégraphie (hitstun = réseau coupé).
+      const balise = owner ? baliseOf(owner) : null;
+      if (owner && foe) {
+        e.x = owner.x; e.y = owner.y - 54;
+        e.points = reseauPoints(owner, foe, balise);
+      }
+      if (!e.discharged) {
+        e.telegraphT -= dt;
+        if (!owner || owner.dead || owner.hitstun > 0) {
+          e.life = 0; // interrompu pendant la télégraphie
+        } else if (e.telegraphT <= 0) {
+          e.discharged = true; e.telegraph = false;
+          const dist = Math.hypot(foe.x - owner.x, (foe.y - 46) - (owner.y - 54));
+          if (!foe.dead && dist <= (def.range ?? 780)) {
+            queueHit(owner, foe, {
+              damage: balise ? (def.baliseDamage ?? 27) : def.damage,
+              knockback: balise ? (def.baliseKnockback ?? 575) : def.knockback,
+              angle: def.angle, dir: foe.x >= owner.x ? 1 : -1,
+              stun: def.stun, move: def.name || "Réseau d'orage",
+              ult: true, ultUid: e.ultUid, elemental: true, moveKind: 'zone',
+            }, { source: e });
+            particles.burst(foe.x, foe.y - 52, e.color, 34, 480);
+            playAt('zap', foe.x); playAt('heavy', foe.x);
+            game.shake = Math.max(game.shake, 9);
+          } else {
+            playAt('zap', owner.x); // hors de portée : réseau à vide
+          }
+        }
+      }
+    } else if (e.type === 'rupture') {
+      // Plaques en séquence de gauche à droite : pilier qui projette
+      // en hauteur (hitOnce, riseTime, plafond d'ultime via ultUid)
+      // + plaque plateforme temporaire au sommet, qui retombe à
+      // l'expiration. Le lanceur n'est pas touché par ses plaques.
+      e.tick -= dt;
+      if (e.tick <= 0 && e.spawned < e.count) {
+        e.tick = e.interval;
+        const i = e.spawned++;
+        const px = e.x + (i - (e.count - 1) / 2) * (def.spacing || 155);
+        game.effects.push({ owner: e.owner, element: e.element, color: e.color,
+          color2: e.color2, glow: e.glow, def, type: 'pillar',
+          x: px, y: e.y, w: def.plaqueW || 112, h: def.plaqueH || 150,
+          life: def.plaqueLife || 0.55, hitOnce: true, age: 0, hitDone: false,
+          riseTime: def.riseTime ?? 0.14,
+          damage: def.damage, knockback: def.knockback, angle: def.angle,
+          damageMul: 1, damageBonus: 0, ult: true, ultUid: e.ultUid });
+        if (owner && !owner.dead) {
+          spawnObject(owner, { type: 'plaque-rupture', name: def.name,
+            x: px, y: e.y - (def.plaqueH || 150) + 11,
+            w: def.plaqueW || 112, h: 22, duration: 0.95, platform: true,
+            maxPerType: 6, maxPerOwner: 12 });
+        }
+        particles.burst(px, e.y - 6, e.color, 18, 360);
+        playAt('heavy', px);
+        game.shake = Math.max(game.shake, 6);
+      }
+    } else if (e.type === 'spawner') {
       e.tick -= dt;
       if (e.tick <= 0 && e.spawned < e.count) {
         e.tick = e.interval; e.spawned++;
@@ -2472,9 +4329,117 @@ function updateEntities(dt) {
           damage: def.damage, knockback: def.knockback, angle: def.angle, damageMul: 1, damageBonus: 0, ult: true, ultUid: e.ultUid });
         playAt('zap', foe.x); // impact de foudre sur la cible
       }
+    } else if (e.type === 'cone') {
+      // Souffle du dragon : cône maintenu ancré au lanceur. Tics faibles
+      // qui retiennent, souffle final éjectant à l'extinction si la cible
+      // est encore dedans. Lanceur touché/mort = cône coupé, pas de final.
+      if (owner.dead || owner.hitstun > 0 || owner.attack?.def !== def) {
+        e.life = 0;
+      } else {
+        e.x = owner.x + e.facing * 14; e.y = owner.y - 58;
+        const dx = (foe.x - e.x) * e.facing;
+        const dy = (foe.y - 46) - e.y;
+        const inside = !foe.dead && dx >= -12 && dx <= e.range
+          && Math.abs(dy) <= 30 + Math.max(0, dx) * 0.36;
+        e.tick -= dt;
+        if (inside && e.tick <= 0 && e.life > 0) {
+          e.tick = def.tickInterval || 0.12;
+          queueHit(owner, foe, { damage: entDamage(e, def.damage),
+            knockback: def.knockback, angle: def.angle, dir: e.facing,
+            burn: def.burn, move: def.name || 'Souffle du dragon',
+            elemental: true, moveKind: 'zone' }, { source: e });
+        }
+        if (e.life <= 0 && inside && !e._finalDone) {
+          e._finalDone = true;
+          queueHit(owner, foe, { damage: entDamage(e, def.finalDamage ?? def.damage),
+            knockback: def.finalKnockback ?? def.knockback,
+            angle: def.finalAngle ?? def.angle, dir: e.facing,
+            burn: def.burn, move: def.name || 'Souffle du dragon',
+            elemental: true, moveKind: 'zone' }, { source: e });
+          particles.burst(e.x + e.facing * e.range * 0.6, e.y, e.color, 24, 420);
+          playAt('explosion', e.x + e.facing * e.range * 0.5);
+        }
+      }
+    } else if (e.type === 'phenix') {
+      // Phénix : le lanceur voyage avec la comète (vitesse imposée),
+      // touche une fois en traversant, explosion en éventail à l'arrivée.
+      // Lanceur touché en route : explosion immédiate sur place.
+      e.x += e.vx * dt; e.y += e.vy * dt;
+      const interrupted = owner.hitstun > 0;
+      if (interrupted) { e.endX = e.x; e.endY = e.y; }
+      const arrived = e.life <= 0 || interrupted;
+      if (!owner.dead && !arrived) {
+        owner.vx = e.vx; owner.vy = e.vy; owner.onGround = false;
+        owner.facing = e.vx >= 0 ? 1 : -1;
+      }
+      if (!e._cometHit && !e._queued
+          && ellipseHitsFighter(e.x, e.y, e.radius, e.radius * 0.82, foe)) {
+        e._queued = true;
+        queueHit(owner, foe, { damage: entDamage(e, def.damage),
+          knockback: def.knockback, angle: def.angle,
+          dir: e.vx >= 0 ? 1 : -1, burn: def.burn,
+          move: def.name || 'Phénix', ult: true, ultUid: e.ultUid,
+          elemental: true, moveKind: 'zone' },
+          { source: e, onResult: (result) => {
+            e._queued = false;
+            if (result === 'hit' || result === 'shield' || result === 'armor'
+              || result === 'dodged') e._cometHit = true;
+          } });
+      }
+      if (arrived) {
+        e.life = 0;
+        if (!owner.dead) {
+          game.effects.push({ owner: e.owner, element: e.element, color: e.color,
+            color2: e.color2, glow: e.glow,
+            def: { ...def, damage: def.explosionDamage,
+              knockback: def.explosionKnockback, angle: def.explosionAngle },
+            type: 'explosion', x: e.endX, y: e.endY,
+            radius: def.explosionRadius, h: def.explosionRadius * 1.45,
+            life: 0.34, age: 0, hitOnce: true, hitDone: false, facing: e.facing,
+            damage: def.explosionDamage, knockback: def.explosionKnockback,
+            angle: def.explosionAngle, ult: true, ultUid: e.ultUid,
+            damageMul: 1, damageBonus: 0, fan: true });
+          // Recul propre du phénix : petit rebond arrière/haut, punissable.
+          if (!interrupted) {
+            owner.vx = -e.vx * 0.22; owner.vy = Math.min(owner.vy, -280);
+            owner.onGround = false;
+          }
+          particles.burst(e.endX, e.endY, e.color, 38, 540);
+          playAt('explosion', e.endX);
+          game.shake = Math.max(game.shake, 9);
+        }
+      }
     } else if (e.type === 'wave' || e.type === 'beam') {
       e.x += (e.vx || 0) * dt;
       e.tick -= dt;
+      // Glacier : surfaces gelées laissées derrière la vague et
+      // cristaux surgissant sur son trajet (piliers brefs qui
+      // projettent en hauteur, jauge réduite par cristal, plafond
+      // d'ultime commun via ultUid).
+      if (def.surfaceTrail && owner && !owner.dead) {
+        e._surfT = (e._surfT ?? 0) - dt;
+        if (e._surfT <= 0) {
+          e._surfT = def.surfaceTrail.interval ?? 0.2;
+          spawnSurface(owner, { x: e.x, y: e.y, ...def.surfaceTrail });
+        }
+      }
+      if (def.crystalInterval && e.life > 0) {
+        e._crystalT = (e._crystalT ?? def.crystalInterval) - dt;
+        if (e._crystalT <= 0) {
+          e._crystalT = def.crystalInterval;
+          game.effects.push({ owner: e.owner, element: e.element, color: e.color,
+            color2: e.color2, glow: e.glow,
+            def: { ...def, freezeGauge: 8, slow: { factor: 0.5, duration: 1.2 } },
+            type: 'pillar', x: e.x, y: e.y, w: 58, h: 132,
+            life: 0.5, hitOnce: true, age: 0, hitDone: false,
+            riseTime: 0.12, damage: def.crystalDamage ?? 6,
+            knockback: def.crystalKnockback ?? 430,
+            angle: def.crystalAngle ?? 72,
+            damageMul: 1, damageBonus: 0, ult: !!e.ult, ultUid: e.ultUid });
+          particles.burst(e.x, e.y - 8, e.color, 16, 340);
+          playAt('heavy', e.x);
+        }
+      }
       const box = entityBox(e, false);
       // D12 : le mur de glace arrête la vague adverse.
       const wall = game.effects.find(w => w.iceWall && w.life > 0 && w.owner !== e.owner
@@ -2486,7 +4451,7 @@ function updateEntities(dt) {
         if (e.ult || def.carry) {
           if (!e.hitDone && !e._queued) {
             e._queued = true;
-            queueHit(owner, foe, { damage: entDamage(e, def.damage), knockback: def.knockback, angle: def.angle, dir: e.facing, freezeGauge: def.freezeGauge, move: def.name || 'vague', ult: !!e.ult, ultUid: e.ultUid, elemental: true, moveKind: 'wave' },
+            queueHit(owner, foe, { damage: entDamage(e, def.damage), knockback: def.knockback, angle: def.angle, dir: e.facing, push: def.push, pull: def.pull, pullDecay: def.pullDecay, slow: def.slow, freezeGauge: def.freezeGauge, ...hitStatusFields(def), move: def.name || 'vague', ult: !!e.ult, ultUid: e.ultUid, elemental: true, moveKind: 'wave' },
               { source: e, onResult: (result) => {
                 e._queued = false;
                 if (result === 'hit' || result === 'shield' || result === 'armor') e.hitDone = true;
@@ -2494,7 +4459,7 @@ function updateEntities(dt) {
                 if (result === 'dodged') e.hitDone = true; // D11 lingering
               } });
           }
-          if (e._carryHit && canAffect(foe)) foe.vx += e.facing * (def.pushForce || 300) * dt * 3;
+          if (e._carryHit && !e._finalDone && canAffect(foe)) foe.vx += e.facing * (def.pushForce || 300) * dt * 3;
         } else if (e.tick <= 0) {
           e.tick = def.tickInterval || 0.14;
           queueHit(owner, foe, { damage: entDamage(e, def.damage), knockback: 60, angle: 12, dir: e.facing, pushOnly: true, move: def.name || 'jet', elemental: true, moveKind: 'wave' },
@@ -2506,8 +4471,36 @@ function updateEntities(dt) {
             } });
         }
       }
+        // Raz-de-marée : emporté puis projeté en fin de vague. La
+        // projection part après finalAfter si la cible portée est
+        // encore proche de la vague (échappée au loin = pas de final,
+        // bouclier/esquive tranchés par applyHit comme un coup).
+        if (def.finalEject && e._carryHit && !e._finalDone
+            && e.age >= (def.finalAfter ?? 1)) {
+          if (Math.abs(foe.x - e.x) <= (def.finalRadius || 320)) {
+            e._finalDone = true;
+            queueHit(owner, foe, { damage: entDamage(e, def.finalDamage ?? def.damage),
+              knockback: def.finalKnockback ?? def.knockback,
+              angle: def.finalAngle ?? def.angle, dir: e.facing,
+              ...hitStatusFields(def), move: def.name || 'vague',
+              ult: !!e.ult, ultUid: e.ultUid, elemental: true,
+              moveKind: 'wave' }, { source: e });
+            particles.burst(e.x, e.y - e.h * 0.6, e.color, 30, 480);
+            playAt('explosion', e.x);
+          } else if (e.age >= (def.finalAfter ?? 1) + 0.35) {
+            e._finalDone = true; // cible échappée : pas de projection
+          }
+        }
     } else if (e.ultZone) {
       e.tick -= dt;
+      // Ouragan mobile : avance bornée dans l'arène, orientable
+      // légèrement à l'axe du lanceur (steer), sans retournement sec.
+      if (def.pattern === 'ouragan') {
+        const steer = clamp(owner?._axisX || 0, -1, 1) * (def.steer || 0);
+        const targetVx = e.facing * (def.speed || 235) + steer;
+        e.vx += clamp(targetVx - (e.vx || 0), -420 * dt, 420 * dt);
+        e.x = clamp(e.x + e.vx * dt, -760, 760);
+      }
       const dx = foe.x - e.x;
       // Ellipse visuelle exacte, plus de +60 px (D7).
       const inside = ellipseHitsFighter(e.x, e.y, e.radius, (e.h ?? e.radius * 2) / 2, foe);
@@ -2516,16 +4509,24 @@ function updateEntities(dt) {
         // aspiration sur invulnérable/esquive/bouclier.
         const pull = def.pullForce ?? 500;
         if (pull > 0 && canAffect(foe)) { foe.vx += -Math.sign(dx) * pull * dt; foe.vy -= 260 * dt; }
+        // Ouragan : soulève (liftForce) et transporte latéralement à
+        // la vitesse du cyclone, mêmes gardes D10.
+        if (def.liftForce && canAffect(foe)) {
+          foe.vy -= def.liftForce * dt;
+          foe.vx += ((e.vx || 0) - foe.vx) * Math.min(1, 5 * dt);
+          foe.onGround = false;
+        }
         if (e.tick <= 0) {
           e.tick = def.tickInterval || 0.28;
           queueHit(owner, foe, { damage: entDamage(e, def.damage), knockback: 90, angle: 70, dir: Math.sign(dx) || 1,
             slow: def.slow, freeze: e.life < 0.4 ? def.freeze : null, freezeGauge: def.freezeGauge,
+            ...hitStatusFields(def),
             move: def.name || 'ultime', ult: true, ultUid: e.ultUid, elemental: true, moveKind: 'zone' },
             { source: e });
         }
       }
       if (e.life <= 0 && def.finalEject && inside) {
-        queueHit(owner, foe, { damage: 6, knockback: def.knockback, angle: def.angle, dir: Math.sign(dx) || owner.facing, freezeGauge: def.freezeGauge, move: def.name || 'ultime', ult: true, ultUid: e.ultUid, elemental: true, moveKind: 'zone' },
+        queueHit(owner, foe, { damage: def.finalDamage ?? 6, knockback: def.finalKnockback ?? def.knockback, angle: def.finalAngle ?? def.angle, dir: def.pattern === 'ouragan' ? (Math.sign(e.vx) || owner.facing) : (Math.sign(dx) || owner.facing), freezeGauge: def.freezeGauge, move: def.name || 'ultime', ult: true, ultUid: e.ultUid, elemental: true, moveKind: 'zone' },
           { source: e });
       }
     } else if (e.trap) {
@@ -2537,7 +4538,8 @@ function updateEntities(dt) {
         if (!e.hitDone && !e._queued && !e.noDamage && (def.damage ?? 0) > 0) {
           e._queued = true;
           queueHit(owner, foe, { damage: entDamage(e, def.damage), knockback: def.knockback,
-            angle: def.angle, dir: foe.x >= e.x ? 1 : -1, slow: def.slow, freezeGauge: def.freezeGauge, move: def.name || 'piège', elemental: true, moveKind: 'trap' },
+            angle: def.angle, dir: foe.x >= e.x ? 1 : -1, slow: def.slow, freezeGauge: def.freezeGauge,
+            ...hitStatusFields(def), move: def.name || 'piège', elemental: true, moveKind: 'trap' },
             { source: e, onResult: (result) => {
               e._queued = false;
               if (result === 'hit' || result === 'shield' || result === 'armor' || result === 'dodged') e.hitDone = true;
@@ -2558,7 +4560,8 @@ function updateEntities(dt) {
         e._queued = true;
         queueHit(owner, foe, { damage: entDamage(e, e.damage ?? def.damage), knockback: e.knockback ?? def.knockback,
           angle: e.angle ?? def.angle, dir, burn: e.burnOnHit || def.burn, slow: def.slow, stun: def.stun, push: def.push,
-          freezeGauge: def.freezeGauge,
+          pull: def.pull, pullDecay: def.pullDecay,
+          freezeGauge: def.freezeGauge, ...hitStatusFields(def),
           move: def.name || e.type, ult: !!e.ult, ultUid: e.ultUid, elemental: true, moveKind: entityMoveKind(e, false) },
           { source: e, onResult: (result) => {
             e._queued = false;
@@ -2578,6 +4581,10 @@ function updateEntities(dt) {
     }
   }
   game.effects = game.effects.filter(e => e.life > 0);
+  // Primitives vague 1, toujours avant resolvePendingHits (collecte D4).
+  updateObjects(dt);
+  updateSurfaces(dt);
+  resolveDeflect();
 }
 
 // HUD : références DOM cachées une fois, écritures seulement si la valeur
@@ -2648,7 +4655,7 @@ let frameDt = STEP; // delta réel de la frame, pour les lissages indépendants 
 const prevPos = new Map();
 function snapshotPositions() {
   prevPos.clear(); // les entités mortes ne s'accumulent pas dans la map
-  for (const e of [...game.fighters, ...game.projectiles, ...game.effects]) {
+  for (const e of [...game.fighters, ...game.projectiles, ...game.effects, ...(game.objects || [])]) {
     if (Number.isFinite(e.x) && Number.isFinite(e.y)) prevPos.set(e, { x: e.x, y: e.y });
   }
 }
@@ -2818,6 +4825,145 @@ function drawFade() {
   ctx.fillStyle = `rgba(7,11,22,${(0.55 * fadeT / FADE_TIME).toFixed(3)})`;
   ctx.fillRect(0, 0, W, H);
 }
+// Géométries exactes de l'overlay d'entraînement, calculées par les
+// mêmes fonctions que le moteur (hurtbox, meleeBoxGeometry, entityBox,
+// zoneRadii, objectBox/objectTriggerBox) : ce qui est dessiné est ce
+// qui touche, au pixel. Chaque entrée : { category: 'hurt'|'hit'|
+// 'entities', kind, phase, label, damage, owner, shape, ... } avec
+// shape 'rect' (x,y,w,h), 'ellipse' (cx,cy,rx,ry + bbox x,y,w,h) ou
+// 'polygon' (points + bbox). dispFighters : positions interpolées
+// d'affichage, les boîtes suivent le stickman dessiné (offset appliqué
+// aux boîtes moteur, dimensions inchangées). Exporté via __stick pour
+// les tests d'alignement pixel.
+function trainingBoxes(dispFighters = game.fighters) {
+  const out = [];
+  const rect = (e, b, dx = 0, dy = 0) => out.push({
+    ...e, shape: 'rect', x: b.x + dx, y: b.y + dy, w: b.w, h: b.h });
+  const ellipse = (e, cx, cy, rx, ry, dx = 0, dy = 0) => out.push({
+    ...e, shape: 'ellipse', cx: cx + dx, cy: cy + dy, rx, ry,
+    x: cx + dx - rx, y: cy + dy - ry, w: rx * 2, h: ry * 2 });
+  game.fighters.forEach((f, i) => {
+    if (f.dead) return;
+    const disp = dispFighters[i] || f;
+    const dx = disp.x - f.x, dy = disp.y - f.y;
+    rect({ category: 'hurt', kind: 'hurtbox', phase: 'hurt',
+      label: 'J' + (i + 1) + ' hurtbox', damage: null, owner: i },
+      hurtbox(f), dx, dy);
+    const geo = meleeBoxGeometry(f);
+    if (geo) {
+      rect({ category: 'hit', kind: f.attack.kind === 'grab' ? 'grab' : 'melee',
+        phase: attackPhaseOf(f),
+        label: f.attack.def.name || f.attack.key || 'coup',
+        damage: f.attack.def.damage ?? null, owner: i }, geo, dx, dy);
+    }
+    const deflect = deflectActive(f);
+    if (deflect) {
+      const hb = hurtbox(f), r = deflect.radius ?? 38;
+      rect({ category: 'hit', kind: 'deflect', phase: 'active',
+        label: f.attack.def.name || 'Déviation',
+        damage: deflect.pushDamage ?? null, owner: i },
+        { x: hb.x - r, y: hb.y - r, w: hb.w + r * 2, h: hb.h + r * 2 }, dx, dy);
+    }
+  });
+  for (const p of game.projectiles) {
+    if (p.life <= 0) continue;
+    const disp = displayEntity(p);
+    // Forme moteur : rectangle balayé (swept), pas le cercle visuel.
+    rect({ category: 'entities', kind: 'projectile', phase: 'active',
+      label: p.def?.name || 'Projectile',
+      damage: entDamage(p, p.def?.damage ?? 0), owner: p.owner },
+      p._swept || entityBox(p, true), disp.x - p.x, disp.y - p.y);
+  }
+  for (const e of game.effects) {
+    if (e.life <= 0) continue;
+    const disp = displayEntity(e);
+    const dx = disp.x - e.x, dy = disp.y - e.y;
+    const def = e.def || {};
+    const base = { category: 'entities', owner: e.owner,
+      label: def.name || e.type, damage: entDamage(e, e.damage ?? def.damage ?? 0) };
+    if (e.inert) {
+      // Mur de glace : solide/plateforme, boîte exacte du moteur.
+      if (e.iceWall) rect({ ...base, kind: 'wall', phase: 'plateforme',
+        label: 'Mur de glace', damage: null },
+        { x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h }, dx, dy);
+      continue; // vapeur et autres visuels inertes : aucune boîte
+    }
+    // Générateurs : aucune boîte propre, leurs enfants sont dessinés.
+    if (e.type === 'spawner' || e.type === 'strikes' || e.type === 'rupture') continue;
+    if (e.type === 'reseau-orage') {
+      const owner = game.fighters[e.owner];
+      if (!owner) continue;
+      ellipse({ ...base, kind: 'zone', phase: e.discharged ? 'recovery' : 'startup',
+        damage: baliseOf(owner) ? (def.baliseDamage ?? 27) : (def.damage ?? null) },
+        owner.x, owner.y - 54, def.range ?? 780, def.range ?? 780);
+    } else if (e.type === 'cone') {
+      // Trapèze exact du test moteur : dx -12..range, demi-hauteur
+      // 30 + max(0,dx)·0,36 autour de (e.x, e.y), orienté par facing.
+      const fsign = e.facing || 1, range = e.range || 200;
+      const farHalf = 30 + range * 0.36;
+      const pts = [
+        [e.x - 12 * fsign + dx, e.y - 30 + dy],
+        [e.x + range * fsign + dx, e.y - farHalf + dy],
+        [e.x + range * fsign + dx, e.y + farHalf + dy],
+        [e.x - 12 * fsign + dx, e.y + 30 + dy],
+      ];
+      const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+      out.push({ ...base, kind: 'cone', phase: 'active', shape: 'polygon',
+        points: pts, x: Math.min(...xs), y: Math.min(...ys),
+        w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) });
+    } else if (e.type === 'phenix') {
+      ellipse({ ...base, kind: 'zone', phase: 'active' },
+        e.x, e.y, e.radius, e.radius * 0.82, dx, dy);
+    } else if (e.ultZone) {
+      ellipse({ ...base, kind: 'zone', phase: 'active' },
+        e.x, e.y, e.radius, (e.h ?? e.radius * 2) / 2, dx, dy);
+    } else if (e.trap) {
+      // Test moteur sur les pieds : |x| < w/2 et |y| < 10 au sol.
+      rect({ ...base, kind: 'trap', phase: 'active',
+        damage: e.noDamage ? null : base.damage },
+        { x: e.x - e.w / 2, y: e.y - 10, w: e.w, h: 20 }, dx, dy);
+    } else if (e.type === 'pillar' || e.type === 'wave' || e.type === 'beam') {
+      rect({ ...base, kind: e.type, phase: 'active' }, entityBox(e, false), dx, dy);
+    } else {
+      // Zones/explosions/tornades : ellipse croissante exacte (D7).
+      const { cx, cy, rx, ry } = zoneRadii(e);
+      ellipse({ ...base, kind: 'zone', phase: 'active',
+        ...(e.electrified > 0 ? { label: 'Conduction', damage: 4 } : {}) },
+        cx, cy, rx, ry, dx, dy);
+    }
+  }
+  for (const o of game.objects || []) {
+    if (o.life <= 0) continue;
+    const disp = displayEntity(o);
+    const dx = disp.x - o.x, dy = disp.y - o.y;
+    const body = objectBox(o), trigger = objectTriggerBox(o);
+    const sameBox = body.x === trigger.x && body.y === trigger.y
+      && body.w === trigger.w && body.h === trigger.h;
+    if (o.platform) {
+      rect({ category: 'entities', kind: 'object', phase: 'plateforme',
+        label: o.name || o.type, damage: null, owner: o.owner }, body, dx, dy);
+    } else {
+      // Zone de déclenchement = boîte qui touche ; corps = boîte
+      // destructible/visuelle, dessinée distincte si elle diffère.
+      rect({ category: 'entities', kind: 'object', owner: o.owner,
+        phase: o.age < o.armDelay ? 'startup' : 'active',
+        label: o.name || o.type, damage: o.damage ?? null }, trigger, dx, dy);
+      if (!sameBox) {
+        rect({ category: 'entities', kind: 'object-body', phase: 'objet',
+          label: (o.name || o.type) + ' (corps)', damage: null, owner: o.owner },
+          body, dx, dy);
+      }
+    }
+  }
+  for (const s2 of game.surfaces || []) {
+    if (s2.life <= 0) continue;
+    // Zone moteur : |x - centre| <= w/2, pieds à moins de 8 px de y.
+    rect({ category: 'entities', kind: 'surface', phase: 'surface',
+      label: 'Surface ' + s2.type, damage: null, owner: s2.owner },
+      { x: s2.x - s2.w / 2, y: s2.y - 8, w: s2.w, h: 16 });
+  }
+  return out;
+}
 function drawFight(opts = {}) {
   baseTransform();
   ctx.fillStyle = '#070b16'; ctx.fillRect(0, 0, W, H);
@@ -2842,10 +4988,12 @@ function drawFight(opts = {}) {
   ctx.scale(game.cam.scale, game.cam.scale);
   ctx.translate(-game.cam.x, -game.cam.y);
   drawArena(ctx, game.time);
+  for (const s2 of game.surfaces || []) drawSurface(ctx, displayEntity(s2), game.time);
   for (const e of game.effects) {
     if (e.type === 'spawner' || e.type === 'strikes') continue;
     drawEffect(ctx, { ...displayEntity(e), progress: e.age / Math.max(0.01, e.age + e.life) }, game.time);
   }
+  for (const o of game.objects || []) drawObject(ctx, displayEntity(o), game.time);
   for (const p of game.projectiles) drawProjectile(ctx, displayEntity(p), game.time);
   for (const f of dispFighters) {
     if (f.dead) continue;
@@ -2880,13 +5028,18 @@ function drawFight(opts = {}) {
   }
   particles.draw(ctx);
   if (game.mode === 'training' && game.training.showHitboxes) {
-    const boxes = [
-      ...game.projectiles.map(p => ({ x: p.x - p.radius, y: p.y - p.radius,
-        w: p.radius * 2, h: p.radius * 2, circle: true })),
-      ...game.effects.filter(e => !e.inert && e.type !== 'spawner' && e.type !== 'strikes')
-        .map(e => e.trap ? { x: e.x - e.w / 2, y: e.y - 20, w: e.w, h: 20 } : entityBox(e, false)),
-    ];
-    drawTrainingOverlay(ctx, dispFighters.filter(f => !f.dead), { boxes });
+    // Boîtes moteur exactes + catégories + légende ancrée en haut à
+    // gauche du cadre (coordonnées monde, taille écran constante via
+    // uiScale = 1/zoom caméra).
+    drawTrainingOverlay(ctx, dispFighters.filter(f => !f.dead), {
+      boxes: trainingBoxes(dispFighters),
+      cats: game.training.boxCats,
+      uiScale: 1 / game.cam.scale,
+      legend: { // sous le HUD J1 (coin haut-gauche occupé)
+        x: game.cam.x - (W / 2 - 14) / game.cam.scale,
+        y: game.cam.y - (H / 2 - 158) / game.cam.scale,
+      },
+    });
   }
   drawFade();
 }
@@ -3156,6 +5309,16 @@ function stepper(valueText, onMinus, onPlus) {
 }
 function toggleBtn(isOn, onToggle) {
   const b = mkButton(isOn ? 'Activé' : 'Désactivé', () => onToggle(), 'settings-toggle' + (isOn ? ' on' : ''));
+  // Manette : droite = activé, gauche = désactivé (A bascule toujours).
+  b._navAdjust = (dir) => { if ((dir > 0) !== isOn) onToggle(); };
+  return b;
+}
+// Bouton à deux états libellés (comportement du mannequin) : A bascule,
+// gauche/droite choisit directement l'état.
+function stateBtn(isOn, labelOn, labelOff, onSet) {
+  const b = mkButton(isOn ? labelOn : labelOff,
+    () => onSet(!isOn), 'settings-toggle' + (isOn ? ' on' : ''));
+  b._navAdjust = (dir) => { if ((dir > 0) !== isOn) onSet(dir > 0); };
   return b;
 }
 function ensureInputs() {
@@ -3171,15 +5334,26 @@ function openTraining() {
   list.appendChild(settingsRow('Ton élément', '', elementSelect(t.playerElement, v => { t.playerElement = v; })));
   list.appendChild(settingsRow('Élément du mannequin', '', elementSelect(t.dummyElement, v => { t.dummyElement = v; })));
   list.appendChild(settingsRow('Comportement du mannequin', 'Bouclier = parfait pour tester l’attrapage (E / pavé 5 / LB)',
-    mkButton(t.dummyMode === 'shield' ? 'Bouclier levé' : 'Immobile', () => {
-      t.dummyMode = t.dummyMode === 'shield' ? 'idle' : 'shield'; openTraining();
-    }, 'settings-toggle' + (t.dummyMode === 'shield' ? ' on' : ''))));
+    stateBtn(t.dummyMode === 'shield', 'Bouclier levé', 'Immobile', (on) => {
+      t.dummyMode = on ? 'shield' : 'idle'; openTraining();
+    })));
   const pctStep = stepper(t.percent + ' %',
     () => { t.percent = Math.max(0, t.percent - 10); openTraining(); },
     () => { t.percent = Math.min(300, t.percent + 10); openTraining(); });
   list.appendChild(settingsRow('Pourcentage du mannequin', 'Appliqué au lancement, au reset et après chaque éjection', pctStep));
-  list.appendChild(settingsRow('Hitboxes / hurtboxes', 'Boîtes, vecteurs de vitesse et état en direct',
+  list.appendChild(settingsRow('Hitboxes / hurtboxes', 'Boîtes moteur exactes, phases colorées, légende à l’écran',
     toggleBtn(t.showHitboxes, () => { t.showHitboxes = !t.showHitboxes; openTraining(); })));
+  // Catégories de l'overlay, chacune réglable gauche/droite à la manette.
+  const catRows = [
+    ['hurt', 'Hurtboxes', 'Boîte du corps (verte), accroupi compris'],
+    ['hit', 'Hitboxes de mêlée', 'Startup orange, actif rouge, recovery bleue'],
+    ['entities', 'Entités', 'Projectiles, zones, objets, surfaces'],
+    ['labels', 'Étiquettes', 'Nom du coup, phase et dégâts sur chaque boîte'],
+  ];
+  for (const [cat, label, sub] of catRows) {
+    list.appendChild(settingsRow(label, sub,
+      toggleBtn(t.boxCats[cat], () => { t.boxCats[cat] = !t.boxCats[cat]; openTraining(); })));
+  }
   scr.appendChild(list);
   const actions = mkEl('div', 'panel-actions');
   actions.appendChild(mkButton('Lancer l’entraînement', startTraining, 'primary'));
@@ -3201,11 +5375,15 @@ function startTraining() {
 function resetTraining() {
   if (game.mode !== 'training') return;
   const t = game.training;
-  game.projectiles = []; game.effects = []; particles.clear();
+  game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = [];
+  particles.clear();
   const [a, b] = game.fighters;
+  for (const g of game.fighters) {
+    g.wet = 0; g.wetBy = null; g.marked = 0; g.markedBy = null; g.grapple = null;
+  }
   Object.assign(a, { x: -190, y: -2, vx: 0, vy: 0, percent: 0, dead: false, attack: null, hitstun: 0, grabbedBy: null,
     dropThrough: 0, _dropPlatform: null, _dropFastFallLatch: false, _dropJumpGrace: 0,
-    crouching: false, crouchAmount: 0 });
+    crouching: false, crouchAmount: 0, _dropPending: null });
   Object.assign(b, { x: 190, y: -2, vx: 0, vy: 0, percent: t.percent, dead: false, attack: null,
     hitstun: 0, burn: 0, slow: 0, frozen: 0, stun: 0, grabbedBy: null, shieldHp: 60,
     crouching: false, crouchAmount: 0 });
@@ -3627,32 +5805,64 @@ document.querySelectorAll?.('button').forEach(b =>
 screens.controls.appendChild(mkEl('p', 'hint',
   'Menus à la manette : stick gauche ou croix pour déplacer le focus, A/Croix pour confirmer, '
   + 'B/Rond pour revenir, gauche/droite pour régler les curseurs. '
-  + 'Plateforme fine : appui bas franc seul pour descendre à travers (relâcher puis ré-appuyer pour redescendre). '
+  + 'Plateforme fine : tilt bas maintenu = accroupi, flick bas rapide au stick = descendre à travers ; '
+  + 'clavier/croix : tap bas bref = descendre, bas maintenu = accroupi. Accroupi : éjection reçue -15 %. '
   + 'Attrapage anti-bouclier : E (J1), pavé num. 5 (J2), LB/L1 (manette). '
   + 'F9 : overlay performance. Remappage manettes et zones mortes dans le menu « Manettes ».'));
 // Contrôles du mannequin dans la pause (visibles en entraînement seulement).
 trainingPause = mkEl('div', 'settings-list');
 {
+  // Contrôles du mannequin dans la pause, tous pilotables à la manette :
+  // gauche/droite règle chaque ligne (comportement, %, hitboxes, détail
+  // des catégories), A confirme (Reset, Reprendre…), B reprend le combat.
   const t = game.training;
+  const refresh = () => trainingPause._refresh?.();
   const pctVal = mkEl('span', 'settings-value', '');
-  const modeBtn = mkButton('', () => {
-    t.dummyMode = t.dummyMode === 'shield' ? 'idle' : 'shield';
+  const setMode = (on) => {
+    t.dummyMode = on ? 'shield' : 'idle';
     if (game.fighters[1]) game.fighters[1].shieldHp = 60;
-  }, 'settings-toggle');
-  const hitBtn = mkButton('', () => { t.showHitboxes = !t.showHitboxes; }, 'settings-toggle');
+    refresh();
+  };
+  const modeBtn = mkButton('', () => setMode(t.dummyMode !== 'shield'), 'settings-toggle');
+  modeBtn._navAdjust = (dir) => setMode(dir > 0);
+  const setHit = (on) => { t.showHitboxes = on; refresh(); };
+  const hitBtn = mkButton('', () => setHit(!t.showHitboxes), 'settings-toggle');
+  hitBtn._navAdjust = (dir) => setHit(dir > 0);
   trainingPause.appendChild(settingsRow('Mannequin', '', modeBtn));
+  const stepPct = (dir) => {
+    t.percent = Math.min(300, Math.max(0, t.percent + dir * 10));
+    if (game.fighters[1]) { game.fighters[1].percent = t.percent; updateHud(); }
+    refresh();
+  };
   const pctControl = mkEl('div', 'settings-stepper');
-  pctControl.appendChild(mkButton('−', () => {
-    t.percent = Math.max(0, t.percent - 10);
-    if (game.fighters[1]) { game.fighters[1].percent = t.percent; updateHud(); }
-  }, 'settings-btn'));
+  pctControl.appendChild(mkButton('−', () => stepPct(-1), 'settings-btn'));
   pctControl.appendChild(pctVal);
-  pctControl.appendChild(mkButton('+', () => {
-    t.percent = Math.min(300, t.percent + 10);
-    if (game.fighters[1]) { game.fighters[1].percent = t.percent; updateHud(); }
-  }, 'settings-btn'));
+  pctControl.appendChild(mkButton('+', () => stepPct(1), 'settings-btn'));
+  // Item de navigation unique : gauche/droite = −/+ 10 %.
+  pctControl._navAdjust = (dir) => stepPct(dir);
   trainingPause.appendChild(settingsRow('Pourcentage du mannequin', '', pctControl));
   trainingPause.appendChild(settingsRow('Hitboxes', '', hitBtn));
+  // Détail des catégories en cycle (le réglage fin par catégorie est à
+  // l'écran entraînement) : Tout / Mêlée seule / Entités seules /
+  // Sans étiquettes.
+  const detailPresets = [
+    ['Tout', { hurt: true, hit: true, entities: true, labels: true }],
+    ['Mêlée seule', { hurt: true, hit: true, entities: false, labels: true }],
+    ['Entités seules', { hurt: true, hit: false, entities: true, labels: true }],
+    ['Sans étiquettes', { hurt: true, hit: true, entities: true, labels: false }],
+  ];
+  const detailBtn = mkButton('', () => {}, 'settings-toggle');
+  const cycleDetail = (dir) => {
+    const cur = detailPresets.findIndex(([, cats]) =>
+      Object.keys(cats).every((k) => t.boxCats[k] === cats[k]));
+    const next = detailPresets[(cur + dir + detailPresets.length) % detailPresets.length];
+    t.boxCats = { ...next[1] };
+    refresh();
+  };
+  detailBtn._navActivate = () => { unlockAudio(); detailBtn.blur?.(); cycleDetail(1); };
+  detailBtn.addEventListener('click', detailBtn._navActivate);
+  detailBtn._navAdjust = (dir) => cycleDetail(dir);
+  trainingPause.appendChild(settingsRow('Détail des boîtes', '', detailBtn));
   const acts = mkEl('div', 'panel-actions');
   acts.appendChild(mkButton('Reset positions et %', () => { resetTraining(); show('fight'); }));
   trainingPause.appendChild(acts);
@@ -3662,6 +5872,10 @@ trainingPause = mkEl('div', 'settings-list');
     modeBtn.className = 'settings-toggle' + (t.dummyMode === 'shield' ? ' on' : '');
     hitBtn.textContent = t.showHitboxes ? 'Activé' : 'Désactivé';
     hitBtn.className = 'settings-toggle' + (t.showHitboxes ? ' on' : '');
+    const preset = detailPresets.find(([, cats]) =>
+      Object.keys(cats).every((k) => t.boxCats[k] === cats[k]));
+    detailBtn.textContent = preset ? preset[0] : 'Personnalisé';
+    detailBtn.className = 'settings-toggle on';
   };
   screens.pause.appendChild(trainingPause);
 }
@@ -3716,7 +5930,10 @@ window.__stick = {
   BLAST, KNOCKBACK_MUL, CROUCH, offscreenIndicator, applyHit,
   getRenderScale: () => ({ x: renderScaleX, y: renderScaleY }),
   openTraining, startTraining, resetTraining, openSettings, openStats,
-  entityBox, meleeBoxOf, clashPowerOf, meleeClashPower, hurtbox, CHARGE,
+  entityBox, meleeBoxOf, meleeBoxGeometry, attackPhaseOf, trainingBoxes,
+  clashPowerOf, meleeClashPower, hurtbox, CHARGE, DROP, JOSTLE,
+  spawnObject, triggerObject, spawnSurface, surfaceEffectFor,
+  startGrapple, releaseGrapple, isWet, isMarked, deflectActive,
   openGamepads, openTournamentSetup, startTournament, advanceTournament,
   currentTournamentMatch, saveSettings,
   navFocus: () => (navEl ? {

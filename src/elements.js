@@ -30,6 +30,55 @@
 //   fonction propre à l'identité de l'élément, recharge plus longue ;
 //   son startup court après la relâche (la charge est le télégraphe).
 //   Tap ou relâche avant le seuil = spécial neutre de base, timing intact.
+// - Kit Eau (vague 2, docs/MOVESET_WEZ.md) : pull/pullDecay (fouet),
+//   objet voyageur vxByFacing (contre-courant), multi-hit éventail,
+//   diveVel + splash onLandObject (marteau), projectile courbe + wet
+//   (goutte), kind 'object' pullForce/fuse + chargeScaleObject
+//   (trombe), dash carryPush + waveAmp (surf), kind 'grapple'
+//   pullSelf + reelSpeed + fallbackImpulse (lasso), kind 'surface'
+//   eau applyWet (marelle), ult pattern 'tsunami' direction choisie
+//   au startup + finalEject (raz-de-marée).
+// - Kit Feu (vague 2, docs/MOVESET_WEZ.md) : champs moteur dédiés lus
+//   dans game.js — lights.airBack (talonnade), diveVel (plongeon),
+//   bounceOnHit + onLandObject (météore), spawnObject (traînée de
+//   braises), kind 'cone' + rooted (Souffle du dragon, portée/durée
+//   selon la charge), dash + endExplosion (Bélier), recovery +
+//   thrustTime/blastBelow (Réacteur inversé diagonal), kind 'object'
+//   fuse + ownerAttack (Mèche), ult pattern 'phenix' (comète dirigée
+//   bornée + explosion finale). Primitives génériques : voir le grand
+//   commentaire « PRIMITIVES VAGUE 1 » dans src/game.js.
+// - Kit Terre (vague 2, docs/MOVESET_WEZ.md) : armure (def.armor) sur
+//   les coups clés, fissure voyageuse (spawnObject vxByFacing +
+//   noHitstunContact), cratère boue (onLandSurface + onLandObject),
+//   rocher-marche (onGroundObject platform + hp), fortification
+//   (variante rooted + armor + chargeScaleObject), rouleau (dash
+//   armuré, direction verrouillée), catapulte (recovery
+//   diagonalImpulse + thrustTime + spawnObject plaque plateforme),
+//   piège de faille (objet contact triggerW au sol, plafond 2),
+//   ult pattern 'rupture' (plaques piliers + plateformes temporaires).
+// - Kit Foudre (vague 2, docs/MOVESET_WEZ.md) : marque (jab final,
+//   étincelle homing limité, ligne de balise), surcharge instantanée
+//   vers marqué/balise, double impulsion, téléport correctible une
+//   fois, balise-relais destructible (ligne personnage-balise à
+//   recharge), ult réseau télégraphié. Startups les plus courts,
+//   portée courte, micro-stun plafonné 0,4 s, fragile (poids 0,9).
+// - Kit Air (vague 2, docs/MOVESET_WEZ.md) : multi-hits hauts,
+//   poche de vide/bulle/cyclone objets pullForce + fuse (axisEject :
+//   expulsion selon l'axe tenu à l'éclatement), lame détachée
+//   voyageuse, dash dashCancel (annulable saut/attaque/esquive) +
+//   carryPush, recovery diagonalImpulse + verticalIfNeutral + bulle
+//   plateforme expireBurst, kind 'deflect', ult pattern 'ouragan'
+//   (cyclone mobile orientable, lift/carry, projection finale).
+// - Kit Glace (vague 2, docs/MOVESET_WEZ.md) : slow + jauge de gel
+//   sur chaque coup (100 = gel 0,75 s, immunité 3,5 s), surfaces
+//   gelées déclaratives (balayage/patin/plaque/glacier, types
+//   glace-bref/glace-patin/glace/glace-ult à plafonds distincts),
+//   projectile groundBounce + shardBurst (grêle), variante
+//   chargeScaleProjectile + prison plafonnée 0,75 s (Prison
+//   cristalline), dash dashSteer + dashCancel attackOnly +
+//   trailSurface (patin), recovery diagonalImpulse + disque
+//   plateforme (Rebond), ult pattern 'glacier' (vague au sol,
+//   cristaux surgissants, surfaces, brisure finale, plafond 32 %).
 // - ult : plafond moteur de 32 % de dégâts par activation et par cible
 //   (l'éjection et les statuts restent appliqués au-delà).
 // - Signatures de déplacement (branche différenciation structurelle) :
@@ -60,7 +109,7 @@ export const ELEMENTS = {
     color2: '#ffb347',
     glow: 'rgba(255, 90, 38, 0.55)',
     description:
-      'Rushdown : course franche au sol, air en retrait, retombe vite ; brûlure, éjections précoces, endlag punissable au whiff.',
+      'Rushdown : course franche au sol, air en retrait, retombe vite ; propulsion par explosions, brûlure, éjections précoces, endlag punissable au whiff.',
     stats: { speed: 4, weight: 3, power: 5, jump: 3, range: 5 },
     // Déplacement : sol >> air (rapport 0,87), gravité franche = cycles
     // de saut courts, pression au sol ; poids moyen, référence des seuils.
@@ -72,117 +121,219 @@ export const ELEMENTS = {
       gravityScale: 1.04,
       weightKg: 1.0,
     },
-    // Rushdown : court, rapide, dégâts/éjection précoces, endlag long
-    // (punissable au whiff), brûlure légère sur les coups de fin.
+    // Kit Wez (docs/MOVESET_WEZ.md, vague 2) : agressivité/propulsion.
+    // Chaque coup pousse le Feu vers l'adversaire (lunge, dash, rebond,
+    // rétropropulsion) ou explose ; startup court, endlag long et
+    // punissable, brûlure courte sur les fins de combo. Chiffres
+    // volontairement proches de l'ancien kit (seuils KO forward inchangés,
+    // mesurés dans tests/smoke.mjs) : la nouveauté est mécanique.
     lights: {
+      // Enchaînement incandescent : deux poings rapides, troisième impact
+      // explosif (brûlure) qui démarre/termine le combo.
       jabs: [
-        { name: 'Jab de braise', damage: 3, knockback: 180, angle: 30, startup: 0.06, active: 0.07, recovery: 0.16, box: [8, -78, 54, 40], anim: 'jab', lunge: 230 },
-        { name: 'Jab de braise', damage: 3, knockback: 200, angle: 32, startup: 0.05, active: 0.07, recovery: 0.17, box: [8, -80, 54, 42], anim: 'jab', lunge: 255 },
-        { name: 'Jab de braise', damage: 7, knockback: 380, angle: 38, startup: 0.09, active: 0.09, recovery: 0.38, box: [8, -84, 56, 48], anim: 'forward', lunge: 330, burn: { dps: 1, duration: 1.0 } },
+        { name: 'Enchaînement incandescent', damage: 3, knockback: 180, angle: 30, startup: 0.06, active: 0.07, recovery: 0.16, box: [8, -78, 54, 40], anim: 'jab', lunge: 230 },
+        { name: 'Enchaînement incandescent', damage: 3, knockback: 200, angle: 32, startup: 0.05, active: 0.07, recovery: 0.17, box: [8, -80, 54, 42], anim: 'jab', lunge: 255 },
+        { name: 'Enchaînement incandescent', damage: 7, knockback: 380, angle: 38, startup: 0.09, active: 0.09, recovery: 0.38, box: [8, -84, 56, 48], anim: 'jabFinal', lunge: 330, burn: { dps: 1.5, duration: 1.2 } },
       ],
-      forward: { name: 'Poing de braise', damage: 10, knockback: 390, angle: 34, startup: 0.11, active: 0.10, recovery: 0.36, box: [8, -84, 56, 48], anim: 'forward', lunge: 360, burn: { dps: 1, duration: 1.0 } },
-      up: { name: 'Uppercut de flamme', damage: 9, knockback: 370, angle: 72, startup: 0.09, active: 0.11, recovery: 0.34, box: [-26, -146, 52, 62], anim: 'up' },
-      down: { name: 'Balayage ardent', damage: 8, knockback: 350, angle: 48, startup: 0.10, active: 0.10, recovery: 0.34, box: [6, -34, 54, 34], anim: 'down', lunge: 170, burn: { dps: 1, duration: 0.8 } },
-      air: { name: 'Coup de pied ardent', damage: 7, knockback: 330, angle: 32, startup: 0.07, active: 0.11, recovery: 0.30, box: [8, -80, 56, 46], anim: 'forward', lunge: 300 },
-      airUp: { name: 'Montée de flamme', damage: 8, knockback: 350, angle: 76, startup: 0.08, active: 0.11, recovery: 0.32, box: [-26, -146, 52, 62], anim: 'up' },
-      airDown: { name: 'Plongeon ardent', damage: 10, knockback: 410, angle: -58, startup: 0.11, active: 0.11, recovery: 0.40, box: [-24, -40, 54, 52], anim: 'down', burn: { dps: 1, duration: 1.0 } },
+      // Poing de fournaise : poing direct, petite propulsion avant (lunge
+      // tenu startup+actif), repousse horizontalement (angle bas).
+      forward: { name: 'Poing de fournaise', damage: 10, knockback: 390, angle: 34, startup: 0.11, active: 0.10, recovery: 0.36, box: [8, -84, 56, 48], anim: 'punch', lunge: 360, burn: { dps: 1, duration: 1.0 } },
+      // Uppercut embrasé : arc de flamme au-dessus, lance en l'air.
+      up: { name: 'Uppercut embrasé', damage: 9, knockback: 370, angle: 72, startup: 0.09, active: 0.11, recovery: 0.34, box: [-26, -146, 52, 62], anim: 'up', burn: { dps: 1, duration: 0.8 } },
+      // Balayage de braises : balayage au ras du sol + mince traînée de
+      // feu éphémère devant (objet contact, armé après le balayage pour
+      // ne pas doubler le coup de pied : elle prolonge la portée basse).
+      down: {
+        name: 'Balayage de braises', damage: 8, knockback: 350, angle: 42, startup: 0.10, active: 0.10, recovery: 0.34,
+        box: [6, -34, 54, 34], anim: 'down', lunge: 170, burn: { dps: 1, duration: 0.8 },
+        spawnObject: {
+          type: 'trainee-braises', name: 'Balayage de braises',
+          offsetX: 94, offsetY: -13, w: 76, h: 26, duration: 0.12, armDelay: 0.03,
+          noHitstunContact: true,
+          triggers: ['contact'], damage: 4, knockback: 270, angle: 35,
+          burn: { dps: 1.5, duration: 1.0 }, maxPerType: 1,
+        },
+      },
+      // Genou comète : genou avant + courte accélération (lunge aérien).
+      air: { name: 'Genou comète', damage: 7, knockback: 330, angle: 32, startup: 0.07, active: 0.11, recovery: 0.30, box: [8, -80, 56, 46], anim: 'knee', lunge: 330, burn: { dps: 1, duration: 0.8 } },
+      // Talonnade rétropropulsée : talon arrière (box négative, facing
+      // inchangé, éjection vers l'arrière) ; l'explosion au contact
+      // propulse le Feu vers l'avant (recoilOnHit, rien au whiff).
+      airBack: { name: 'Talonnade rétropropulsée', damage: 9, knockback: 385, angle: 36, startup: 0.09, active: 0.10, recovery: 0.34, box: [-64, -80, 56, 46], anim: 'heelBack', recoilOnHit: 390, burn: { dps: 1.5, duration: 1.0 } },
+      // Croissant de braises : deux mouvements circulaires = multi-hit 2
+      // (le premier soulève, le second éjecte), arc large au-dessus.
+      airUp: {
+        name: 'Croissant de braises', damage: 4.5, knockback: 185, angle: 74,
+        hits: 2, hitInterval: 0.09, finalKnockback: 365, finalAngle: 76,
+        startup: 0.08, active: 0.22, recovery: 0.32, box: [-34, -150, 68, 64],
+        anim: 'crescent', burn: { dps: 1, duration: 0.8 },
+      },
+      // Plongeon météore : plonge (diveVel), rebondit une fois sur un
+      // adversaire touché (bounceOnHit, jamais sur bouclier), petite
+      // explosion au sol à l'atterrissage (onLandObject, conservée après
+      // le rebond par le moteur le temps de retomber).
+      airDown: {
+        name: 'Plongeon météore', damage: 10, knockback: 410, angle: -58,
+        startup: 0.11, active: 0.14, recovery: 0.40, box: [-24, -40, 54, 52],
+        anim: 'meteor', diveVel: 780, bounceOnHit: 640, burn: { dps: 1, duration: 1.0 },
+        onLandObject: {
+          type: 'explosion-sol', name: 'Plongeon météore',
+          offsetX: 0, offsetY: -16, w: 90, h: 44, duration: 0.35,
+          triggers: ['fuse'], fuse: 0.01, triggerW: 124, triggerH: 72,
+          damage: 5, knockback: 315, angle: 48,
+          burn: { dps: 1.5, duration: 1.0 }, maxPerType: 1,
+        },
+      },
       grab: { name: 'Saisie brûlante', damage: 6, knockback: 440, angle: 42, startup: 0.22, active: 0.10, recovery: 0.48, range: 54, burn: { dps: 1.5, duration: 1.0 } },
     },
     specials: {
       neutral: {
-        name: 'Boule de feu',
+        // Boule ardente : projectile rapide, explose au contact (visuel
+        // d'explosion + brûlure courte), pression à mi-distance.
+        name: 'Boule ardente',
         kind: 'projectile',
         damage: 9,
-        knockback: 260,
-        angle: 25,
+        knockback: 285,
+        angle: 28,
         cooldown: 0.8,
-        startup: 0.14,
+        startup: 0.12,
         duration: 0.1,
-        speed: 620,
-        radius: 16,
-        life: 0.95,
+        speed: 740,
+        radius: 15,
+        life: 0.8,
         gravity: 0,
-        burn: { dps: 2.5, duration: 2.0 },
-        // Rushdown : au lieu du projectile de zoning, une explosion de
-        // proximité qui finit les combos et tue près du bord.
+        explodeVisual: 52,
+        burn: { dps: 2, duration: 1.2 },
+        // Souffle du dragon : cône de flammes maintenu devant, portée et
+        // durée croissantes avec la charge (voir moteur, kind 'cone'),
+        // quasi immobile pendant (rooted). Tics faibles qui retiennent,
+        // souffle final qui éjecte : rester dans le cône coûte, en sortir
+        // (saut/DI) annule l'éjection finale.
         charged: {
-          name: 'Explosion de braise',
-          desc: 'Explosion de proximité devant soi : finisher de combo, tue près du bord, whiff punissable.',
-          kind: 'zone',
-          damage: 14,
-          knockback: 460,
-          angle: 40,
-          cooldown: 1.5,
-          startup: 0.10,
-          duration: 0.22,
+          name: 'Souffle du dragon',
+          desc: 'Cône de flammes maintenu devant soi : portée et durée croissent avec la charge, quasi immobile, éjection au souffle final.',
+          kind: 'cone',
+          anim: 'souffle',
+          rooted: true,
+          damage: 1.8,
+          knockback: 95,
+          angle: 22,
+          tickInterval: 0.12,
+          finalDamage: 6,
+          finalKnockback: 435,
+          finalAngle: 40,
+          baseRange: 165,
+          maxRange: 315,
+          baseDuration: 0.45,
+          maxDuration: 0.92,
+          cooldown: 1.6,
+          startup: 0.08,
+          duration: 0.45,
           recovery: 0.42,
-          radius: 95,
-          height: 110,
-          bothSides: false,
-          burn: { dps: 2.5, duration: 2.0 },
+          burn: { dps: 2, duration: 1.4 },
         },
       },
       forward: {
-        name: 'Charge enflammée',
+        // Bélier pyrotechnique : propulsion horizontale très rapide
+        // terminée par une explosion (endExplosion). Une seule touche par
+        // activation : si la ruée a touché, l'explosion finale est
+        // visuelle ; si elle a traversé/raté, l'explosion couvre l'arrivée.
+        // Recul propre après l'explosion (recoil) : punissable au whiff.
+        name: 'Bélier pyrotechnique',
         kind: 'dash',
+        anim: 'belier',
         damage: 12,
-        knockback: 420,
-        angle: 35,
-        cooldown: 1.4,
-        startup: 0.12,
-        duration: 0.32,
-        speed: 780,
-        distance: 250,
+        knockback: 430,
+        angle: 32,
+        cooldown: 1.5,
+        startup: 0.10,
+        duration: 0.34,
+        recovery: 0.38,
+        speed: 920,
+        distance: 305,
         pierce: true,
-        burn: { dps: 2.5, duration: 1.5 },
+        burn: { dps: 2, duration: 1.2 },
+        endExplosion: {
+          damage: 8, knockback: 465, angle: 42, radius: 90, height: 125,
+          recoil: 210,
+        },
       },
       up: {
-        name: 'Explosion ascendante',
+        // Réacteur inversé : explosion vers le bas (hitbox sous le
+        // personnage, brûle en dessous) + poussée soutenue haut ou
+        // diagonale choisie à l'axe (thrustTime). Direction verrouillée
+        // au départ, difficile à corriger ; une fois par temps d'air.
+        name: 'Réacteur inversé',
         kind: 'recovery',
-        damage: 10,
-        knockback: 380,
-        angle: 70,
+        anim: 'reacteur',
+        damage: 9,
+        knockback: 385,
+        angle: 18,
         cooldown: 1.2,
-        startup: 0.1,
-        duration: 0.45,
-        riseVel: 780,
-        driftSpeed: 260,
-        radius: 62,
+        startup: 0.10,
+        duration: 0.5,
+        recovery: 0.30,
+        riseVel: 860,
+        driftSpeed: 530,
+        thrustTime: 0.43,
+        thrustTimeGround: 0.22,
+        blastBelow: true,
+        radius: 84,
+        burn: { dps: 2, duration: 1.2 },
         oncePerAirtime: true,
       },
       down: {
-        name: 'Onde de flammes',
-        kind: 'zone',
-        damage: 11,
-        knockback: 400,
-        angle: 55,
-        cooldown: 1.8,
-        startup: 0.18,
-        duration: 0.35,
-        radius: 120,
-        height: 46,
-        bothSides: true,
+        // Mèche incendiaire : braise fixée au sol devant soi, explose
+        // après délai (fuse) ou immédiatement si une attaque du Feu la
+        // touche (ownerAttack : jab, boule ardente…). L'adversaire peut
+        // la détruire (hp) sans la faire exploser. Au sol uniquement.
+        name: 'Mèche incendiaire',
+        kind: 'object',
+        anim: 'meche',
+        damage: 13,
+        knockback: 455,
+        angle: 48,
+        cooldown: 2.2,
+        startup: 0.14,
+        duration: 0.25,
+        recovery: 0.32,
+        groundOnly: true,
         burn: { dps: 2, duration: 1.5 },
+        object: {
+          type: 'meche', name: 'Mèche incendiaire',
+          offsetX: 48, offsetY: -32, w: 36, h: 64, // boîte assez haute pour jab/boule
+          duration: 3.4, fuse: 2.6, triggers: ['fuse', 'ownerAttack'],
+          triggerRadius: 94, damage: 13, knockback: 455, angle: 48,
+          burn: { dps: 2, duration: 1.5 }, hp: 8, explodeOnDestroy: false,
+          maxPerType: 1,
+        },
       },
     },
     ult: {
-      name: 'Pluie de météorites',
+      // Phénix : le Feu devient une comète dirigée vers l'adversaire
+      // (trajet borné, visée figée au départ, pas de traversée libre),
+      // touche en traversant puis explosion en éventail à l'arrivée.
+      // Plafond moteur 32 % par activation respecté (12 + 14).
+      name: 'Phénix',
       kind: 'zone',
-      pattern: 'meteors',
-      damage: 9,
-      knockback: 500,
-      angle: 45,
+      pattern: 'phenix',
+      anim: 'phenix',
+      damage: 12,
+      knockback: 430,
+      angle: 38,
       cooldown: 0,
-      startup: 0.4,
-      duration: 2.6,
-      count: 9,
-      radius: 46,
-      fallSpeed: 760,
-      spread: 640,
-      burn: { dps: 1.5, duration: 2.0 },
+      startup: 0.38,
+      duration: 1.15,
+      travel: 580,
+      speed: 1020,
+      radius: 56,
+      explosionDamage: 14,
+      explosionKnockback: 575,
+      explosionAngle: 45,
+      explosionRadius: 134,
+      burn: { dps: 2, duration: 1.8 },
     },
   },
-
   eau: {
     key: 'eau',
     name: 'Eau',
@@ -190,7 +341,7 @@ export const ELEMENTS = {
     color2: '#7fe7ff',
     glow: 'rgba(33, 150, 255, 0.55)',
     description:
-      'Contrôle : lente au sol, dérive et flotte en l\'air, poussée anti-projectile, kill près des bords. Bonne récupération en geyser.',
+      'Fluidité et déplacement de l\'adversaire : fouet qui attire, courants qui entraînent, surf qui emporte, lasso pendulaire, flaque qui inverse les frictions. Dégâts moyens, angles de déplacement, mouillé partout.',
     stats: { speed: 2, weight: 3, power: 3, jump: 4, range: 4 },
     // Déplacement : inverse du Feu — course lente, plafond air supérieur
     // au sol (rapport 1,14), faible gravité = long temps d'air, contrôle
@@ -203,124 +354,238 @@ export const ELEMENTS = {
       gravityScale: 0.92,
       weightKg: 1.02,
     },
-    // Zoner : longue portée, angles bas, push = déplacement sans éjection
-    // (kill près du bord, pas au centre), dégâts modestes.
+    // Kit Wez (docs/MOVESET_WEZ.md, vague 2) : fluidité, déplacement de
+    // l'adversaire, contrôle des trajectoires. Dégâts moyens (jamais les
+    // plus gros du roster), meilleurs angles/push/pull, mouillé (wet)
+    // sur presque tout. Le jab garde la structure moteur en 3 coups :
+    // les 2 paumes du document + une 3e poussée fluide qui déplace et
+    // mouille au lieu d'exploser (le combo déplace, il ne tue pas tôt).
     lights: {
+      // Paumes fluides : deux paumes rapides, la seconde déplace, la
+      // troisième pousse franchement (push + wet, angle bas).
       jabs: [
-        { name: 'Jab de marée', damage: 2.5, knockback: 150, angle: 18, startup: 0.06, active: 0.08, recovery: 0.15, box: [8, -78, 66, 40], anim: 'jab', lunge: 190, push: 60 },
-        { name: 'Jab de marée', damage: 2.5, knockback: 170, angle: 20, startup: 0.06, active: 0.08, recovery: 0.16, box: [8, -80, 66, 42], anim: 'jab', lunge: 210, push: 70 },
-        { name: 'Jab de marée', damage: 5, knockback: 300, angle: 26, startup: 0.10, active: 0.10, recovery: 0.30, box: [8, -84, 68, 48], anim: 'forward', lunge: 280, push: 120 },
+        { name: 'Paumes fluides', damage: 2.5, knockback: 150, angle: 18, startup: 0.06, active: 0.08, recovery: 0.15, box: [8, -78, 62, 40], anim: 'paume', lunge: 200, push: 30 },
+        { name: 'Paumes fluides', damage: 3, knockback: 175, angle: 16, startup: 0.06, active: 0.08, recovery: 0.16, box: [8, -80, 64, 42], anim: 'paume2', lunge: 220, push: 95 },
+        { name: 'Paumes fluides', damage: 5.5, knockback: 300, angle: 24, startup: 0.10, active: 0.10, recovery: 0.30, box: [8, -84, 66, 48], anim: 'paumeFinal', lunge: 270, push: 195, wet: { duration: 2 } },
       ],
-      forward: { name: 'Paume de marée', damage: 8, knockback: 350, angle: 30, startup: 0.13, active: 0.12, recovery: 0.28, box: [8, -84, 70, 48], anim: 'forward', lunge: 320, push: 90 },
-      up: { name: 'Vague montante', damage: 7, knockback: 330, angle: 68, startup: 0.11, active: 0.12, recovery: 0.26, box: [-32, -150, 64, 66], anim: 'up', push: 80 },
-      down: { name: 'Balayage de courant', damage: 6, knockback: 300, angle: 30, startup: 0.11, active: 0.11, recovery: 0.26, box: [6, -34, 68, 34], anim: 'down', lunge: 140, push: 150 },
-      air: { name: 'Paume de courant', damage: 5, knockback: 280, angle: 22, startup: 0.09, active: 0.12, recovery: 0.24, box: [8, -80, 70, 46], anim: 'forward', lunge: 260, push: 140 },
-      airUp: { name: 'Remontée de marée', damage: 6, knockback: 310, angle: 72, startup: 0.10, active: 0.12, recovery: 0.24, box: [-30, -148, 60, 62], anim: 'up', push: 60 },
-      airDown: { name: 'Plongeon de cascade', damage: 7, knockback: 340, angle: -45, startup: 0.12, active: 0.12, recovery: 0.32, box: [-26, -40, 60, 52], anim: 'down', push: 100 },
-      grab: { name: 'Saisie de courant', damage: 5, knockback: 400, angle: 30, startup: 0.22, active: 0.10, recovery: 0.46, range: 60, push: 140 },
+      // Fouet liquide : ruban longue portée (boîte 104, la plus longue
+      // des légères avant) qui ATTIRE à bas % (pull décroissant avec le
+      // % cible : à 0 % le net est vers l'Eau, à haut % l'éjection
+      // redevient normale et tue). Startup/recovery longs : le whiff se
+      // punit, la portée se paie.
+      forward: { name: 'Fouet liquide', damage: 7, knockback: 355, angle: 27, startup: 0.14, active: 0.12, recovery: 0.32, box: [8, -84, 104, 46], anim: 'fouet', pull: 360, pullDecay: 4.5, wet: { duration: 2.2 } },
+      // Boucle ascendante : ruban en boucle au-dessus, soulève à 74°
+      // (juggle/déplacement vertical, pas un tueur de plafond précoce).
+      up: { name: 'Boucle ascendante', damage: 7.5, knockback: 330, angle: 74, startup: 0.11, active: 0.13, recovery: 0.27, box: [-34, -152, 68, 68], anim: 'boucle', push: 30, wet: { duration: 1.6 } },
+      // Contre-courant : frappe basse + vague basse voyageuse (objet
+      // mobile au ras du sol) qui entraîne horizontalement par tics
+      // réarmés (push soutenu, angle 10°) au-delà de la portée du pied.
+      down: {
+        name: 'Contre-courant', damage: 4, knockback: 220, angle: 14, startup: 0.13, active: 0.11, recovery: 0.30,
+        box: [6, -32, 52, 32], anim: 'contrecourant', lunge: 150, push: 140, wet: { duration: 1.6 },
+        spawnObject: {
+          type: 'contre-courant', name: 'Contre-courant',
+          offsetX: 78, offsetY: -17, w: 92, h: 34, duration: 0.46,
+          vxByFacing: 345, dirByFacing: true, armDelay: 0.02,
+          triggers: ['contact'], persistAfterTrigger: true, retriggerCooldown: 0.2,
+          damage: 2.2, knockback: 175, angle: 10, push: 165,
+          wet: { duration: 1.6 }, maxPerType: 1,
+        },
+      },
+      // Lame de marée : grande lame courbe devant, portée moyenne,
+      // interception (boîte haute, angle bas, push).
+      air: { name: 'Lame de marée', damage: 7.5, knockback: 340, angle: 24, startup: 0.09, active: 0.13, recovery: 0.28, box: [8, -88, 76, 58], anim: 'lame', lunge: 240, push: 155, wet: { duration: 1.8 } },
+      // Reflux : décharge derrière qui repousse l'ennemi vers l'arrière
+      // et recule l'Eau vers l'avant au contact (recoilOnHit, rien au
+      // whiff) : repositionnement, pas propulsion offensive comme le Feu.
+      airBack: { name: 'Reflux', damage: 7, knockback: 350, angle: 30, startup: 0.09, active: 0.11, recovery: 0.30, box: [-70, -84, 62, 52], anim: 'reflux', push: 175, recoilOnHit: 300, wet: { duration: 1.8 } },
+      // Éventail de gouttes : plusieurs jets vers le haut = multi-hit 3
+      // en large éventail au-dessus, anti-approche aérienne.
+      airUp: {
+        name: 'Éventail de gouttes', damage: 2.4, knockback: 170, angle: 76,
+        hits: 3, hitInterval: 0.07, finalKnockback: 330, finalAngle: 78,
+        startup: 0.09, active: 0.26, recovery: 0.26, box: [-54, -160, 108, 74],
+        anim: 'eventail', push: 20, wet: { duration: 1.4 },
+      },
+      // Marteau liquide : masse compacte qui plonge (diveVel), éclate
+      // latéralement à l'atterrissage (splash des deux côtés, direction
+      // depuis le centre de l'impact).
+      airDown: {
+        name: 'Marteau liquide', damage: 9, knockback: 400, angle: -52,
+        startup: 0.12, active: 0.14, recovery: 0.38, box: [-26, -42, 58, 54],
+        anim: 'marteau', diveVel: 720, push: 60, wet: { duration: 2 },
+        onLandObject: {
+          type: 'splash', name: 'Marteau liquide',
+          offsetX: 0, offsetY: -20, w: 110, h: 40, duration: 0.35,
+          triggers: ['fuse'], fuse: 0.01, triggerW: 176, triggerH: 66,
+          damage: 4.5, knockback: 335, angle: 38,
+          wet: { duration: 2 }, maxPerType: 1,
+        },
+      },
+      // Saisie de courant : projection basse qui déplace loin (push).
+      grab: { name: 'Saisie de courant', damage: 5, knockback: 410, angle: 28, startup: 0.22, active: 0.10, recovery: 0.46, range: 62, push: 175, wet: { duration: 2 } },
     },
     specials: {
       neutral: {
-        name: 'Jet d\'eau',
-        kind: 'wave',
-        damage: 2,
-        knockback: 90,
-        angle: 15,
-        cooldown: 1.1,
-        startup: 0.12,
-        duration: 0.7,
-        speed: 520,
-        width: 190,
-        height: 40,
-        life: 0.7,
-        tickInterval: 0.12,
-        pushForce: 460,
-        beam: true,
-        // Zoner : un mur d'eau lent et haut qui ferme l'espace et emporte,
-        // au lieu du jet de poussée en tics.
+        // Goutte lourde : sphère à trajectoire légèrement courbe
+        // (lancement 15°, gravité légère), mouille 3 s, déplace (push).
+        name: 'Goutte lourde',
+        kind: 'projectile',
+        anim: 'goutte',
+        damage: 8,
+        knockback: 305,
+        angle: 24,
+        push: 95,
+        wet: { duration: 3 },
+        cooldown: 0.95,
+        startup: 0.14,
+        duration: 0.1,
+        speed: 570,
+        launchAngle: 15,
+        radius: 20,
+        life: 1.15,
+        gravity: 640,
+        // Trombe spiralée : sphère de courant posée au relâchement de la
+        // charge (le maintien gèle l'attaque, aucun spawn pendant : la
+        // charge achète rayon/aspiration/durée, chargeScaleObject),
+        // aspire les proches (pullForce > friction au sol) puis expulse
+        // à la fin du fuse. Destructible (hp) sans expulsion : le
+        // contre-jeu est de la briser ou de bouclier dedans (D10).
         charged: {
-          name: 'Mur d\'eau',
-          desc: 'Mur d\'eau lent et haut qui emporte : ferme l\'espace, tue par carry près du bord.',
-          kind: 'wave',
-          damage: 12,
-          knockback: 430,
-          angle: 30,
-          cooldown: 1.7,
-          startup: 0.16,
-          duration: 1.05,
+          name: 'Trombe spiralée',
+          desc: 'Sphère de courant qui aspire les proches puis les expulse ; rayon, aspiration et durée croissent avec la charge.',
+          kind: 'object',
+          anim: 'trombe',
+          damage: 10,
+          knockback: 440,
+          angle: 48,
+          cooldown: 1.8,
+          startup: 0.10,
+          duration: 0.35,
           recovery: 0.40,
-          speed: 300,
-          width: 110,
-          height: 150,
-          life: 1.05,
-          carry: true,
-          pushForce: 520,
+          wet: { duration: 2.5 },
+          chargeScaleObject: {
+            radius: [64, 104], triggerRadius: [92, 142],
+            pullForce: [2100, 3200], fuse: [0.55, 1.05],
+            damage: [8, 13], knockback: [400, 480],
+          },
+          object: {
+            type: 'trombe', name: 'Trombe spiralée',
+            offsetX: 92, offsetY: -62, radius: 86,
+            duration: 1.2, fuse: 0.85, triggers: ['fuse'],
+            triggerRadius: 118, pullForce: 2600,
+            damage: 10, knockback: 440, angle: 48,
+            wet: { duration: 2.5 }, hp: 14, explodeOnDestroy: false,
+            maxPerType: 1,
+          },
         },
       },
       forward: {
-        name: 'Vague déferlante',
-        kind: 'wave',
-        damage: 9,
-        knockback: 360,
-        angle: 22,
+        // Surf : glisse horizontale sur vague, trajectoire ondulante en
+        // l'air (waveAmp), adversaire emporté brièvement (push initial
+        // + carryPush soutenu pendant le hitstun). Traverse (pierce).
+        name: 'Surf',
+        kind: 'dash',
+        anim: 'surf',
+        damage: 8.5,
+        knockback: 320,
+        angle: 16,
+        push: 285,
+        wet: { duration: 2 },
         cooldown: 1.5,
-        startup: 0.2,
-        duration: 0.8,
-        speed: 400,
-        width: 84,
-        height: 78,
-        life: 0.85,
-        carry: true,
-        pushForce: 430,
+        startup: 0.12,
+        duration: 0.46,
+        recovery: 0.36,
+        speed: 790,
+        distance: 350,
+        pierce: true,
+        carryPush: 950,
+        waveAmp: 250,
+        waveFreq: 19,
       },
       up: {
-        name: 'Geyser',
-        kind: 'recovery',
-        damage: 6,
-        knockback: 300,
-        angle: 80,
-        cooldown: 1.2,
-        startup: 0.08,
-        duration: 0.55,
-        riseVel: 860,
-        driftSpeed: 300,
-        radius: 44,
-        oncePerAirtime: true,
+        // Lasso de courant : grappin liquide. Bord de plateforme =
+        // balancement pendulaire à treuil (reelSpeed raccourcit la
+        // corde), adversaire dans le trajet = projection vers lui
+        // (pullSelf). Hors de portée en l'air = impulsion liquide de
+        // repli et récupération rendue (voir moteur) : mesuré depuis
+        // x=±900, y=400, le grappin seul (portée 520) ne peut pas
+        // accrocher le bord (±420, 0) à 655 px.
+        name: 'Lasso de courant',
+        kind: 'grapple',
+        anim: 'lasso',
+        damage: 0,
+        knockback: 0,
+        angle: 45,
+        cooldown: 0.65,
+        startup: 0.09,
+        duration: 0.4,
+        recovery: 0.28,
+        range: 520,
+        maxTime: 1.7,
+        foeMode: 'pullSelf',
+        pullSpeed: 780,
+        pumpAccel: 1050,
+        releaseBoost: 260,
+        reelSpeed: 300,
+        minLength: 110,
+        fallbackImpulse: { vx: 600, vy: 780 },
       },
       down: {
-        name: 'Tourbillon',
-        kind: 'zone',
-        damage: 10,
-        knockback: 430,
-        angle: 65,
-        cooldown: 2.0,
-        startup: 0.22,
-        duration: 0.9,
-        radius: 105,
-        height: 90,
-        pullForce: 520,
-        pullDuration: 0.55,
+        // Marelle liquide : flaque étendue au sol. Adversaire : friction
+        // effondrée (glisse), accélération réduite, mouillé au contact.
+        // Propriétaire : accélère, plafond relevé, friction forte pour
+        // changer de direction net. Au sol uniquement.
+        name: 'Marelle liquide',
+        kind: 'surface',
+        anim: 'marelle',
+        damage: 0,
+        knockback: 0,
+        angle: 30,
+        cooldown: 2.4,
+        startup: 0.16,
+        duration: 0.3,
+        recovery: 0.34,
+        groundOnly: true,
+        surface: {
+          type: 'eau', offsetX: 30, w: 360, duration: 5.5,
+          applyWet: true, applyWetTo: 'foe', maxPerType: 1,
+          ownerEffect: { frictionMul: 1.7, accelMul: 1.9, capMul: 1.24 },
+          foeEffect: { frictionMul: 0.26, accelMul: 0.58, capMul: 0.96 },
+        },
       },
     },
     ult: {
-      name: 'Tsunami',
+      // Raz-de-marée : énorme vague traversant l'arène dans la direction
+      // choisie pendant le startup (axe horizontal, sinon facing),
+      // adversaire emporté horizontalement (carry) puis projeté en fin
+      // de vague (finalEject). 11 + 13 = 24 %, sous le plafond de 32 %.
+      name: 'Raz-de-marée',
       kind: 'wave',
       pattern: 'tsunami',
-      damage: 22,
-      knockback: 560,
-      angle: 42,
+      anim: 'razdemaree',
+      damage: 11,
+      knockback: 335,
+      angle: 18,
+      push: 75,
+      wet: { duration: 3 },
       cooldown: 0,
       startup: 0.45,
-      duration: 1.6,
-      speed: 560,
-      width: 150,
-      height: 260,
-      life: 1.8,
+      duration: 1.9,
+      speed: 480,
+      width: 170,
+      height: 300,
+      life: 1.9,
       carry: true,
-      pushForce: 180,
+      pushForce: 265,
+      finalEject: true,
+      finalAfter: 0.45,
+      finalRadius: 330,
+      finalDamage: 13,
+      finalKnockback: 450,
+      finalAngle: 50,
     },
   },
-
   terre: {
     key: 'terre',
     name: 'Terre',
@@ -328,7 +593,7 @@ export const ELEMENTS = {
     color2: '#d9b380',
     glow: 'rgba(176, 122, 69, 0.55)',
     description:
-      'Tank/grappler : armure, dégâts bruts, saisie longue ; le plus lent et le plus lourd, chute de roc, récupération faible : ne tombe pas.',
+      'Résistance et contrôle du terrain : armure sur les coups clés, rochers, failles, piège, plaques. Lent, startup longs, gros dégâts, difficile à interrompre ; récupération géométrique par catapulte, direction verrouillée.',
     stats: { speed: 1, weight: 5, power: 4, jump: 2, range: 2 },
     // Déplacement : plafonds les plus bas, pire rapport air/sol (0,86),
     // gravité la plus forte = retombe immédiatement, difficile à juggle ;
@@ -341,120 +606,267 @@ export const ELEMENTS = {
       gravityScale: 1.16,
       weightKg: 1.22,
     },
-    // Tank/grappler : lent, dégâts bruts, armure sur avant/bas/haut et
-    // sur la saisie (seuil 6 : encaisse jab et aérienne légère, pas un
-    // forward adverse ; le grab adverse ignore l'armure).
+    // Kit Wez (docs/MOVESET_WEZ.md, vague 2) : résistance/terrain.
+    // Armure (seuil de dégâts encaissés sans interruption ni éjection,
+    // règle D1 ; le grab l'ignore toujours) sur avant/bas/haut, saisie,
+    // coude arrière, rouleau, catapulte et fortification : la Terre
+    // traverse les petits coups, les gros coups (> seuil) et le grab
+    // restent le contre-jeu. Chiffres proches de l'ancien kit pour les
+    // seuils KO mesurés (forward 12 % quasi inchangé) : la nouveauté est
+    // mécanique (faille voyageuse, cratère boue, marche, piège, plaques).
     lights: {
+      // Poings de granit : deux coups lourds courts avant-bras de pierre
+      // + finisseur du combo moteur en 3 coups. Jab 1 au startup
+      // uniforme 0,06 (ancre D4) ; la lourdeur est sur jab 2/3
+      // (startup/recovery longs), armure légère 3/4 sur jab 2/3 :
+      // un jab adverse ne casse pas le combo, un forward le casse.
       jabs: [
-        { name: 'Jab de roc', damage: 4, knockback: 200, angle: 35, startup: 0.06, active: 0.08, recovery: 0.20, box: [8, -78, 60, 42], anim: 'jab', lunge: 170 },
-        { name: 'Jab de roc', damage: 4, knockback: 220, angle: 38, startup: 0.09, active: 0.08, recovery: 0.21, box: [8, -80, 60, 44], anim: 'jab', lunge: 190 },
-        { name: 'Jab de roc', damage: 8, knockback: 400, angle: 45, startup: 0.14, active: 0.11, recovery: 0.42, box: [8, -86, 62, 50], anim: 'forward', lunge: 260, armor: 4 },
+        { name: 'Poings de granit', damage: 4, knockback: 205, angle: 34, startup: 0.06, active: 0.08, recovery: 0.20, box: [8, -78, 58, 42], anim: 'granit', lunge: 150 },
+        { name: 'Poings de granit', damage: 4.5, knockback: 235, angle: 36, startup: 0.10, active: 0.08, recovery: 0.22, box: [8, -80, 58, 44], anim: 'granit2', lunge: 170, armor: 3 },
+        { name: 'Poings de granit', damage: 8.5, knockback: 405, angle: 44, startup: 0.15, active: 0.11, recovery: 0.44, box: [8, -86, 60, 50], anim: 'granitfinal', lunge: 240, armor: 4 },
       ],
-      forward: { name: 'Poing de roc', damage: 12, knockback: 405, angle: 42, startup: 0.19, active: 0.12, recovery: 0.40, box: [8, -86, 62, 52], anim: 'forward', lunge: 300, armor: 6 },
-      up: { name: 'Uppercut de roc', damage: 10, knockback: 390, angle: 80, startup: 0.15, active: 0.12, recovery: 0.36, box: [-30, -150, 60, 66], anim: 'up', armor: 5 },
-      down: { name: 'Balayage sismique', damage: 9, knockback: 380, angle: 60, startup: 0.16, active: 0.12, recovery: 0.38, box: [6, -36, 64, 36], anim: 'down', lunge: 130, armor: 6 },
-      air: { name: 'Coup de roc aérien', damage: 8, knockback: 350, angle: 40, startup: 0.12, active: 0.12, recovery: 0.34, box: [8, -82, 62, 48], anim: 'forward', lunge: 240 },
-      airUp: { name: 'Montée de roc', damage: 9, knockback: 370, angle: 82, startup: 0.13, active: 0.12, recovery: 0.36, box: [-28, -148, 56, 62], anim: 'up' },
-      airDown: { name: 'Plongeon de roc', damage: 11, knockback: 430, angle: -65, startup: 0.16, active: 0.12, recovery: 0.44, box: [-26, -42, 58, 54], anim: 'down' },
+      // Épaule de schiste : charge courte, plaque de pierre devant le
+      // corps (boîte haute et épaisse), forte poussée horizontale
+      // (angle 40 : un angle plus bas tuait >15 % avant la moyenne,
+      // mesuré), armure 6. Startup le plus long des légères avant.
+      forward: { name: 'Épaule de schiste', damage: 12, knockback: 395, angle: 40, startup: 0.19, active: 0.12, recovery: 0.40, box: [8, -88, 60, 62], anim: 'schiste', lunge: 330, armor: 6 },
+      // Éclats ascendants : fragments en éventail vers le haut, pas de
+      // colonne : boîte très large au-dessus, multi-hit 2 (le premier
+      // soulève, le second éjecte à 80°), armure 4.
+      up: {
+        name: 'Éclats ascendants', damage: 5, knockback: 210, angle: 76,
+        hits: 2, hitInterval: 0.09, finalKnockback: 395, finalAngle: 80,
+        startup: 0.15, active: 0.24, recovery: 0.38, box: [-46, -156, 92, 72],
+        anim: 'eclats', armor: 4,
+      },
+      // Faille sismique : frappe au sol puis fissure qui progresse
+      // devant au ras du sol (objet voyageur, ~245 px de course) ;
+      // interruption brève = hitstun de la fissure, aucun stun ajouté.
+      // noHitstunContact : pas de double touche sur la cible déjà
+      // lancée par la frappe initiale, la fissure couvre au-delà.
+      down: {
+        name: 'Faille sismique', damage: 5, knockback: 270, angle: 56,
+        startup: 0.16, active: 0.11, recovery: 0.38,
+        box: [6, -36, 62, 36], anim: 'faille', lunge: 110, armor: 6,
+        spawnObject: {
+          type: 'faille-sismique', name: 'Faille sismique',
+          offsetX: 78, offsetY: -15, w: 72, h: 30, duration: 0.52,
+          vxByFacing: 470, dirByFacing: true, armDelay: 0.04,
+          noHitstunContact: true,
+          triggers: ['contact'], damage: 8, knockback: 375, angle: 58,
+          maxPerType: 1,
+        },
+      },
+      // Marteau de roc : masse de roche vers l'avant, forte poussée
+      // (angle 32), lent (startup/endlag les plus longs en l'air).
+      air: { name: 'Marteau de roc', damage: 9.5, knockback: 400, angle: 32, startup: 0.16, active: 0.12, recovery: 0.38, box: [8, -86, 64, 54], anim: 'marteauroc', lunge: 170 },
+      // Coude de pierre : rotation, coude renforcé qui couvre
+      // l'arrière (boîte négative, éjection vers l'arrière), armure 4.
+      airBack: { name: 'Coude de pierre', damage: 9, knockback: 390, angle: 38, startup: 0.14, active: 0.11, recovery: 0.36, box: [-66, -84, 58, 50], anim: 'coude', armor: 4 },
+      // Gravats orbitaux : fragments tournant au-dessus de la tête,
+      // multi-hit 3 défensif en large boîte, armure légère 3.
+      airUp: {
+        name: 'Gravats orbitaux', damage: 3, knockback: 160, angle: 80,
+        hits: 3, hitInterval: 0.07, finalKnockback: 385, finalAngle: 84,
+        startup: 0.13, active: 0.32, recovery: 0.36, box: [-48, -158, 96, 72],
+        anim: 'gravats', armor: 3,
+      },
+      // Chute de météorite : plonge lourdement (diveVel), dégâts
+      // d'impact à l'atterrissage et cratère = surface boue qui
+      // ralentit les déplacements au sol de l'adversaire (plafond
+      // ×0,55, accélération ×0,5, friction ×2 ; propriétaire peu gêné).
+      airDown: {
+        name: 'Chute de météorite', damage: 10, knockback: 425, angle: -58,
+        startup: 0.16, active: 0.14, recovery: 0.46, box: [-28, -44, 60, 56],
+        anim: 'meteorite', diveVel: 880,
+        onLandObject: {
+          type: 'impact-meteorite', name: 'Chute de météorite',
+          offsetX: 0, offsetY: -18, w: 116, h: 36, duration: 0.35,
+          triggers: ['fuse'], fuse: 0.01, triggerW: 154, triggerH: 72,
+          damage: 4.5, knockback: 355, angle: 55, maxPerType: 1,
+        },
+        onLandSurface: {
+          type: 'boue', offsetX: 0, w: 270, duration: 4.5, maxPerType: 1,
+          ownerEffect: { frictionMul: 1.1, accelMul: 0.9, capMul: 0.92 },
+          foeEffect: { frictionMul: 2.0, accelMul: 0.5, capMul: 0.55 },
+        },
+      },
+      // Saisie de roc (hors des 14, structure moteur) : armurée,
+      // projection lourde, recovery la plus longue du roster.
       grab: { name: 'Saisie de roc', damage: 8, knockback: 460, angle: 48, startup: 0.22, active: 0.10, recovery: 0.55, range: 64, armor: 6 },
     },
     specials: {
       neutral: {
-        name: 'Rocher en cloche',
+        // Rocher lancé : bloc arraché projeté en cloche courte ; s'il
+        // touche le sol sans adversaire, il devient une petite marche
+        // temporaire (plateforme, PV destructibles, plafond 1).
+        name: 'Rocher lancé',
         kind: 'projectile',
-        damage: 13,
-        knockback: 400,
-        angle: 40,
-        cooldown: 1.1,
-        startup: 0.24,
+        anim: 'rocher',
+        damage: 12,
+        knockback: 395,
+        angle: 38,
+        cooldown: 1.15,
+        startup: 0.22,
         duration: 0.1,
-        speed: 560,
-        launchAngle: 38,
-        radius: 24,
-        life: 1.6,
-        gravity: 1500,
-        // Tank/armure : un pilier massif devant soi, armuré dès le seuil
-        // de charge atteint (armure 8 pendant préparation et startup).
+        recovery: 0.36,
+        speed: 600,
+        launchAngle: 30,
+        radius: 25,
+        life: 1.5,
+        gravity: 1450,
+        onGroundObject: {
+          type: 'rocher-marche', name: 'Rocher lancé',
+          w: 104, h: 34, duration: 5, platform: true,
+          hp: 16, explodeOnDestroy: false, maxPerType: 1,
+        },
+        // Fortification : enraciné pendant et après la charge
+        // (rooted), armure 10 dès le seuil de variante atteint et
+        // pendant l'onde : les coups <= 10 % infligent leurs dégâts
+        // sans recul ni interruption (résistance au recul = armure,
+        // règle D1), un coup > 10 % ou un grab casse la posture.
+        // Onde de choc courte au relâchement, rayon/dégâts/éjection
+        // selon la charge (chargeScaleObject).
         charged: {
-          name: 'Mur de roc',
-          desc: 'Pilier de pierre massif devant soi, armure 8 dès la variante prête : tient la position.',
-          kind: 'pillar',
-          damage: 15,
-          knockback: 500,
-          angle: 55,
+          name: 'Fortification',
+          desc: 'Enraciné, armure 10 dès la variante prête : encaisse sans recul, onde de choc au relâchement selon la charge.',
+          kind: 'object',
+          anim: 'fortification',
+          rooted: true,
+          armor: 10,
+          damage: 11,
+          knockback: 470,
+          angle: 52,
           cooldown: 1.9,
-          startup: 0.20,
-          duration: 0.6,
-          recovery: 0.45,
-          offsetX: 76,
-          width: 84,
-          height: 210,
-          riseTime: 0.12,
-          armor: 8,
+          startup: 0.12,
+          duration: 0.38,
+          recovery: 0.46,
+          chargeScaleObject: {
+            triggerW: [190, 310], triggerH: [100, 130],
+            damage: [8.5, 14], knockback: [425, 545],
+          },
+          object: {
+            type: 'onde-fortification', name: 'Fortification',
+            offsetX: 0, offsetY: -34, w: 90, h: 68,
+            duration: 0.5, fuse: 0.02, triggers: ['fuse'],
+            triggerW: 240, triggerH: 112,
+            damage: 11, knockback: 470, angle: 52,
+            maxPerType: 1,
+          },
         },
       },
       forward: {
-        name: 'Pilier de pierre',
-        kind: 'pillar',
+        // Rouleau de granit : boule roulante rapide, armure 8
+        // (difficile à repousser : seuls un coup > 8 % ou un grab
+        // l'arrêtent), direction verrouillée pendant tout le rouleau
+        // (dash moteur : vitesse imposée dans le facing, l'axe ne
+        // retourne ni ne freine la boule). Traverse (pierce), une
+        // seule touche, recovery longue au whiff.
+        name: 'Rouleau de granit',
+        kind: 'dash',
+        anim: 'rouleau',
         damage: 13,
-        knockback: 470,
-        angle: 60,
+        knockback: 460,
+        angle: 34,
         cooldown: 1.6,
-        startup: 0.26,
-        duration: 0.5,
-        offsetX: 110,
-        width: 56,
-        height: 150,
-        riseTime: 0.12,
+        startup: 0.17,
+        duration: 0.42,
+        recovery: 0.42,
+        speed: 830,
+        distance: 340,
+        pierce: true,
+        armor: 8,
       },
       up: {
-        name: 'Tremplin de roche',
+        // Catapulte tectonique : plaque triangulaire sous les pieds
+        // (plateforme temporaire destructible, reste 1,6 s),
+        // propulsion diagonale choisie à l'axe (sinon facing),
+        // direction verrouillée, impulsion soutenue courte le temps
+        // que la plaque se déploie (thrustTime, voir moteur).
+        // Récupération géométrique : startup long, aucun correctif
+        // en route, une fois par temps d'air ; mesurée depuis
+        // x=±900, y=400 dans tests/smoke.mjs.
+        name: 'Catapulte tectonique',
         kind: 'recovery',
-        damage: 8,
-        knockback: 340,
-        angle: 75,
-        cooldown: 1.3,
-        startup: 0.14,
-        duration: 0.4,
-        riseVel: 640,
-        driftSpeed: 190,
-        radius: 48,
+        anim: 'catapulte',
+        damage: 7,
+        knockback: 360,
+        angle: 62,
+        cooldown: 1.35,
+        startup: 0.18,
+        duration: 0.40,
+        recovery: 0.40,
+        riseVel: 900,
+        driftSpeed: 560,
+        thrustTime: 0.34,
+        diagonalImpulse: true,
+        radius: 62,
         armor: 5,
         oncePerAirtime: true,
+        spawnObject: {
+          type: 'plaque-catapulte', name: 'Catapulte tectonique',
+          offsetX: 0, w: 118, h: 20, duration: 1.6, platform: true, dirByFacing: true,
+          hp: 14, explodeOnDestroy: false, maxPerType: 1,
+        },
       },
       down: {
-        name: 'Séisme',
-        kind: 'zone',
-        damage: 12,
-        knockback: 500,
-        angle: 85,
-        cooldown: 2.2,
-        startup: 0.28,
-        duration: 0.4,
-        radius: 130,
-        height: 40,
+        // Piège de faille : fissure discrète au sol devant soi,
+        // armée après 0,45 s ; l'adversaire qui la traverse au sol
+        // est projeté en hauteur par deux blocs (angle 72).
+        // Plafond 2, destructible (PV 10, sans explosion), le
+        // propriétaire la traverse sans la déclencher. Au sol seul.
+        name: 'Piège de faille',
+        kind: 'object',
+        anim: 'piegefaille',
+        damage: 11,
+        knockback: 455,
+        angle: 72,
+        cooldown: 2.3,
+        startup: 0.24,
+        duration: 0.3,
+        recovery: 0.38,
         groundOnly: true,
-        bothSides: true,
-        armor: 6,
+        object: {
+          type: 'piege-faille', name: 'Piège de faille',
+          offsetX: 86, offsetY: -14, w: 92, h: 28,
+          duration: 6, armDelay: 0.45, triggers: ['contact'],
+          triggerW: 104, triggerH: 56,
+          damage: 11, knockback: 455, angle: 72,
+          hp: 10, explodeOnDestroy: false, maxPerType: 2,
+        },
       },
     },
     ult: {
-      name: 'Avalanche de rochers',
+      // Rupture tectonique : sol fracturé, 5 plaques soulevées en
+      // séquence autour du lanceur (piliers qui projettent en
+      // hauteur à 84°) qui restent brièvement des plateformes
+      // temporaires avant de retomber (expiration). Équilibrage
+      // 2026-12-26 : une seule plaque touche en pratique (mesuré à
+      // toutes les distances), 8 % était très en dessous des autres
+      // ultimes (22-29,8 % cible immobile) ; 18 % = bas de la
+      // fourchette cible 18-32 %, contreparties : startup le plus
+      // long (0,5 s), fuite au sol = 0 %, zone centrée sur le
+      // lanceur. Deux plaques (esquive dans la suivante) = plafond
+      // moteur 32 % par activation.
+      name: 'Rupture tectonique',
       kind: 'zone',
-      pattern: 'boulders',
-      damage: 12,
-      knockback: 580,
-      angle: 50,
+      pattern: 'rupture',
+      anim: 'rupture',
+      damage: 18,
+      knockback: 545,
+      angle: 84,
       cooldown: 0,
       startup: 0.5,
-      duration: 2.4,
-      count: 6,
-      radius: 58,
-      fallSpeed: 700,
-      spread: 560,
+      duration: 1.7,
+      count: 5,
+      spacing: 140,
+      plaqueW: 124,
+      plaqueH: 150,
+      plaqueLife: 0.55,
+      riseTime: 0.14,
+      interval: 0.17,
     },
   },
-
   air: {
     key: 'air',
     name: 'Air',
@@ -462,11 +874,12 @@ export const ELEMENTS = {
     color2: '#6fe3b5',
     glow: 'rgba(111, 227, 181, 0.5)',
     description:
-      'Juggle multi-hit et mobilité : meilleur plafond aérien, sauts les plus hauts, flotte le plus longtemps, meilleure récupération ; éjection faible, éjecté le plus tôt.',
+      'Mobilité et contrôle des vecteurs : rafales qui dévient, aspirations, courants porteurs annulables, rebond sur bulle, déviation de projectiles. Évite le frontal : dégâts faibles-moyens, angles hauts, multi-hits, juggle, kill tardif ; plus léger, éjecté le plus tôt.',
     stats: { speed: 4, weight: 2, power: 2, jump: 5, range: 5 },
     // Déplacement : air > sol (rapport 1,12) et plafond air le plus haut,
     // gravité la plus faible, plus léger : il vit en l'air, au prix du
-    // seuil KO le plus bas.
+    // seuil KO le plus bas. La mobilité forte est payée par les dégâts
+    // les plus faibles des kits vague 2 et l'éjection la plus tardive.
     physics: {
       runSpeed: 405,
       airSpeed: 455,
@@ -475,119 +888,273 @@ export const ELEMENTS = {
       gravityScale: 0.86,
       weightKg: 0.88,
     },
-    // Juggle multi-hit : petits coups qui soulèvent (angles hauts),
-    // éjection finale faible ; il gagne en accumulant et en edgeguard.
+    // Kit Wez (docs/MOVESET_WEZ.md, vague 2) : mobilité/vecteurs.
+    // Aucun coup ne gagne l'échange frontal : multi-hits qui soulèvent
+    // (angles 46-84°), push/pull qui repositionnent, décalage propre
+    // (lunge/recoil), aspiration puis expulsion dirigée, dash annulable,
+    // rebond diagonal, déviation à fenêtre courte. Totaux de dégâts
+    // sous Feu/Eau/Terre à entrée égale ; le forward garde un seuil KO
+    // tardif mesuré (tests/smoke.mjs, fourchette ±15/20 % de la moyenne).
     lights: {
+      // Paume de pression : deux paumes rapides puis poussée. Choix
+      // 2 + poussée plutôt que jab léger multi-hit : le multi-hit est
+      // déjà l'identité du haut/rotor/rafale, le neutre doit donner un
+      // outil de repositionnement lisible (push croissant, peu de
+      // recul propre = recovery courte, éjection faible).
       jabs: [
-        { name: 'Jab de brise', damage: 1.5, knockback: 120, angle: 50, startup: 0.06, active: 0.18, recovery: 0.12, box: [8, -80, 62, 44], anim: 'jab', lunge: 240, hits: 2, hitInterval: 0.06, finalKnockback: 170, finalAngle: 50 },
-        { name: 'Jab de brise', damage: 1.5, knockback: 120, angle: 52, startup: 0.05, active: 0.18, recovery: 0.13, box: [8, -82, 62, 44], anim: 'jab', lunge: 260, hits: 2, hitInterval: 0.06, finalKnockback: 190, finalAngle: 52 },
-        { name: 'Jab de brise', damage: 2, knockback: 130, angle: 55, startup: 0.08, active: 0.24, recovery: 0.28, box: [8, -86, 64, 50], anim: 'forward', lunge: 320, hits: 3, hitInterval: 0.06, finalKnockback: 350, finalAngle: 55 },
+        { name: 'Paume de pression', damage: 2, knockback: 150, angle: 38, startup: 0.06, active: 0.08, recovery: 0.13, box: [8, -78, 62, 40], anim: 'paumepression', lunge: 220, push: 55 },
+        { name: 'Paume de pression', damage: 2, knockback: 175, angle: 40, startup: 0.05, active: 0.08, recovery: 0.14, box: [8, -80, 62, 42], anim: 'paumepression2', lunge: 240, push: 95 },
+        { name: 'Paume de pression', damage: 4, knockback: 305, angle: 46, startup: 0.08, active: 0.09, recovery: 0.26, box: [8, -82, 64, 46], anim: 'paumepressionfinal', lunge: 290, push: 185 },
       ],
-      forward: { name: 'Rafale de coups', damage: 2.5, knockback: 130, angle: 50, startup: 0.10, active: 0.24, recovery: 0.24, box: [8, -84, 64, 48], anim: 'forward', lunge: 340, hits: 3, hitInterval: 0.06, finalKnockback: 360, finalAngle: 52 },
-      up: { name: 'Tourbillon montant', damage: 2, knockback: 120, angle: 82, startup: 0.09, active: 0.24, recovery: 0.22, box: [-30, -150, 60, 66], anim: 'up', hits: 3, hitInterval: 0.06, finalKnockback: 360, finalAngle: 82 },
-      down: { name: 'Balayage ascendant', damage: 3, knockback: 160, angle: 65, startup: 0.10, active: 0.18, recovery: 0.24, box: [6, -36, 64, 38], anim: 'down', lunge: 160, hits: 2, hitInterval: 0.06, finalKnockback: 330, finalAngle: 65 },
-      air: { name: 'Rafale aérienne', damage: 2, knockback: 120, angle: 48, startup: 0.07, active: 0.24, recovery: 0.20, box: [8, -82, 64, 48], anim: 'forward', lunge: 320, hits: 3, hitInterval: 0.06, finalKnockback: 320, finalAngle: 48 },
-      airUp: { name: 'Spirale montante', damage: 2, knockback: 120, angle: 84, startup: 0.08, active: 0.24, recovery: 0.20, box: [-28, -148, 56, 62], anim: 'up', hits: 3, hitInterval: 0.06, finalKnockback: 350, finalAngle: 84 },
-      airDown: { name: 'Plongeon de bourrasque', damage: 8, knockback: 380, angle: -55, startup: 0.11, active: 0.12, recovery: 0.32, box: [-24, -40, 56, 52], anim: 'down' },
-      grab: { name: 'Saisie de brise', damage: 5, knockback: 410, angle: 68, startup: 0.22, active: 0.10, recovery: 0.44, range: 56 },
+      // Rafale concentrée : onde de pression horizontale étroite et
+      // longue (boîte 96×24, la plus fine des légères avant), 3 tics
+      // qui poussent, éjection finale haute et tardive.
+      forward: {
+        name: 'Rafale concentrée', damage: 2.2, knockback: 145, angle: 44,
+        hits: 3, hitInterval: 0.06, finalKnockback: 336, finalAngle: 53,
+        startup: 0.08, active: 0.24, recovery: 0.26, box: [8, -72, 96, 24],
+        anim: 'rafaleconcentree', lunge: 300, push: 40,
+      },
+      // Spirale ascendante : tourbillon au-dessus, 3 petites frappes
+      // qui soulèvent à 82° (départ de juggle, pas tueur de plafond).
+      up: {
+        name: 'Spirale ascendante', damage: 2, knockback: 135, angle: 80,
+        hits: 3, hitInterval: 0.06, finalKnockback: 340, finalAngle: 82,
+        startup: 0.08, active: 0.26, recovery: 0.24, box: [-32, -152, 64, 68],
+        anim: 'spiraleascendante', push: 25,
+      },
+      // Talon dépressurisé : frappe au sol + poche de vide devant qui
+      // aspire vers son centre (pullForce > friction) puis éclate.
+      // Déstabilise et ramène la cible dans la zone de juggle ; aucune
+      // immobilisation longue (hitstun ordinaire seul), poche
+      // destructible (PV 5) sans éclatement.
+      down: {
+        name: 'Talon dépressurisé', damage: 3, knockback: 185, angle: 52,
+        startup: 0.09, active: 0.10, recovery: 0.27,
+        box: [6, -34, 58, 34], anim: 'talondepressurise', lunge: 150, push: 40,
+        spawnObject: {
+          type: 'poche-vide', name: 'Talon dépressurisé',
+          offsetX: 88, offsetY: -34, radius: 34, duration: 0.62,
+          fuse: 0.30, triggers: ['fuse'], triggerRadius: 80,
+          pullForce: 2280, damage: 3.5, knockback: 305, angle: 58,
+          hp: 5, explodeOnDestroy: false, maxPerType: 1,
+        },
+      },
+      // Lame de vent : arc de pression devant + lame détachée qui
+      // avance brièvement au-delà de la portée du bras (objet
+      // voyageur, pas de double touche sur la cible déjà lancée).
+      air: {
+        name: 'Lame de vent', damage: 5.5, knockback: 320, angle: 44,
+        startup: 0.07, active: 0.11, recovery: 0.25, box: [8, -84, 66, 50],
+        anim: 'lamedevent', lunge: 260, push: 120,
+        spawnObject: {
+          type: 'lame-vent', name: 'Lame de vent',
+          offsetX: 82, offsetY: -58, w: 56, h: 36, duration: 0.24,
+          vxByFacing: 380, dirByFacing: true, armDelay: 0.10,
+          noHitstunContact: true,
+          triggers: ['contact'], damage: 3, knockback: 285, angle: 46,
+          push: 90, maxPerType: 1,
+        },
+      },
+      // Vent contraire : rafale derrière (éjection arrière, facing
+      // gardé) + décalage propre vers l'avant dès le startup (lunge,
+      // même au whiff) amplifié au contact (recoilOnHit) : anti-
+      // poursuite qui repositionne au lieu de propulser en attaque.
+      airBack: { name: 'Vent contraire', damage: 6, knockback: 335, angle: 42, startup: 0.08, active: 0.11, recovery: 0.27, box: [-72, -84, 64, 52], anim: 'ventcontraire', lunge: 195, push: 140, recoilOnHit: 340 },
+      // Rotor aérien : circulaire au-dessus, 4 petites frappes qui
+      // maintiennent la cible en l'air, éjection finale faible.
+      airUp: {
+        name: 'Rotor aérien', damage: 1.6, knockback: 125, angle: 82,
+        hits: 4, hitInterval: 0.06, finalKnockback: 330, finalAngle: 84,
+        startup: 0.07, active: 0.34, recovery: 0.22, box: [-40, -160, 80, 84],
+        anim: 'rotoraerien', push: 15,
+      },
+      // Plongeon sous vide : descente rapide (diveVel), air comprimé
+      // à l'impact qui repousse alentour des deux côtés (direction
+      // depuis le centre de l'impact, triggerW large).
+      airDown: {
+        name: 'Plongeon sous vide', damage: 7.5, knockback: 390, angle: -55,
+        startup: 0.10, active: 0.14, recovery: 0.36, box: [-24, -40, 56, 52],
+        anim: 'plongeonvide', diveVel: 820, push: 55,
+        onLandObject: {
+          type: 'impact-vide', name: 'Plongeon sous vide',
+          offsetX: 0, offsetY: -18, w: 104, h: 36, duration: 0.35,
+          triggers: ['fuse'], fuse: 0.01, triggerW: 196, triggerH: 70,
+          damage: 4, knockback: 340, angle: 42, maxPerType: 1,
+        },
+      },
+      // Saisie de brise (hors des 14, structure moteur) : projection
+      // haute qui relance le juggle plutôt qu'elle ne tue au bord.
+      grab: { name: 'Saisie de brise', damage: 4.5, knockback: 400, angle: 62, startup: 0.22, active: 0.10, recovery: 0.44, range: 58, push: 80 },
     },
     specials: {
       neutral: {
-        name: 'Lame de vent',
-        kind: 'projectile',
-        damage: 6,
-        knockback: 210,
-        angle: 20,
-        cooldown: 0.55,
-        startup: 0.09,
-        duration: 0.08,
-        speed: 840,
-        radius: 18,
-        life: 0.7,
-        gravity: 0,
-        // Juggle : une colonne ascendante qui aspire et soulève, départ
-        // de juggle, au lieu de la lame horizontale rapide.
+        // Bulle de pression : sphère flottant brièvement devant,
+        // aspire légèrement les proches (pullForce modéré : déplace
+        // sans verrouiller, surtout en l'air) puis éclate en repoussant. Destructible
+        // sans éclatement : le contre-jeu est de la crever ou de
+        // bouclier dans la zone (gardes D10).
+        name: 'Bulle de pression',
+        kind: 'object',
+        anim: 'bullepression',
+        damage: 7,
+        knockback: 390,
+        angle: 46,
+        cooldown: 1.0,
+        startup: 0.12,
+        duration: 0.28,
+        recovery: 0.30,
+        object: {
+          type: 'bulle-pression', name: 'Bulle de pression',
+          offsetX: 86, offsetY: -62, radius: 46,
+          vxByFacing: 55, vy: -28, dirByFacing: true,
+          duration: 0.78, fuse: 0.58, triggers: ['fuse'],
+          triggerRadius: 94, pullForce: 1780,
+          damage: 7, knockback: 390, angle: 46, push: 90,
+          hp: 7, explodeOnDestroy: false, maxPerType: 1,
+        },
+        // Cyclone aspirant : tourbillon stationnaire posé au
+        // relâchement, attire au centre (pullForce fort, rayon et
+        // durée selon la charge) puis expulse dans la direction
+        // choisie à l'axe au moment de l'éclatement (axisEject :
+        // gauche/droite = sens, haut = angle 68°, bas = 28°, neutre
+        // = facing). Destructible sans expulsion.
         charged: {
-          name: 'Colonne ascendante',
-          desc: 'Colonne de vent qui aspire et soulève à 85° : départ de juggle et anti-air.',
-          kind: 'zone',
-          damage: 8,
-          knockback: 380,
-          angle: 85,
-          cooldown: 1.3,
-          startup: 0.12,
-          duration: 0.45,
-          recovery: 0.35,
-          radius: 100,
-          height: 220,
-          bothSides: true,
-          pullForce: 520,
+          name: 'Cyclone aspirant',
+          desc: 'Tourbillon stationnaire qui attire au centre puis expulse dans la direction tenue à l\'axe ; rayon, aspiration et durée croissent avec la charge.',
+          kind: 'object',
+          anim: 'cycloneaspirant',
+          damage: 10,
+          knockback: 455,
+          angle: 48,
+          cooldown: 1.8,
+          startup: 0.10,
+          duration: 0.38,
+          recovery: 0.42,
+          chargeScaleObject: {
+            radius: [58, 92], triggerRadius: [88, 138],
+            pullForce: [2400, 3500], fuse: [0.55, 1.05],
+            damage: [8, 12], knockback: [410, 505],
+          },
+          object: {
+            type: 'cyclone-aspirant', name: 'Cyclone aspirant',
+            offsetX: 98, offsetY: -76, radius: 76,
+            duration: 1.25, fuse: 0.85, triggers: ['fuse'],
+            triggerRadius: 116, pullForce: 2950, axisEject: true,
+            damage: 10, knockback: 455, angle: 48,
+            hp: 14, explodeOnDestroy: false, maxPerType: 1,
+          },
         },
       },
       forward: {
-        name: 'Tornade horizontale',
-        kind: 'wave',
+        // Courant porteur : glissade horizontale rapide qui emporte
+        // légèrement l'adversaire touché (carryPush soutenu), mais
+        // surtout annulable tôt (dashCancel, voir moteur) : saut,
+        // attaque ou esquive pressés pendant la fenêtre coupent le
+        // courant et partent aussitôt avec le momentum — changement
+        // de trajectoire au lieu de l'engagement frontal. Sans
+        // annulation, recovery ordinaire punissable au whiff.
+        name: 'Courant porteur',
+        kind: 'dash',
+        anim: 'courantporteur',
         damage: 7,
-        knockback: 270,
-        angle: 68,
+        knockback: 320,
+        angle: 38,
+        push: 180,
         cooldown: 1.35,
-        startup: 0.16,
-        duration: 0.9,
-        speed: 340,
-        width: 70,
-        height: 110,
-        life: 0.95,
-        carry: true,
-        pushForce: 260,
+        startup: 0.09,
+        duration: 0.42,
+        recovery: 0.34,
+        speed: 860,
+        distance: 365,
+        pierce: true,
+        carryPush: 520,
+        dashCancel: { after: 0.06, until: 0.42 },
       },
       up: {
-        name: 'Courant ascendant',
+        // Sphère rebondissante : bulle sous les pieds (plateforme
+        // éphémère qui éclate ensuite, expireBurst), rebond diagonale
+        // choisie à l'axe horizontal — axe neutre = rebond vertical
+        // plus haut (verticalIfNeutral, contrairement à la catapulte
+        // Terre toujours diagonale). Aucun dégât : récupération pure,
+        // une fois par temps d'air, mesurée depuis x=±900, y=400.
+        name: 'Sphère rebondissante',
         kind: 'recovery',
+        anim: 'sphererebondissante',
         damage: 0,
         knockback: 0,
         angle: 90,
-        cooldown: 1.1,
-        startup: 0.05,
-        duration: 0.7,
-        riseVel: 920,
-        driftSpeed: 380,
+        cooldown: 1.25,
+        startup: 0.08,
+        duration: 0.42,
+        recovery: 0.30,
+        riseVel: 885,
+        driftSpeed: 565,
+        thrustTime: 0.30,
+        diagonalImpulse: true,
+        verticalIfNeutral: true,
         radius: 0,
         oncePerAirtime: true,
+        spawnObject: {
+          type: 'bulle-rebond', name: 'Sphère rebondissante',
+          offsetX: 0, w: 108, h: 30, duration: 0.55, platform: true,
+          dirByFacing: true, expireBurst: true,
+          hp: 6, explodeOnDestroy: false, maxPerType: 1,
+        },
       },
       down: {
-        name: 'Bourrasque',
-        kind: 'zone',
-        damage: 7,
-        knockback: 330,
-        angle: -35,
-        cooldown: 1.6,
-        startup: 0.14,
-        duration: 0.4,
-        radius: 115,
-        height: 100,
-        bothSides: true,
-        pushForce: 420,
+        // Déviation circulaire : fenêtre courte (0,18 s après un
+        // startup de 0,07 s) qui renvoie les projectiles adverses
+        // vers l'attaquant et repousse un attaquant au contact.
+        // Jamais contre un projectile d'ultime (clash power 3, règle
+        // moteur). Timing précis : recovery longue, whiff punissable.
+        name: 'Déviation circulaire',
+        kind: 'deflect',
+        anim: 'deviationcirculaire',
+        damage: 3,
+        knockback: 360,
+        angle: 48,
+        cooldown: 1.1,
+        startup: 0.07,
+        duration: 0.18,
+        recovery: 0.42,
+        deflect: {
+          window: 0.18, mode: 'reflect', speedMul: 1.1, radius: 46,
+          pushDamage: 3, pushKnockback: 360, pushAngle: 48,
+        },
       },
     },
     ult: {
-      name: 'Cyclone',
+      // Ouragan : cyclone mobile qui naît sur le lanceur, avance dans
+      // la direction choisie au départ et reste orientable légèrement
+      // à l'axe pendant sa vie (steer), soulève et transporte
+      // latéralement la cible prise dedans (tics faibles, lift +
+      // carry), projection finale à l'extinction si elle y est
+      // encore. Plafond moteur 32 % par activation respecté
+      // (tics ~14 % + final 11 % au maximum théorique).
+      name: 'Ouragan',
       kind: 'zone',
-      pattern: 'cyclone',
-      damage: 2,
-      knockback: 620,
-      angle: 70,
+      pattern: 'ouragan',
+      anim: 'ouragan',
+      damage: 1.8,
+      knockback: 95,
+      angle: 52,
       cooldown: 0,
-      startup: 0.4,
-      duration: 2.2,
-      radius: 170,
-      height: 340,
-      pullForce: 640,
-      pullDuration: 1.6,
+      startup: 0.42,
+      duration: 2.0,
+      radius: 180,
+      height: 330,
+      speed: 205,
+      steer: 130,
+      pullForce: 1950,
+      liftForce: 2080,
       tickInterval: 0.25,
       finalEject: true,
+      finalDamage: 11,
+      finalKnockback: 560,
+      finalAngle: 52,
     },
   },
-
   foudre: {
     key: 'foudre',
     name: 'Foudre',
@@ -595,11 +1162,11 @@ export const ELEMENTS = {
     color2: '#fff3a0',
     glow: 'rgba(255, 217, 26, 0.55)',
     description:
-      'Hit-and-run glass cannon : course la plus rapide, téléportation, stun ; air en retrait sur sa course, retombe vite, fragile, portée courte.',
+      'Vitesse et précision : impulsions, marques électriques, arcs conducteurs et relais par balise. Dangereux quand ses trajectoires sont préparées ; fragile, portée courte, startups les plus courts, micro-stun plafonné, kill par setup.',
     stats: { speed: 5, weight: 2, power: 3, jump: 4, range: 2 },
     // Déplacement : roi du sol (pic de dash le plus haut), rapport
     // air/sol 0,88 et gravité forte = entrées/sorties sèches au sol,
-    // pas de dérive ; léger, éjecté tôt.
+    // pas de dérive ; léger, éjecté tôt (fragilité = contrepartie).
     physics: {
       runSpeed: 480,
       airSpeed: 420,
@@ -608,119 +1175,233 @@ export const ELEMENTS = {
       gravityScale: 1.1,
       weightKg: 0.9,
     },
-    // Hit-and-run glass cannon : startup le plus court, portée la plus
-    // courte, recovery faible, micro-stun ; fragile (poids 0,9).
+    // Kit Wez (docs/MOVESET_WEZ.md, vague 2) : vitesse/précision.
+    // Startups les plus courts du roster sur avant/haut/bas et les
+    // aériennes, boîtes courtes et fines (lignes), dégâts bas-moyens :
+    // le kill vient du setup (marque -> Surcharge, balise -> ligne,
+    // réseau d'orage), pas de l'échange frontal. Stun partout
+    // <= 0,16 s sur les légères, plafond moteur 0,4 s (voir game.js).
     lights: {
+      // Piqûre statique : deux décharges très rapides, la dernière
+      // pose la marque électrique (3,5 s) qui arme la Surcharge.
       jabs: [
-        { name: 'Jab éclair', damage: 2.5, knockback: 160, angle: 28, startup: 0.06, active: 0.07, recovery: 0.11, box: [8, -78, 50, 40], anim: 'jab', lunge: 260 },
-        { name: 'Jab éclair', damage: 2.5, knockback: 180, angle: 30, startup: 0.04, active: 0.07, recovery: 0.12, box: [8, -80, 50, 42], anim: 'jab', lunge: 285 },
-        { name: 'Jab éclair', damage: 5, knockback: 330, angle: 36, startup: 0.07, active: 0.09, recovery: 0.24, box: [8, -84, 52, 46], anim: 'forward', lunge: 360, stun: 0.12 },
+        { name: 'Piqûre statique', damage: 2.2, knockback: 150, angle: 28, startup: 0.06, active: 0.06, recovery: 0.10, box: [8, -78, 48, 38], anim: 'piqurestatique', lunge: 280 },
+        { name: 'Piqûre statique', damage: 2.2, knockback: 170, angle: 30, startup: 0.04, active: 0.06, recovery: 0.11, box: [8, -80, 48, 40], anim: 'piqurestatique2', lunge: 300 },
+        { name: 'Piqûre statique', damage: 4.6, knockback: 320, angle: 36, startup: 0.06, active: 0.08, recovery: 0.22, box: [8, -82, 50, 44], anim: 'piqurestatiquefinal', lunge: 370, stun: 0.14, mark: { duration: 3.5 } },
       ],
-      forward: { name: 'Frappe éclair', damage: 7, knockback: 380, angle: 36, startup: 0.08, active: 0.09, recovery: 0.22, box: [8, -82, 50, 44], anim: 'forward', lunge: 390, stun: 0.15 },
-      up: { name: 'Uppercut éclair', damage: 7, knockback: 340, angle: 78, startup: 0.07, active: 0.11, recovery: 0.20, box: [-24, -144, 48, 60], anim: 'up' },
-      down: { name: 'Balayage éclair', damage: 6, knockback: 310, angle: 50, startup: 0.08, active: 0.10, recovery: 0.20, box: [6, -34, 52, 34], anim: 'down', lunge: 180, stun: 0.10 },
-      air: { name: 'Frappe aérienne éclair', damage: 5, knockback: 300, angle: 34, startup: 0.06, active: 0.11, recovery: 0.18, box: [8, -80, 52, 44], anim: 'forward', lunge: 340, stun: 0.08 },
-      airUp: { name: 'Montée éclair', damage: 6, knockback: 320, angle: 80, startup: 0.07, active: 0.11, recovery: 0.20, box: [-24, -146, 48, 60], anim: 'up' },
-      airDown: { name: 'Plongeon éclair', damage: 8, knockback: 380, angle: -60, startup: 0.10, active: 0.11, recovery: 0.30, box: [-22, -40, 52, 50], anim: 'down', stun: 0.12 },
-      grab: { name: 'Saisie éclair', damage: 6, knockback: 420, angle: 40, startup: 0.22, active: 0.10, recovery: 0.42, range: 48, stun: 0.15 },
+      // Frappe d'arc : coup de pied rectiligne, décharge en ligne
+      // étroite devant (portée moyenne mais hauteur 30 seulement :
+      // un adversaire en hauteur ou accroupi passe au-dessus/dessous).
+      forward: { name: 'Frappe d\'arc', damage: 7, knockback: 375, angle: 34, startup: 0.07, active: 0.08, recovery: 0.20, box: [8, -76, 68, 30], anim: 'frappedarc', lunge: 380, stun: 0.13 },
+      // Crochet Tesla : crochet ascendant, arc large qui touche
+      // légèrement les côtés (boîte 68 de large centrée).
+      up: { name: 'Crochet Tesla', damage: 6.5, knockback: 350, angle: 76, startup: 0.06, active: 0.10, recovery: 0.18, box: [-34, -146, 68, 62], anim: 'crochettesla', stun: 0.12 },
+      // Balayage conducteur : frappe basse + courte décharge au sol
+      // devant (objet éphémère armé après le balayage, ne double pas
+      // la touche sur la cible lancée : il prolonge le contrôle bas).
+      down: {
+        name: 'Balayage conducteur', damage: 5.5, knockback: 300, angle: 48,
+        startup: 0.07, active: 0.09, recovery: 0.18,
+        box: [6, -30, 64, 30], anim: 'balayageconducteur', lunge: 200, stun: 0.12,
+        spawnObject: {
+          type: 'decharge-sol', name: 'Balayage conducteur',
+          offsetX: 86, offsetY: -12, w: 64, h: 24, duration: 0.30, armDelay: 0.04,
+          noHitstunContact: true,
+          triggers: ['contact'], damage: 2.5, knockback: 250, angle: 40,
+          stun: 0.10, mark: { duration: 2.5 }, maxPerType: 1,
+        },
+      },
+      // Lance d'éclair : bras tendu, courte accélération rectiligne
+      // (lunge aérien le plus fort, boîte fine et courte).
+      air: { name: 'Lance d\'éclair', damage: 6, knockback: 330, angle: 36, startup: 0.05, active: 0.09, recovery: 0.16, box: [8, -78, 58, 36], anim: 'lancedclair', lunge: 430, stun: 0.12 },
+      // Retour d'arc : rotation, décharge arrière anti-poursuite,
+      // décalage propre vers l'avant (lunge, facing gardé).
+      airBack: { name: 'Retour d\'arc', damage: 6.5, knockback: 350, angle: 40, startup: 0.06, active: 0.09, recovery: 0.20, box: [-62, -80, 54, 44], anim: 'retourdarc', lunge: 300, stun: 0.14 },
+      // Fourche électrique : éclair en branches au-dessus, 3 frappes
+      // dans une boîte large et haute, marque rafraîchie au passage.
+      airUp: {
+        name: 'Fourche électrique', damage: 2, knockback: 150, angle: 80,
+        hits: 3, hitInterval: 0.06, finalKnockback: 345, finalAngle: 82,
+        startup: 0.06, active: 0.24, recovery: 0.18, box: [-42, -154, 84, 68],
+        anim: 'fourcheelectrique', stun: 0.08, mark: { duration: 2.5 },
+      },
+      // Plongeon électrique : plonge vite, ligne électrique éphémère
+      // derrière lui (objet contact : dégâts légers + marque pour qui
+      // poursuit dans la traînée, pas de double touche sur la cible
+      // du plongeon en hitstun).
+      airDown: {
+        name: 'Plongeon électrique', damage: 7.5, knockback: 385, angle: -58,
+        startup: 0.08, active: 0.11, recovery: 0.28, box: [-22, -40, 52, 50],
+        anim: 'plongeonelectrique', diveVel: 840, stun: 0.14,
+        spawnObject: {
+          type: 'ligne-electrique', name: 'Plongeon électrique',
+          offsetX: -48, offsetY: -46, w: 88, h: 32, duration: 0.45, armDelay: 0.03,
+          noHitstunContact: true,
+          triggers: ['contact'], damage: 2.5, knockback: 240, angle: 45,
+          stun: 0.10, mark: { duration: 2.5 }, maxPerType: 1,
+        },
+      },
+      // Saisie éclair (hors des 14, structure moteur) : la plus
+      // courte portée, projection qui marque pour le setup.
+      grab: { name: 'Saisie éclair', damage: 5, knockback: 410, angle: 42, startup: 0.22, active: 0.10, recovery: 0.40, range: 46, stun: 0.16, mark: { duration: 2.5 } },
     },
     specials: {
       neutral: {
-        name: 'Éclair instantané',
+        // Étincelle traqueuse : sphère à poursuite LIMITÉE (homing
+        // documenté moteur : virage max 1,7 rad/s pendant 0,6 s,
+        // vitesse constante, aucun retournement — un saut, une
+        // esquive ou un changement de hauteur franc la fait rater).
+        // Applique la marque (4 s) : c'est un outil de setup, pas
+        // un projectile de dégâts.
+        name: 'Étincelle traqueuse',
         kind: 'projectile',
-        damage: 8,
-        knockback: 280,
-        angle: 30,
-        cooldown: 0.7,
-        startup: 0.06,
-        duration: 0.06,
-        speed: 1500,
-        radius: 14,
-        life: 0.13,
+        anim: 'etincelletraqueuse',
+        damage: 5.5,
+        knockback: 240,
+        angle: 35,
+        cooldown: 0.95,
+        startup: 0.09,
+        duration: 0.08,
+        recovery: 0.26,
+        speed: 640,
+        radius: 13,
+        life: 0.95,
         gravity: 0,
-        stun: 0.25,
-        // Hit-and-run : une ruée traversante invulnérable qui repositionne
-        // en frappant, au lieu de l'éclair à distance.
+        stun: 0.14,
+        mark: { duration: 4 },
+        homing: { turnRate: 1.7, duration: 0.6 },
+        // Surcharge : décharge instantanée en arc vers l'adversaire
+        // marqué et/ou la balise (voir moteur, kind 'surcharge').
+        // Dégâts selon la charge (9 -> 16, +25 % si marqué ET
+        // balise), marque consommée si elle touche, portée 680 px.
+        // Sans marque ni balise : décharge frontale courte (150 px,
+        // dégâts réduits) — jamais un whiff total, jamais gratuite.
+        // Télégraphe : le maintien + startup 0,16 s après relâche ;
+        // bouclier/esquive pendant cette fenêtre = rien (marque
+        // conservée si bloquée/esquivée).
         charged: {
-          name: 'Ruée foudroyante',
-          desc: 'Ruée traversante invulnérable avec stun : entre, frappe, ressort de l\'autre côté.',
-          kind: 'dash',
-          damage: 11,
-          knockback: 420,
-          angle: 40,
-          cooldown: 1.6,
-          startup: 0.08,
-          duration: 0.26,
-          recovery: 0.38,
-          speed: 1150,
-          distance: 300,
-          pierce: true,
-          invuln: 0.22,
-          stun: 0.35,
+          name: 'Surcharge',
+          desc: 'Arc instantané vers l\'adversaire marqué et/ou la balise ; dégâts selon la charge, marque consommée au contact. Sans cible : décharge frontale courte.',
+          kind: 'surcharge',
+          anim: 'surcharge',
+          damage: 9,
+          maxDamage: 16,
+          knockback: 360,
+          maxKnockback: 470,
+          angle: 42,
+          cooldown: 1.7,
+          startup: 0.16,
+          duration: 0.22,
+          recovery: 0.40,
+          range: 680,
+          stun: 0.22,
+          maxStun: 0.35,
         },
       },
       forward: {
-        name: 'Dash électrique',
-        kind: 'dash',
-        damage: 10,
-        knockback: 380,
-        angle: 35,
-        cooldown: 1.2,
-        startup: 0.08,
-        duration: 0.22,
-        speed: 1050,
-        distance: 231,
+        // Double impulsion : dash rectiligne puis deuxième direction
+        // choisie dans une fenêtre de 0,30 s (8 directions), chaque
+        // impulsion touche une fois (hitDone séparé, primitive
+        // doubleDash). Aucune invulnérabilité : fragile en route.
+        name: 'Double impulsion',
+        kind: 'doubleDash',
+        anim: 'doubleimpulsion',
+        damage: 6,
+        knockback: 340,
+        angle: 38,
+        cooldown: 1.35,
+        startup: 0.07,
+        duration: 0.16,
+        recovery: 0.34,
+        speed: 980,
+        distance: 175,
+        secondSpeed: 980,
+        secondDuration: 0.16,
+        secondDistance: 175,
+        window: 0.30,
         pierce: true,
-        invuln: 0.18,
-        stun: 0.30,
+        stun: 0.14,
       },
       up: {
-        name: 'Téléportation',
+        // Arc de retour : disparition brève, réapparition au bout
+        // d'un trajet électrique choisi à l'axe (direction figée à
+        // l'appui, correction légère UNE fois pendant le startup),
+        // clampé dans la blast zone (jamais de suicide), arrivée
+        // vulnérable (recovery longue, invulnérabilité 0,12 s le
+        // temps du trajet seulement). Une fois par temps d'air.
+        // Distance 550 + impulsion d'arrivée 440 : mesuré viable
+        // en diagonale clavier depuis x=±900, y=400 sans double
+        // saut (tests/smoke.mjs) ; le prix est le cooldown, la
+        // recovery d'arrivée et l'absence totale de dégâts.
+        name: 'Arc de retour',
         kind: 'teleport',
+        anim: 'arcretour',
         damage: 0,
         knockback: 0,
         angle: 90,
-        cooldown: 1.4,
-        startup: 0.1,
-        duration: 0.16,
-        distance: 275,
+        cooldown: 1.55,
+        startup: 0.09,
+        duration: 0.14,
+        recovery: 0.40,
+        distance: 550,
         aimable: true,
-        invuln: 0.16,
+        correctable: true,
+        arrivalSpeed: 440,
+        invuln: 0.12,
         oncePerAirtime: true,
       },
       down: {
-        name: 'Décharge de zone',
-        kind: 'zone',
-        damage: 11,
-        knockback: 410,
-        angle: 55,
-        cooldown: 1.9,
-        startup: 0.2,
-        duration: 0.35,
-        radius: 110,
-        height: 95,
-        bothSides: true,
-        stun: 0.32,
+        // Paratonnerre : balise conductrice plantée au sol (max 1,
+        // PV 10 destructible, 9 s). Les attaques électriques du
+        // propriétaire créent une ligne de décharge personnage-
+        // balise (voir moteur : dégâts si l'adversaire est sur le
+        // segment, recharge de relais 0,55 s = plafond de débit,
+        // marque rafraîchie). La balise seule ne fait aucun dégât.
+        name: 'Paratonnerre',
+        kind: 'object',
+        anim: 'paratonnerre',
+        damage: 0,
+        knockback: 0,
+        angle: 45,
+        cooldown: 2.0,
+        startup: 0.14,
+        duration: 0.24,
+        recovery: 0.32,
+        groundOnly: true,
+        object: {
+          type: 'balise', name: 'Paratonnerre',
+          offsetX: 40, offsetY: -38, w: 28, h: 76,
+          duration: 9, triggers: [],
+          hp: 10, explodeOnDestroy: false, maxPerType: 1,
+        },
       },
     },
     ult: {
-      name: 'Orage ciblé',
+      // Réseau d'orage : marque l'adversaire, réseau d'arcs
+      // télégraphié 0,38 s (lignes visibles personnage-balise-
+      // adversaire), puis décharge puissante suivant la balise si
+      // elle est présente (27 % avec, 22 % sans, plafond moteur
+      // 32 %). Contre-jeu : bouclier/esquive pendant la
+      // télégraphie, sortir de portée (780 px), détruire la balise,
+      // interrompre le lanceur pendant la télégraphie.
+      name: 'Réseau d\'orage',
       kind: 'zone',
-      pattern: 'lightningStrikes',
-      damage: 5,
-      knockback: 400,
-      angle: 60,
+      pattern: 'reseauOrage',
+      anim: 'reseauorage',
+      damage: 22,
+      baliseDamage: 27,
+      knockback: 520,
+      baliseKnockback: 575,
+      angle: 48,
       cooldown: 0,
-      startup: 0.35,
-      duration: 1.8,
-      count: 5,
-      radius: 62,
-      strikeInterval: 0.28,
-      targeted: true,
-      stun: 0.25,
+      startup: 0.45,
+      duration: 0.85,
+      telegraph: 0.38,
+      range: 780,
+      mark: { duration: 5 },
+      stun: 0.35,
     },
   },
-
   glace: {
     key: 'glace',
     name: 'Glace',
@@ -728,7 +1409,7 @@ export const ELEMENTS = {
     color2: '#dff6ff',
     glow: 'rgba(127, 212, 255, 0.55)',
     description:
-      'Trapper : zones, slow et jauge de gel qui fige à 100. Lente, lourde, air faible, retombe franchement ; dégâts modérés.',
+      'Piégeage et surfaces : cristaux, ralentissement, patinage, surfaces gelées et brisures. Prépare le terrain et réduit les déplacements adverses ; lente, lourde, jauge de gel qui fige à 100.',
     stats: { speed: 2, weight: 4, power: 3, jump: 2, range: 4 },
     // Déplacement : même vitesse au sol que l'Eau, tout le reste opposé —
     // air faible (rapport 0,91), gravité forte, lourde : elle tient sa
@@ -741,128 +1422,313 @@ export const ELEMENTS = {
       gravityScale: 1.06,
       weightKg: 1.1,
     },
-    // Trapper : portée longue, startup moyen-lent, slow + jauge de gel
-    // sur chaque coup (100 points = gel bref, voir moteur).
+    // Kit Wez (docs/MOVESET_WEZ.md, vague 2) : piégeage/surfaces.
+    // Chaque coup pose du slow + de la jauge de gel (100 = gel 0,75 s
+    // puis immunité 3,5 s, voir moteur) ; le terrain se prépare par
+    // surfaces gelées (balayage, patin, plaque, glacier) où
+    // l'adversaire perd adhérence et accélération pendant que Glace
+    // patine. Lente et lourde : startups les plus longs des légères
+    // avec Terre, éjection moyenne payée par le contrôle. Aucune
+    // immobilisation au-delà de 0,75 s (jauge et Prison plafonnées).
     lights: {
+      // Gants de givre : deux frappes rapides glacées (jab 1/2, slow
+      // léger + jauge), troisième frappe croisée plus lourde qui
+      // referme l'enchaînement — structure combo du moteur.
       jabs: [
-        { name: 'Jab de givre', damage: 3, knockback: 160, angle: 30, startup: 0.06, active: 0.08, recovery: 0.17, box: [8, -78, 62, 40], anim: 'jab', lunge: 200, slow: { factor: 0.7, duration: 0.7 }, freezeGauge: 8 },
-        { name: 'Jab de givre', damage: 3, knockback: 180, angle: 32, startup: 0.07, active: 0.08, recovery: 0.18, box: [8, -80, 62, 42], anim: 'jab', lunge: 220, slow: { factor: 0.7, duration: 0.7 }, freezeGauge: 8 },
-        { name: 'Jab de givre', damage: 6, knockback: 340, angle: 42, startup: 0.11, active: 0.10, recovery: 0.34, box: [8, -84, 64, 48], anim: 'forward', lunge: 290, slow: { factor: 0.6, duration: 1.0 }, freezeGauge: 14 },
+        { name: 'Gants de givre', damage: 3, knockback: 155, angle: 28, startup: 0.06, active: 0.07, recovery: 0.16, box: [8, -78, 60, 38], anim: 'gantsdegivre', lunge: 190, slow: { factor: 0.72, duration: 0.6 }, freezeGauge: 7 },
+        { name: 'Gants de givre', damage: 3, knockback: 175, angle: 30, startup: 0.07, active: 0.07, recovery: 0.17, box: [8, -80, 60, 40], anim: 'gantsdegivre2', lunge: 210, slow: { factor: 0.72, duration: 0.6 }, freezeGauge: 7 },
+        { name: 'Gants de givre', damage: 6, knockback: 340, angle: 40, startup: 0.11, active: 0.10, recovery: 0.34, box: [8, -84, 64, 46], anim: 'gantsdegivrefinal', lunge: 280, slow: { factor: 0.6, duration: 1.0 }, freezeGauge: 14 },
       ],
-      forward: { name: 'Poing de givre', damage: 8, knockback: 365, angle: 40, startup: 0.15, active: 0.11, recovery: 0.32, box: [8, -84, 66, 48], anim: 'forward', lunge: 310, slow: { factor: 0.65, duration: 1.0 }, freezeGauge: 18 },
-      up: { name: 'Uppercut de givre', damage: 8, knockback: 350, angle: 78, startup: 0.12, active: 0.12, recovery: 0.30, box: [-30, -150, 60, 66], anim: 'up', slow: { factor: 0.7, duration: 0.8 }, freezeGauge: 14 },
-      down: { name: 'Balayage gelé', damage: 7, knockback: 330, angle: 55, startup: 0.13, active: 0.11, recovery: 0.32, box: [6, -34, 66, 34], anim: 'down', lunge: 150, slow: { factor: 0.6, duration: 1.1 }, freezeGauge: 16 },
-      air: { name: 'Coup de givre aérien', damage: 6, knockback: 300, angle: 38, startup: 0.10, active: 0.12, recovery: 0.26, box: [8, -80, 66, 46], anim: 'forward', lunge: 270, slow: { factor: 0.7, duration: 0.8 }, freezeGauge: 12 },
-      airUp: { name: 'Montée de givre', damage: 7, knockback: 330, angle: 80, startup: 0.11, active: 0.12, recovery: 0.28, box: [-28, -148, 56, 62], anim: 'up', slow: { factor: 0.7, duration: 0.8 }, freezeGauge: 12 },
-      airDown: { name: 'Plongeon de givre', damage: 9, knockback: 390, angle: -60, startup: 0.14, active: 0.12, recovery: 0.36, box: [-24, -40, 58, 52], anim: 'down', slow: { factor: 0.65, duration: 0.9 }, freezeGauge: 16 },
+      // Pointe de cristal : pointe de glace de l'avant-bras en ligne
+      // droite, longue et fine (boîte 94×26, la plus longue des
+      // légères avant hors fouet), lente à sortir, peu de propulsion.
+      forward: { name: 'Pointe de cristal', damage: 8.5, knockback: 365, angle: 36, startup: 0.15, active: 0.10, recovery: 0.34, box: [8, -74, 94, 26], anim: 'pointecristal', lunge: 170, slow: { factor: 0.65, duration: 1.0 }, freezeGauge: 18 },
+      // Arc de stalactites : petits cristaux en arc au-dessus de la
+      // tête, 3 tics qui retiennent dans l'arc puis éjection haute.
+      up: {
+        name: 'Arc de stalactites', damage: 2.3, knockback: 150, angle: 78,
+        hits: 3, hitInterval: 0.07, finalKnockback: 348, finalAngle: 80,
+        startup: 0.13, active: 0.28, recovery: 0.30, box: [-40, -156, 80, 72],
+        anim: 'arcstalactites', slow: { factor: 0.7, duration: 0.8 }, freezeGauge: 6,
+      },
+      // Balayage givrant : balayage bas qui laisse une très courte
+      // surface gelée devant (1,7 s) : l'adversaire qui retombe ou
+      // avance dessus perd l'adhérence, Glace patine dessus.
+      down: {
+        name: 'Balayage givrant', damage: 7, knockback: 330, angle: 52,
+        startup: 0.13, active: 0.11, recovery: 0.32,
+        box: [6, -32, 68, 32], anim: 'balayagegivrant', lunge: 150,
+        slow: { factor: 0.6, duration: 1.1 }, freezeGauge: 16,
+        spawnSurface: {
+          type: 'glace-bref', offsetX: 78, w: 160, duration: 1.7, maxPerType: 2,
+          foeEffect: { frictionMul: 0.18, accelMul: 0.45, capMul: 0.85 },
+          ownerEffect: { frictionMul: 0.6, accelMul: 0.95, capMul: 1.05 },
+        },
+      },
+      // Éclat frontal : cristal en avant qui se brise au contact —
+      // la frappe touche, les éclats voyagent brièvement au-delà
+      // (objet armé après la frappe, pas de double touche immédiate).
+      air: {
+        name: 'Éclat frontal', damage: 6.5, knockback: 315, angle: 36,
+        startup: 0.10, active: 0.12, recovery: 0.28, box: [8, -82, 70, 48],
+        anim: 'eclatfrontal', lunge: 240,
+        slow: { factor: 0.65, duration: 0.9 }, freezeGauge: 14,
+        spawnObject: {
+          type: 'eclats-glace', name: 'Éclat frontal',
+          offsetX: 88, offsetY: -56, w: 52, h: 34, duration: 0.26,
+          vxByFacing: 360, dirByFacing: true, armDelay: 0.10,
+          triggers: ['contact'], damage: 2.5, knockback: 270, angle: 42,
+          slow: { factor: 0.6, duration: 0.9 }, freezeGauge: 8, maxPerType: 1,
+        },
+      },
+      // Cape de givre : couche de glace derrière, frappe arrière
+      // circulaire large (boîte 70×62 derrière), facing gardé,
+      // léger décalage propre vers l'avant.
+      airBack: { name: 'Cape de givre', damage: 7.5, knockback: 352, angle: 40, startup: 0.11, active: 0.12, recovery: 0.30, box: [-78, -90, 70, 62], anim: 'capedegivre', lunge: 130, slow: { factor: 0.65, duration: 0.9 }, freezeGauge: 14 },
+      // Couronne d'icicles : pointes autour de la tête vers le haut,
+      // 2 tics dans la couronne (boîte la plus large des hauts
+      // aériens) puis éjection quasi verticale.
+      airUp: {
+        name: 'Couronne d\'icicles', damage: 3, knockback: 160, angle: 82,
+        hits: 2, hitInterval: 0.08, finalKnockback: 342, finalAngle: 84,
+        startup: 0.11, active: 0.20, recovery: 0.28, box: [-44, -164, 88, 80],
+        anim: 'couronneicicles', slow: { factor: 0.7, duration: 0.8 }, freezeGauge: 7,
+      },
+      // Chute de stalactite : plonge en pointe verticale ; à
+      // l'impact, la pointe reste plantée un instant (objet
+      // éphémère destructible, dégâts + jauge au contact) sur une
+      // courte surface gelée. Pas de rebond : la pointe se fiche.
+      airDown: {
+        name: 'Chute de stalactite', damage: 9, knockback: 385, angle: -58,
+        startup: 0.14, active: 0.14, recovery: 0.36, box: [-24, -42, 54, 54],
+        anim: 'chutestalactite', diveVel: 860,
+        slow: { factor: 0.6, duration: 1.0 }, freezeGauge: 16,
+        onLandObject: {
+          type: 'stalactite', name: 'Chute de stalactite',
+          offsetX: 0, offsetY: -34, w: 46, h: 68, duration: 0.55,
+          armDelay: 0.04, triggers: ['contact'], triggerW: 92, triggerH: 76,
+          damage: 4, knockback: 320, angle: 58,
+          slow: { factor: 0.55, duration: 1.1 }, freezeGauge: 14,
+          hp: 6, explodeOnDestroy: false, maxPerType: 1,
+        },
+        onLandSurface: {
+          type: 'glace-bref', offsetX: 0, w: 150, duration: 1.5, maxPerType: 2,
+          foeEffect: { frictionMul: 0.18, accelMul: 0.45, capMul: 0.85 },
+          ownerEffect: { frictionMul: 0.6, accelMul: 0.95, capMul: 1.05 },
+        },
+      },
+      // Saisie de givre (hors des 14, structure moteur) : projection
+      // qui remplit la jauge, slow à la retombée.
       grab: { name: 'Saisie de givre', damage: 6, knockback: 410, angle: 45, startup: 0.22, active: 0.10, recovery: 0.50, range: 58, slow: { factor: 0.6, duration: 1.0 }, freezeGauge: 20 },
     },
     specials: {
       neutral: {
-        name: 'Pic de glace',
+        // Éclat de grêle : projectile en cloche qui rebondit UNE fois
+        // au sol (groundBounce) puis se brise à l'impact final —
+        // fragments ralentissants posés au point d'impact
+        // (shardBurst, armés après 0,34 s : punissent la retombée,
+        // ne doublent pas la touche directe).
+        name: 'Éclat de grêle',
         kind: 'projectile',
-        damage: 8,
-        knockback: 240,
-        angle: 25,
-        cooldown: 0.75,
-        startup: 0.13,
+        anim: 'eclatgrele',
+        damage: 6.5,
+        knockback: 265,
+        angle: 34,
+        cooldown: 0.85,
+        startup: 0.14,
         duration: 0.08,
-        speed: 700,
-        radius: 13,
-        life: 0.85,
-        gravity: 350,
-        slow: { factor: 0.55, duration: 1.6 },
-        freezeGauge: 28,
-        // Trapper : une zone de givre persistante qui contrôle l'espace
-        // et remplit la jauge de gel, au lieu du pic unique.
+        recovery: 0.32,
+        speed: 640,
+        launchAngle: 14,
+        radius: 12,
+        life: 1.45,
+        gravity: 950,
+        slow: { factor: 0.55, duration: 1.5 },
+        freezeGauge: 24,
+        groundBounce: { count: 1, vyMul: 0.58, vxMul: 0.82, minVy: 330 },
+        shardBurst: {
+          type: 'fragments-grele', name: 'Éclat de grêle',
+          w: 140, h: 44, duration: 0.55, armDelay: 0.34,
+          triggers: ['contact'], damage: 2.5, knockback: 240, angle: 48,
+          slow: { factor: 0.5, duration: 1.2 }, freezeGauge: 12, maxPerType: 2,
+        },
+        // Prison cristalline : projectile lent qui enferme
+        // brièvement dans un cristal SI assez chargé. Échelle de
+        // charge (maintien au-delà du seuil 0,35 s) : dégâts, rayon
+        // et éjection croissent, le projectile ralentit, la jauge
+        // baisse (le gel remplace l'accumulation). Immobilisation
+        // seulement au-delà de 45 % de l'échelle, de 0,35 s à
+        // 0,75 s MAXIMUM (plafond moteur, comme la jauge), suivie
+        // de l'immunité 3,5 s ; faible charge = slow + jauge
+        // seulement. Contre-jeu : bouclier et esquive annulent
+        // tout (règles D10/D11), le projectile se détruit au clash
+        // (power 2 : une légère directionnelle le brise, un jab le
+        // fissure), l'immunité de gel bloque prison ET jauge.
         charged: {
-          name: 'Prison de givre',
-          desc: 'Zone de givre des deux côtés : slow fort et +45 jauge de gel, contrôle d\'espace.',
-          kind: 'zone',
-          damage: 10,
-          knockback: 360,
-          angle: 60,
-          cooldown: 1.8,
-          startup: 0.18,
-          duration: 0.5,
-          recovery: 0.42,
-          radius: 130,
-          height: 140,
-          bothSides: true,
-          slow: { factor: 0.55, duration: 1.4 },
-          freezeGauge: 45,
+          name: 'Prison cristalline',
+          desc: 'Projectile lent qui enferme brièvement dans un cristal si assez chargé (0,35 à 0,75 s max, puis immunité) ; faible charge = slow et jauge seulement. Bouclier, esquive et destruction du cristal sont le contre-jeu.',
+          kind: 'projectile',
+          anim: 'prisoncristalline',
+          damage: 7,
+          knockback: 210,
+          angle: 42,
+          cooldown: 2.0,
+          startup: 0.16,
+          duration: 0.10,
+          recovery: 0.40,
+          speed: 400,
+          launchAngle: 4,
+          radius: 17,
+          life: 1.25,
+          gravity: 160,
+          slow: { factor: 0.5, duration: 1.6 },
+          freezeGauge: 30,
+          prison: { threshold: 0.45, minDuration: 0.35, maxDuration: 0.75 },
+          chargeScaleProjectile: {
+            damage: [6, 9], radius: [15, 21], speed: [430, 360],
+            knockback: [190, 240], freezeGauge: [34, 20],
+          },
         },
       },
       forward: {
-        name: 'Glissade gelée',
+        // Patin de banquise : glissade rapide sur glace créée sous
+        // les pieds (trailSurface : segments gelés derrière elle,
+        // l'adversaire y perd l'adhérence, Glace y patine).
+        // Correction légère à l'axe pendant la glissade (dashSteer :
+        // freiner à 55 % ou pousser à 116 %, jamais de retournement),
+        // interruption par attaque seulement (dashCancel
+        // attackOnly : ni saut ni esquive, la glissade est engagée).
+        // Arrêt net sur impact (pierce false).
+        name: 'Patin de banquise',
         kind: 'dash',
-        damage: 9,
-        knockback: 340,
+        anim: 'patinbanquise',
+        damage: 8.5,
+        knockback: 338,
         angle: 30,
-        cooldown: 1.4,
-        startup: 0.12,
-        duration: 0.38,
-        speed: 720,
-        distance: 274,
+        cooldown: 1.5,
+        startup: 0.11,
+        duration: 0.40,
+        recovery: 0.34,
+        speed: 790,
+        distance: 305,
         pierce: false,
         slow: { factor: 0.6, duration: 1.2 },
-        freezeGauge: 22,
-        trailDuration: 1.6,
+        freezeGauge: 20,
+        dashSteer: { accel: 1500, minMul: 0.55, maxMul: 1.16 },
+        dashCancel: { after: 0.05, until: 0.40, attackOnly: true },
+        trailSurface: {
+          type: 'glace-patin', w: 180, duration: 2.4, interval: 0.09,
+          maxPerType: 6, maxPerOwner: 10,
+          foeEffect: { frictionMul: 0.16, accelMul: 0.42, capMul: 0.85 },
+          ownerEffect: { frictionMul: 0.5, accelMul: 1.0, capMul: 1.08 },
+        },
       },
       up: {
-        name: 'Pilier de glace',
-        kind: 'pillar',
-        damage: 9,
-        knockback: 360,
-        angle: 70,
-        cooldown: 1.3,
-        startup: 0.14,
-        duration: 0.55,
-        offsetX: 0,
-        width: 52,
-        height: 170,
-        riseTime: 0.14,
-        riseVel: 760,
-        driftSpeed: 240,
-        recovery: true,
-        freezeGauge: 22,
+        // Rebond de cristal : disque de glace sous les pieds brisé
+        // d'un talon, propulsion diagonale choisie à l'axe
+        // horizontal (sinon facing, direction verrouillée), brisure
+        // qui touche autour du point de départ. Le disque reste
+        // brièvement une plateforme (1,05 s, destructible) : on
+        // peut retomber dessus, l'adversaire aussi. Récupération
+        // mesurée depuis x=±900, y=400 dans tests/smoke.mjs.
+        name: 'Rebond de cristal',
+        kind: 'recovery',
+        anim: 'rebondcristal',
+        damage: 5,
+        knockback: 305,
+        angle: 55,
+        cooldown: 1.4,
+        startup: 0.12,
+        duration: 0.42,
+        recovery: 0.34,
+        riseVel: 875,
+        driftSpeed: 550,
+        thrustTime: 0.31,
+        diagonalImpulse: true,
+        radius: 54,
+        slow: { factor: 0.65, duration: 0.9 },
+        freezeGauge: 12,
         oncePerAirtime: true,
+        spawnObject: {
+          type: 'disque-cristal', name: 'Rebond de cristal',
+          offsetX: 0, w: 124, h: 22, duration: 1.05, platform: true,
+          dirByFacing: true, hp: 8, explodeOnDestroy: false, maxPerType: 1,
+        },
       },
       down: {
-        name: 'Sol gelé',
-        kind: 'trap',
-        damage: 4,
-        knockback: 160,
-        angle: 45,
-        cooldown: 2.4,
-        startup: 0.2,
-        duration: 0.3,
-        width: 260,
-        trapDuration: 4.0,
-        frictionScale: 0.18,
-        slow: { factor: 0.75, duration: 0.8 },
-        freezeGauge: 18,
+        // Plaque gelée : zone rectangulaire gelée posée au sol
+        // (370 px, 5,5 s, plafond 1 : reposer remplace). Adversaires
+        // sans adhérence ni accélération (friction ×0,12,
+        // accélération ×0,38, plafond ×0,8) ; Glace patine dessus
+        // (friction ×0,55, plafond relevé). Aucun dégât : c'est le
+        // terrain préparé, pas un piège. Au sol uniquement.
+        name: 'Plaque gelée',
+        kind: 'surface',
+        anim: 'plaquegelee',
+        damage: 0,
+        knockback: 0,
+        angle: 30,
+        cooldown: 2.6,
+        startup: 0.18,
+        duration: 0.30,
+        recovery: 0.38,
         groundOnly: true,
+        surface: {
+          type: 'glace', offsetX: 40, w: 370, duration: 5.5, maxPerType: 1,
+          foeEffect: { frictionMul: 0.12, accelMul: 0.38, capMul: 0.8 },
+          ownerEffect: { frictionMul: 0.55, accelMul: 1.0, capMul: 1.08 },
+        },
       },
     },
     ult: {
-      name: 'Blizzard',
-      kind: 'zone',
-      pattern: 'blizzard',
-      damage: 2.5,
-      knockback: 560,
-      freezeGauge: 20,
-      angle: 55,
+      // Glacier : vague de glace au sol dans la direction choisie
+      // pendant le startup (axe horizontal, sinon facing) qui laisse
+      // des surfaces gelées derrière elle, des cristaux surgissant
+      // sur son trajet, ralentit et remplit la jauge au premier
+      // contact, emporte, puis projette à la brisure finale.
+      // 8 + cristaux 4 + brisure 11, plafond moteur 32 % par
+      // activation respecté quoi qu'il arrive. Équilibrage
+      // 2026-12-26 : mesuré 29 % cible immobile et KO centre dès
+      // ~75 % (le plus tôt des ultimes) avec slow/jauge/surfaces en
+      // plus ; cristaux 5 -> 4 et brisure 565 -> 520 ramènent à
+      // 27 % et KO dès ~80 %, toujours le plus fort en échange du
+      // startup le plus long après Rupture (0,48 s) et d'une vague
+      // lente (335 px/s).
+      name: 'Glacier',
+      kind: 'wave',
+      pattern: 'glacier',
+      anim: 'glacier',
+      damage: 8,
+      knockback: 320,
+      angle: 28,
+      push: 60,
       cooldown: 0,
-      startup: 0.45,
-      duration: 2.4,
-      radius: 300,
-      height: 320,
-      tickInterval: 0.3,
-      pullForce: 0,
-      slow: { factor: 0.45, duration: 2.4 },
-      freeze: { duration: 1.6 },
+      startup: 0.48,
+      duration: 1.7,
+      speed: 335,
+      width: 155,
+      height: 125,
+      life: 1.7,
+      carry: true,
+      pushForce: 240,
+      slow: { factor: 0.45, duration: 2.2 },
+      freezeGauge: 24,
+      crystalInterval: 0.34,
+      crystalDamage: 4,
+      crystalKnockback: 430,
+      crystalAngle: 72,
+      surfaceTrail: {
+        type: 'glace-ult', w: 230, duration: 4.2, interval: 0.20,
+        maxPerType: 5, maxPerOwner: 8,
+        foeEffect: { frictionMul: 0.15, accelMul: 0.4, capMul: 0.82 },
+        ownerEffect: { frictionMul: 0.55, accelMul: 0.95, capMul: 1.06 },
+      },
       finalEject: true,
+      finalAfter: 1.05,
+      finalRadius: 345,
+      finalDamage: 11,
+      finalKnockback: 520,
+      finalAngle: 46,
     },
   },
 };
