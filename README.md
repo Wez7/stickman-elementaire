@@ -14,6 +14,12 @@ Version un seul fichier : `dist/stickman-elementaire.html`
   (ou bouton « Deux joueurs au clavier ») → choix des éléments → combat.
 - 3 vies, 5 minutes, pourcentage d'éjection, double saut, bouclier,
   esquive, jauge d'ultime. Spécial + haut = récupération.
+- Menu : entraînement (mannequin réglable, hitboxes), tournoi local
+  4–8 joueurs, statistiques d'équilibrage (journal de match, matrice 6×6),
+  manettes (remappage, zones mortes, calibration), réglages de match
+  (vies, temps, ultimes, interactions élémentaires).
+- Interactions élémentaires v1 entre attaques : vapeur, fonte, gel de
+  vague, paratonnerre, conduction, attise. Overlay performance : F9.
 
 ## Contrôles
 
@@ -25,7 +31,8 @@ Version un seul fichier : `dist/stickman-elementaire.html`
 | Spécial élémentaire | B / Rond | G | Pavé num. 2 |
 | Ultime | Y / Triangle | T | Pavé num. . |
 | Bouclier | Gâchettes | H | Pavé num. 3 |
-| Esquive | Boutons supérieurs | R | Pavé num. 0 |
+| Esquive | RB / R1 | R | Pavé num. 0 |
+| Attrapage anti-bouclier | LB / L1 | E | Pavé num. 5 |
 | Pause | Start | Échap | — |
 
 Attaque ou spécial + direction = coup différent.
@@ -40,8 +47,12 @@ Page statique, Canvas 2D, simulation 60 Hz à pas fixe, aucun asset externe
 - `src/render.js` — arène, stickmen articulés animés, projectiles, effets, particules
 - `src/audio.js` — sons et musique synthétisés WebAudio
 - `src/game.js` — moteur : écrans, physique, combat, caméra, HUD
+- `src/interactions.js` — interactions élémentaires v1 (6 paires)
+- `src/journal.js` — journal de match et statistiques d'équilibrage
+- `src/perf.js` — mesure FPS/frame/latence, qualité adaptative
 - `src/ai.js` — IA (hors V1, branchement en phase finale)
-- `docs/` — game dev plan, contrat d'interface, équilibrage/QA, revue externe
+- `docs/` — game dev plan, liste des attaques (`ATTAQUES.md`), backlog
+  d'améliorations (`AMELIORATIONS.md`), équilibrage/QA, revue externe
 
 ## Tests
 
@@ -52,7 +63,7 @@ for f in src/*.js; do node --check "$f"; done
 
 ## Feuille de route
 
-1. V1 deux joueurs validée en playtest (ressenti, équilibrage).
-2. Interactions élémentaires entre attaques (eau/feu, feu/glace, foudre/eau…).
-3. Latence : mesure entrée → affichage, stabilité du temps de frame.
+1. Playtest deux joueurs manettes réelles (ressenti, équilibrage sur journal).
+2. Interactions élémentaires v2 (9 paires restantes du backlog).
+3. Arènes supplémentaires, audio dynamique.
 4. IA solo en dernier.
