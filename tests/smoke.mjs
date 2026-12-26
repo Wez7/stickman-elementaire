@@ -766,6 +766,235 @@ reset();
 }
 reset();
 
+// ---------- Caméra prédictive / fluidité moteur ----------
+// Trajectoires simulées : les deux combattants restent dans le cadre,
+// zoom continu (delta borné par frame), déplacement caméra borné.
+{
+  const cam = stick.game.cam;
+  const mkF = (x, y, vx = 0, vy = 0) => ({ x, y, vx, vy, dead: false, respawn: 0, stocks: 3 });
+  const sx = (f) => (f.x - cam.x) * cam.scale + 640;
+  const sy = (f) => (f.y - cam.y) * cam.scale + 360;
+  // Joue une trajectoire : step(i, dt) déplace les combattants, puis la
+  // caméra avance d'une frame. Retourne marges et deltas maximaux.
+  const trajectory = (fighters, n, dt, step) => {
+    stick.resetCamera(fighters);
+    let minMargin = Infinity, maxDScale = 0, maxCamStep = 0, prevScale = cam.scale;
+    let prevX = cam.x, prevY = cam.y;
+    for (let i = 0; i < n; i++) {
+      step(i, dt);
+      stick.updateCamera(dt, fighters);
+      for (const f of fighters) {
+        if (f.dead) continue;
+        minMargin = Math.min(minMargin, sx(f), 1280 - sx(f), sy(f) - 60, 720 - sy(f));
+      }
+      maxDScale = Math.max(maxDScale, Math.abs(cam.scale - prevScale));
+      maxCamStep = Math.max(maxCamStep, Math.hypot(cam.x - prevX, cam.y - prevY));
+      prevScale = cam.scale; prevX = cam.x; prevY = cam.y;
+    }
+    return { minMargin, maxDScale, maxCamStep };
+  };
+  const checkTraj = (label, r, dt) => {
+    assert(r.minMargin >= 0, `caméra ${label} : combattants dans le cadre (marge min ${r.minMargin.toFixed(0)} px)`);
+    assert(r.maxDScale <= 0.032 * (dt * 60) + 0.002,
+      `caméra ${label} : zoom continu (delta max ${r.maxDScale.toFixed(4)}/frame)`);
+    assert(r.maxCamStep <= stick.CAM.maxSpeed * dt + 2,
+      `caméra ${label} : déplacement borné (${r.maxCamStep.toFixed(1)} px/frame)`);
+  };
+  // Cible prédictive : le look-ahead suit la vitesse commune et anticipe
+  // l'écartement (zoom out avant que la distance réelle ne grandisse).
+  {
+    const still = stick.cameraTarget([mkF(-190, 0), mkF(190, 0)]);
+    const drift = stick.cameraTarget([mkF(-190, 0, 400), mkF(190, 0, 400)]);
+    const apart = stick.cameraTarget([mkF(-190, 0, -800), mkF(190, 0, 800)]);
+    assert(drift.x > still.x + 60, `caméra : look-ahead dans le sens du déplacement (${still.x.toFixed(0)} -> ${drift.x.toFixed(0)})`);
+    assert(apart.scale < still.scale - 0.08,
+      `caméra : zoom anticipé sur écartement (${still.scale.toFixed(2)} -> ${apart.scale.toFixed(2)})`);
+  }
+  // Éjection horizontale violente (1900 px/s) jusqu'au blast.
+  {
+    const a = mkF(0, -120, 1900, -700), b = mkF(-160, 0);
+    const r = trajectory([a, b], 40, 1 / 60, (i, dt) => {
+      if (a.x > 850) return;
+      a.vy = Math.min(920, a.vy + 1750 * dt);
+      a.vx -= Math.sign(a.vx) * Math.min(Math.abs(a.vx), 520 * dt);
+      a.x += a.vx * dt; a.y += a.vy * dt;
+    });
+    checkTraj('éjection horizontale 1900 px/s', r, 1 / 60);
+  }
+  // Éjection verticale vers le blast haut.
+  {
+    const a = mkF(0, -200, 250, -1650), b = mkF(150, 0);
+    const r = trajectory([a, b], 35, 1 / 60, (i, dt) => {
+      if (a.y < -690) return;
+      a.vy += 1750 * dt; a.x += a.vx * dt; a.y += a.vy * dt;
+    });
+    checkTraj('éjection verticale', r, 1 / 60);
+  }
+  // Course en sens opposés, chute commune, récupération du même côté.
+  {
+    const a = mkF(-60, 0, -470), b = mkF(60, 0, 470);
+    checkTraj('course opposée', trajectory([a, b], 85, 1 / 60, (i, dt) => {
+      a.x += a.vx * dt; b.x += b.vx * dt;
+    }), 1 / 60);
+    const c = mkF(-200, -100, 0, 300), d = mkF(200, -100, 0, 300);
+    checkTraj('chute commune', trajectory([c, d], 45, 1 / 60, (i, dt) => {
+      for (const f of [c, d]) { f.vy = Math.min(1334, f.vy + 1750 * dt); f.y += f.vy * dt; }
+    }), 1 / 60);
+    const e = mkF(500, 200, 420, -500), g = mkF(620, 260, 380, -300);
+    checkTraj('récupération même côté', trajectory([e, g], 45, 1 / 60, (i, dt) => {
+      for (const f of [e, g]) { f.vy = Math.min(920, f.vy + 1750 * dt); f.x += f.vx * dt; f.y += f.vy * dt; }
+    }), 1 / 60);
+  }
+  // Même éjection à 144 Hz et 30 Hz : cadre tenu, deltas proportionnels.
+  for (const hz of [144, 30]) {
+    const a = mkF(0, -120, 1900, -700), b = mkF(-160, 0);
+    const r = trajectory([a, b], Math.round(hz * 0.66), 1 / hz, (i, dt) => {
+      if (a.x > 850) return;
+      a.vy = Math.min(920, a.vy + 1750 * dt);
+      a.vx -= Math.sign(a.vx) * Math.min(Math.abs(a.vx), 520 * dt);
+      a.x += a.vx * dt; a.y += a.vy * dt;
+    });
+    checkTraj(`éjection à ${hz} Hz`, r, 1 / hz);
+  }
+  // KO puis réapparition : fondu de poids, caméra pré-placée au respawn,
+  // zoom continu pendant toute la transition.
+  {
+    const a = mkF(420, 0), b = mkF(855, -100);
+    b.dead = true; b.respawn = 1.1; b.stocks = 2;
+    let respawnMargin = null;
+    const r = trajectory([a, b], 150, 1 / 60, (i, dt) => {
+      if (b.dead) {
+        b.respawn -= dt;
+        if (b.respawn <= 0) {
+          b.dead = false; b.x = 0; b.y = -340; b.vx = 0; b.vy = 0;
+          respawnMargin = 'pending';
+        }
+      } else {
+        b.vy = Math.min(920, b.vy + 1750 * dt); b.y += b.vy * dt;
+        if (respawnMargin === 'pending')
+          respawnMargin = Math.min(sx(b), 1280 - sx(b), sy(b), 720 - sy(b));
+      }
+    });
+    checkTraj('KO + réapparition', r, 1 / 60);
+    assert(respawnMargin !== null && respawnMargin >= 0,
+      `caméra : réapparition déjà dans le cadre (marge ${respawnMargin?.toFixed(0)} px)`);
+  }
+  // En jeu : combattants aux bords de la plateforme principale.
+  {
+    const [a, b] = reset();
+    a.x = -400; b.x = 400; a.vx = 0; b.vx = 0;
+    let prevScale = cam.scale, maxDScale = 0;
+    for (let i = 0; i < 90; i++) {
+      frames(1);
+      maxDScale = Math.max(maxDScale, Math.abs(cam.scale - prevScale));
+      prevScale = cam.scale;
+    }
+    assert(sx(a) >= 30 && sx(a) <= 1250 && sx(b) >= 30 && sx(b) <= 1250,
+      `caméra en jeu : bords de plateforme dans le cadre (${sx(a).toFixed(0)}, ${sx(b).toFixed(0)})`);
+    assert(maxDScale <= 0.032, `caméra en jeu : zoom continu (delta max ${maxDScale.toFixed(4)}/frame)`);
+  }
+  // Compte à rebours : caméra déjà au cadre de départ, aucune dérive.
+  {
+    releaseAll(); stick.startMatch();
+    const { x, y, scale } = cam;
+    frames(60);
+    assert(Math.hypot(cam.x - x, cam.y - y) < 0.5 && Math.abs(cam.scale - scale) < 0.001,
+      'compte à rebours : caméra immobile au cadre de départ');
+    reset();
+  }
+  // Pause : image figée (caméra + alpha), reprise sans saut ni fondu.
+  {
+    reset();
+    key('KeyD'); frames(20); key('KeyD', false);
+    tap('Escape', 2);
+    assert(stick.game.screen === 'pause' && stick.getFade() === 0, 'pause : aucun fondu');
+    const frozen = { x: cam.x, y: cam.y, scale: cam.scale, alpha: stick.getRenderAlpha() };
+    frames(30);
+    assert(cam.x === frozen.x && cam.y === frozen.y && cam.scale === frozen.scale
+      && stick.getRenderAlpha() === frozen.alpha, 'pause : caméra et interpolation figées');
+    tap('Escape', 2);
+    assert(stick.game.screen === 'fight', 'pause : reprise du combat');
+    reset();
+  }
+  // Hitstop : gel caméra/alpha, durée en secondes indépendante du refresh.
+  {
+    reset();
+    key('KeyD'); frames(15); key('KeyD', false);
+    stick.game.hitstop = 0.1;
+    const frozen = { x: cam.x, y: cam.y, scale: cam.scale };
+    frames(3);
+    assert(stick.game.hitstop > 0 && cam.x === frozen.x && cam.y === frozen.y
+      && cam.scale === frozen.scale, 'hitstop : caméra figée pendant le gel');
+    frames(10);
+    assert(stick.game.hitstop <= 0, 'hitstop : gel terminé après sa durée');
+    const framesMs = (n, ms) => {
+      for (let i = 0; i < n; i++) { now += ms; const cb = rafCb; rafCb = null; cb(now); }
+    };
+    const countHitstop = (ms) => {
+      reset(); stick.game.hitstop = 7 / 60;
+      let n = 0;
+      while (stick.game.hitstop > 0 && n < 60) { framesMs(1, ms); n++; }
+      return n;
+    };
+    const at60 = countHitstop(16.7), at144 = countHitstop(1000 / 144);
+    assert(at60 === 7 && at144 >= 16 && at144 <= 18,
+      `hitstop : 7 frames à 60 Hz = ${at144} frames à 144 Hz (durée constante)`);
+    reset();
+  }
+  // Slowmo KO : positions continues à l'entrée et à la sortie du ralenti.
+  {
+    const [a, b] = reset();
+    a.x = -300; a.y = -420; a.vx = 850; a.vy = 0; a.onGround = false; b.x = 350;
+    stick.game.slowmo = 0.35;
+    let prevX = a.x, maxStep = 0;
+    for (let i = 0; i < 45; i++) { frames(1); maxStep = Math.max(maxStep, Math.abs(a.x - prevX)); prevX = a.x; }
+    assert(maxStep <= 16, `slowmo : aucun saut de position (pas max ${maxStep.toFixed(1)} px/frame)`);
+    reset();
+  }
+  // Transition d'écran : fondu canvas bref, éteint en ~0,14 s.
+  {
+    stick.show('menu');
+    assert(stick.getFade() > 0, 'transition : fondu déclenché vers le menu');
+    frames(20);
+    assert(stick.getFade() === 0, 'transition : fondu terminé');
+    reset(); frames(12);
+  }
+  // Budget frame mesuré en simulation (canvas stub : logique + rendu
+  // logique, hors rasterisation navigateur).
+  {
+    reset();
+    key('KeyD'); key('ArrowLeft');
+    const frameTimes = [];
+    for (let i = 0; i < 600; i++) {
+      if (i % 50 === 0) key('KeyF');
+      if (i % 50 === 2) key('KeyF', false);
+      if (i % 50 === 25) key('Numpad1');
+      if (i % 50 === 27) key('Numpad1', false);
+      const f0 = performance.now();
+      frames(1);
+      frameTimes.push(performance.now() - f0);
+    }
+    frameTimes.sort((x, y) => x - y);
+    const avgMs = frameTimes.reduce((s, v) => s + v, 0) / frameTimes.length;
+    const p95Ms = frameTimes[Math.floor(frameTimes.length * 0.95)];
+    key('KeyD', false); key('ArrowLeft', false);
+    console.log(`PERF sim+rendu logique : moy ${avgMs.toFixed(3)} ms/frame, p95 ${p95Ms.toFixed(3)} ms, `
+      + `max ${frameTimes[frameTimes.length - 1].toFixed(3)} ms (600 frames, canvas stub)`);
+    assert(avgMs < 4, `budget frame : ${avgMs.toFixed(3)} ms/frame en simulation (< 4 ms)`);
+    const fa = mkF(-190, 0, 300), fb = mkF(190, 0, -300);
+    stick.resetCamera([fa, fb]);
+    const c0 = performance.now();
+    for (let i = 0; i < 20000; i++) {
+      fa.x = Math.sin(i * 0.01) * 400; fb.x = -fa.x;
+      stick.updateCamera(1 / 60, [fa, fb]);
+    }
+    const camUs = (performance.now() - c0) / 20000 * 1000;
+    console.log(`PERF caméra : ${camUs.toFixed(2)} µs/update (20000 updates)`);
+    assert(camUs < 50, `budget caméra : ${camUs.toFixed(2)} µs/update (< 50 µs)`);
+    reset();
+  }
+}
+
 // Détection manettes : l'appui qui réveille rejoint, n'importe quel
 // bouton rejoint, le stick rejoint, mapping non standard accepté.
 {
@@ -1998,6 +2227,173 @@ reset();
       value: { getGamepads: () => [] }, configurable: true,
     });
     reset();
+  }
+}
+
+
+// ---------- Branche hooks audio : intensité, panoramique, signatures, réglages ----------
+{
+  const near = (v, target) => Math.abs(v - target) < 0.01;
+  // Intensité musicale : croissante avec le % max puis les vies perdues.
+  {
+    const [a, b] = reset('feu', 'glace'); frames(2);
+    const i0 = stick.sound.getMusicIntensity();
+    assert(near(i0, 0.22), `audio-hooks : intensité de départ 0,22 (${i0.toFixed(2)})`);
+    b.percent = 75; frames(2);
+    const i1 = stick.sound.getMusicIntensity();
+    assert(near(i1, 0.46) && i1 > i0, `audio-hooks : 75 % -> intensité 0,46 (${i1.toFixed(2)})`);
+    b.percent = 150; frames(2);
+    const i2 = stick.sound.getMusicIntensity();
+    assert(near(i2, 0.70) && i2 > i1, `audio-hooks : 150 % -> intensité 0,70 (${i2.toFixed(2)})`);
+    a.stocks = 2; b.stocks = 2; frames(2); // 2 vies perdues sur 6
+    const i3 = stick.sound.getMusicIntensity();
+    assert(near(i3, 0.80) && i3 > i2,
+      `audio-hooks : vies perdues -> intensité 0,80 (${i3.toFixed(2)})`);
+    // Bornes et cas limites de la formule pure.
+    const hi = stick.musicIntensityFor([
+      { percent: 999, stocks: 0, dead: false }, { percent: 0, stocks: 1, dead: false }]);
+    const lo = stick.musicIntensityFor([
+      { percent: -50, stocks: 3, dead: false }, { percent: 0, stocks: 3, dead: false }]);
+    const deadIgnored = stick.musicIntensityFor([
+      { percent: 200, stocks: 3, dead: true }, { percent: 0, stocks: 3, dead: false }]);
+    assert(hi <= 1 && near(hi, 0.95) && near(lo, 0.22) && near(deadIgnored, 0.22),
+      `audio-hooks : intensité bornée 0..1, % du mort ignoré (${hi.toFixed(2)}/${lo.toFixed(2)})`);
+    // Hors combat : retour au calme (menu et compte à rebours).
+    stick.show('menu'); frames(2);
+    assert(near(stick.sound.getMusicIntensity(), 0.15),
+      `audio-hooks : menu = retour au calme 0,15 (${stick.sound.getMusicIntensity().toFixed(2)})`);
+    stick.game.choices = ['feu', 'glace']; stick.startMatch(); frames(2);
+    assert(stick.game.countdown > 0 && near(stick.sound.getMusicIntensity(), 0.15),
+      'audio-hooks : compte à rebours au calme');
+    reset('feu', 'glace'); frames(2);
+    assert(near(stick.sound.getMusicIntensity(), 0.22),
+      'audio-hooks : reprise du combat, intensité de base restaurée');
+  }
+  // Panoramique : signé selon la position écran, clampé à ±0,85.
+  {
+    reset('feu', 'glace');
+    stick.game.cam.x = 0; stick.game.cam.scale = 1;
+    assert(stick.panForX(0) === 0 && near(stick.panForX(-640), -0.85)
+      && near(stick.panForX(640), 0.85) && near(stick.panForX(-320), -0.425)
+      && near(stick.panForX(9999), 0.85) && near(stick.panForX(-9999), -0.85),
+      'audio-hooks : pan centre 0, bords ±0,85, hors champ clampé');
+    const [a] = stick.game.fighters; a.x = 320;
+    assert(stick.panForFighter(a) > 0.4, 'audio-hooks : pan combattant à droite positif');
+  }
+  // Signatures élémentaires + pan des effets, via espion sur sound.play.
+  {
+    const calls = [];
+    const origPlay = stick.sound.play.bind(stick.sound);
+    stick.sound.play = (name, opts) => { calls.push({ name, pan: opts?.pan }); return true; };
+    const find = (name) => calls.find(c => c.name === name);
+    try {
+      // Spécial Feu à gauche : signature special-feu, pan négatif, pas de générique.
+      let [a, b] = reset('feu', 'glace');
+      a.x = -300; b.x = 300; a.facing = 1; b.facing = -1; frames(3);
+      calls.length = 0;
+      tap('KeyG', 2); frames(25);
+      const spec = find('special-feu');
+      assert(spec && spec.pan < -0.1 && !find('explosion') && !find('projectile'),
+        `audio-hooks : spécial = special-feu pan gauche (${spec?.pan.toFixed(2)})`);
+      // Ultime Feu à gauche, puis à droite après reset : signe inversé.
+      frames(50); // recovery du spécial écoulée (ultime non bufferisé)
+      a.ultGauge = 260; calls.length = 0;
+      tap('KeyT', 2); frames(5);
+      const ultL = find('ult-feu');
+      assert(ultL && ultL.pan < -0.1 && !find('ult'),
+        `audio-hooks : ultime = ult-feu pan gauche (${ultL?.pan.toFixed(2)})`);
+      [a, b] = reset('feu', 'glace');
+      a.x = 300; b.x = -300; a.facing = -1; b.facing = 1; frames(3);
+      a.ultGauge = 260; calls.length = 0;
+      tap('KeyT', 2); frames(5);
+      const ultR = find('ult-feu');
+      assert(ultR && ultR.pan > 0.1, `audio-hooks : ultime à droite, pan positif (${ultR?.pan.toFixed(2)})`);
+      // Impact à droite : pan sur le point d'impact (cible).
+      [a, b] = reset('feu', 'glace');
+      a.x = 240; b.x = 300; a.facing = 1; b.facing = -1; frames(2);
+      calls.length = 0;
+      tap('KeyF', 2); frames(20);
+      const impact = calls.find(c => c.name === 'hit' || c.name === 'heavy');
+      assert(impact && impact.pan > 0.05,
+        `audio-hooks : impact pan droite (${impact?.name} ${impact?.pan.toFixed(2)})`);
+      // Bouclier à droite.
+      [a, b] = reset('feu', 'glace');
+      a.x = 240; b.x = 300; a.facing = 1; b.facing = -1; frames(2);
+      key('Numpad3'); frames(3);
+      calls.length = 0;
+      tap('KeyF', 2); frames(20); key('Numpad3', false);
+      const shield = find('shield');
+      assert(shield && shield.pan > 0.05, `audio-hooks : bouclier pan droite (${shield?.pan.toFixed(2)})`);
+      // Atterrissage dur à gauche.
+      [a, b] = reset('feu', 'glace');
+      b.x = 320; a.x = -300; a.y = -260; a.vx = 0; a.vy = 700; a.onGround = false;
+      calls.length = 0;
+      frames(30);
+      const land = find('land');
+      assert(land && land.pan < -0.05, `audio-hooks : atterrissage pan gauche (${land?.pan.toFixed(2)})`);
+      // KO à droite : pan fort, clampé.
+      [a, b] = reset('feu', 'glace');
+      a.x = -300; b.x = 900; b.y = -100;
+      calls.length = 0;
+      frames(3);
+      const ko = find('ko');
+      assert(ko && ko.pan > 0.5 && ko.pan <= 0.85,
+        `audio-hooks : KO pan droite clampé (${ko?.pan.toFixed(2)})`);
+    } finally {
+      stick.sound.play = origPlay;
+    }
+  }
+  // Réglages volume maître / muet : souris (clic), manette (_navAdjust,
+  // même chemin que gauche/droite), persistance via l'API audio.
+  {
+    globalThis.localStorage = { _d: {}, getItem(k) { return this._d[k] ?? null; },
+      setItem(k, v) { this._d[k] = v; } };
+    const persisted = () => JSON.parse(
+      globalThis.localStorage._d['stickman-elementaire.audio.v1']);
+    // Lignes : 0 vies, 1 temps, 2 ultimes, 3 interactions, 4 overlay,
+    // 5 saut au stick, 6 volume maître, 7 son activé. Re-lecture après
+    // chaque ajustement : l'écran se reconstruit comme les autres réglages.
+    const rowControl = (i) => byId['screen-settings'].children[2].children[i].children[1];
+    stick.sound.setMasterVolume(0.8); stick.sound.setMuted(false);
+    stick.openSettings(); frames(2);
+    assert(stick.game.screen === 'settings'
+      && rowControl(6).children[1].textContent === '80 %',
+      'audio-hooks : réglage volume affiché à 80 %');
+    rowControl(6).children[2].click(); // bouton + (souris/clavier)
+    assert(near(stick.sound.getMasterVolume(), 0.9) && near(persisted().volume, 0.9)
+      && rowControl(6).children[1].textContent === '90 %',
+      `audio-hooks : volume + -> 90 % persisté (${persisted().volume})`);
+    rowControl(6).children[0].click(); rowControl(6).children[0].click(); // − −
+    assert(near(stick.sound.getMasterVolume(), 0.7),
+      'audio-hooks : volume − − -> 70 %');
+    rowControl(6)._navAdjust(1); // manette droite
+    assert(near(stick.sound.getMasterVolume(), 0.8),
+      'audio-hooks : volume ajustable manette droite -> 80 %');
+    rowControl(6)._navAdjust(-1); // manette gauche
+    assert(near(stick.sound.getMasterVolume(), 0.7),
+      'audio-hooks : volume ajustable manette gauche -> 70 %');
+    // Bornes 0..1 par les boutons.
+    stick.sound.setMasterVolume(1); stick.openSettings();
+    rowControl(6).children[2].click();
+    assert(stick.sound.getMasterVolume() === 1, 'audio-hooks : volume plafonné à 100 %');
+    stick.sound.setMasterVolume(0); stick.openSettings();
+    rowControl(6).children[0].click();
+    assert(stick.sound.getMasterVolume() === 0, 'audio-hooks : volume plancher à 0 %');
+    stick.sound.setMasterVolume(0.7); stick.openSettings();
+    // Muet : bascule, volume conservé, persistance.
+    assert(rowControl(7).textContent === 'Activé' && !stick.sound.isMuted(),
+      'audio-hooks : son activé par défaut dans les réglages');
+    rowControl(7).click();
+    assert(stick.sound.isMuted() && persisted().muted === true
+      && near(persisted().volume, 0.7) && rowControl(7).textContent === 'Désactivé',
+      'audio-hooks : muet activé, persisté, volume conservé');
+    rowControl(7).click();
+    assert(!stick.sound.isMuted() && persisted().muted === false,
+      'audio-hooks : muet désactivé, persisté');
+    // Nettoyage : état audio par défaut, plus de stockage simulé.
+    stick.sound.setMasterVolume(0.8); stick.sound.setMuted(false);
+    delete globalThis.localStorage;
+    reset('feu', 'glace');
   }
 }
 
