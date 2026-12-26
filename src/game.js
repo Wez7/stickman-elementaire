@@ -1263,6 +1263,12 @@ function updateEntities(dt) {
 }
 
 function updateHud() {
+  // Timer/mode réécrit ici : startMatch appelle updateHud avant le compte à
+  // rebours, donc aucune étiquette d'entraînement ne survit au match suivant.
+  const t = Math.max(0, Math.ceil(game.timer));
+  $('hud-timer').textContent = game.mode === 'training' ? 'ENTRAÎNEMENT'
+    : (settings.time === 0 && !game.suddenDeath) ? '∞'
+    : Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
   game.fighters.forEach((f, i) => {
     const el = $(i === 0 ? 'hud-p1' : 'hud-p2');
     el.querySelector('.hud-element').textContent =
@@ -1451,10 +1457,6 @@ function frameInner(now) {
     if (game.screen !== 'fight') break;
   }
   if (steps === 5) acc = 0;
-  const t = Math.max(0, Math.ceil(game.timer));
-  $('hud-timer').textContent = game.mode === 'training' ? 'ENTRAÎNEMENT'
-    : (settings.time === 0 && !game.suddenDeath) ? '∞'
-    : Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
   if (steps > 0) updateHud();
   particles.update(dt);
   drawFight();
