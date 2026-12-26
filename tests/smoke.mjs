@@ -92,6 +92,248 @@ p2.x = 900; p2.y = -100; frames(5);
 assert(p2.stocks === stocks - 1, `éjection = perte de vie (${stocks} -> ${p2.stocks})`);
 frames(90);
 assert(!p2.dead && p2.percent === 0, 'réapparition à 0%');
+// ---------- Tests ciblés bugs moteur ----------
+const ALL_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyF', 'KeyG', 'KeyH', 'KeyR', 'KeyT',
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Numpad0', 'Numpad1', 'Numpad2', 'Numpad3', 'Escape'];
+const releaseAll = () => { for (const c of ALL_KEYS) key(c, false); };
+function reset(a = 'feu', b = 'glace') {
+  releaseAll();
+  stick.autoFight(a, b);
+  frames(6);
+  return stick.game.fighters;
+}
+const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
+
+// Retournement : appui bref pendant une attaque, appliqué après
+{
+  const [a] = reset();
+  a.x = 0; a.facing = 1;
+  tap('KeyF', 2);
+  tap('KeyA', 1);
+  frames(35);
+  assert(a.facing === -1, 'retournement après appui bref pendant une attaque');
+}
+// Poussée corporelle : on ne traverse plus l'adversaire en courant
+{
+  const [a, b] = reset();
+  a.x = -100; b.x = 0;
+  key('KeyD'); frames(70); key('KeyD', false);
+  assert(a.x < b.x - 20, `pas de traversée de l'adversaire (${a.x.toFixed(0)} < ${b.x.toFixed(0)})`);
+}
+// Attaque avant direction maintenue
+{
+  const [a, b] = reset();
+  a.x = -85; b.x = 0; a.facing = 1;
+  key('KeyD'); frames(2); tap('KeyF', 3); frames(25); key('KeyD', false);
+  assert(b.percent >= 9, `attaque avant maintenue inflige 9% (${b.percent.toFixed(1)}%)`);
+}
+// Bouclier : bloque, casse, régénère
+{
+  const [a, b] = reset();
+  a.x = -55; b.x = 0; a.facing = 1;
+  key('Numpad3'); frames(3);
+  tap('KeyF', 3); frames(20);
+  assert(b.percent === 0 && b.shieldHp < 60, 'bouclier bloque les dégâts et encaisse');
+  b.shieldHp = 4; a.cooldowns.attack = 0; a.comboWindow = 0; a.nextComboStep = 0;
+  tap('KeyF', 3); frames(20);
+  assert(b.stun > 0, 'bouclier brisé = étourdissement');
+  key('Numpad3', false); b.stun = 0; frames(150);
+  assert(b.shieldHp > 10, `bouclier régénère (${b.shieldHp.toFixed(0)} PV)`);
+}
+// Esquive : invulnérabilité puis cooldown
+{
+  const [a, b] = reset();
+  a.x = -55; b.x = 0; a.facing = 1;
+  tap('Numpad0', 1); frames(5);
+  tap('KeyF', 3); frames(18);
+  assert(b.percent === 0, 'esquive invulnérable pendant la fenêtre');
+  tap('Numpad0', 1); frames(3);
+  assert(b.dodgeTime === 0, 'cooldown d\'esquive respecté');
+}
+// Traversée de plateforme fine au clavier (bas + saut) et bord de plateforme principale
+{
+  const [a, b] = reset();
+  b.x = 300;
+  a.x = -230; a.y = -150; a.vy = 0; a.onGround = true; frames(3);
+  key('KeyS'); frames(2); tap('KeyW', 2); key('KeyS', false); frames(40);
+  assert(a.y > -20 && a.onGround, `traversée de plateforme fine au clavier (y=${a.y.toFixed(0)})`);
+  const [c, d] = reset();
+  d.x = -300; c.x = 424; c.y = 0; c.onGround = true; frames(3);
+  key('KeyS'); frames(2); tap('KeyW', 2); key('KeyS', false); frames(6);
+  assert(c.y < -10, 'bas+saut au bord de la plateforme principale = saut, pas de chute');
+}
+// Double saut unique, pas de saut pendant un spécial, récupération rendue après un coup
+{
+  const [a, b] = reset();
+  b.x = 320; a.x = 0; a.y = -220; a.vy = 0; a.onGround = false; a.jumpsLeft = 1; a.coyote = 0;
+  tap('KeyW', 2); frames(4);
+  assert(a.jumpsLeft === 0 && a.vy < 0, 'double saut consommé une fois');
+  const [c, d] = reset();
+  d.x = 320; c.x = 0; c.y = -220; c.vy = 0; c.onGround = false; c.jumpsLeft = 1; c.coyote = 0;
+  key('KeyW'); tap('KeyG', 2); key('KeyW', false); frames(4);
+  assert(c.jumpsLeft === 1, 'pas de double saut déclenché par la touche du spécial haut');
+  const [e, f] = reset();
+  e.x = 0; f.x = 55; f.facing = -1; e.recoveryLeft = 0;
+  tap('Numpad1', 3); frames(25);
+  assert(e.percent > 0 && e.recoveryLeft === 1, 'un coup reçu rend le spécial haut');
+}
+// Momentum : tenir la direction ne coupe pas une éjection à la vitesse de course
+{
+  const [a, b] = reset();
+  b.x = -320; a.x = 0; a.y = -220; a.vx = 900; a.vy = 0; a.onGround = false;
+  key('KeyD'); frames(10); key('KeyD', false);
+  assert(a.vx > 700, `momentum d'éjection conservé (${a.vx.toFixed(0)} px/s)`);
+}
+// Glissade bouclier : friction au sol
+{
+  const [, b] = reset();
+  b.x = 0; b.vx = 500;
+  key('Numpad3'); frames(35); key('Numpad3', false);
+  assert(Math.abs(b.vx) < 60, `friction du bouclier poussé (vx=${b.vx.toFixed(0)})`);
+}
+// Projectile arrêté par une plateforme fine
+{
+  const [, b] = reset();
+  b.x = 320;
+  stick.game.projectiles.push({ owner: 0, element: 'feu', x: -230, y: -195, vx: 0, vy: 620,
+    gravity: 0, radius: 16, life: 2, hitDone: false, age: 0,
+    def: { damage: 9, knockback: 260, angle: 25 } });
+  frames(14);
+  assert(stick.game.projectiles.length === 0, 'projectile arrêté par la plateforme fine');
+}
+// Vague sans poussée sur cible invulnérable
+{
+  const [a, b] = reset('eau', 'glace');
+  a.x = -190; b.x = 110; b.invuln = 5;
+  tap('KeyG', 3); frames(70);
+  assert(Math.abs(b.x - 110) < 6, `vague sans poussée sur invulnérable (x=${b.x.toFixed(0)})`);
+}
+// Statuts nettoyés à la réapparition
+{
+  const [, b] = reset();
+  b.burn = 5; b.burnDps = 3; b.slow = 5; b.ulting = 5; b.cooldowns.special = 9;
+  b.x = 900; b.y = -100; frames(5); frames(95);
+  assert(!b.dead && b.percent === 0 && b.burn === 0 && b.slow === 0 && b.ulting === 0
+    && b.cooldowns.special === 0, 'réapparition sans statuts résiduels');
+}
+// Ultime à génération continue annulé par le KO du lanceur
+{
+  const [a] = reset();
+  a.ultGauge = 260;
+  tap('KeyT', 3); frames(40);
+  assert(stick.game.effects.some(e => e.type === 'spawner'), 'ultime feu génère des météorites');
+  a.x = 900; a.y = -100; frames(6);
+  assert(!stick.game.effects.some(e => e.type === 'spawner'), 'générateur d\'ultime annulé au KO');
+}
+// Pause/reprise au clavier, hitstop préservé
+{
+  reset();
+  stick.game.hitstop = 5;
+  tap('Escape', 2);
+  assert(stick.game.screen === 'pause', 'pause au clavier');
+  tap('Escape', 2);
+  assert(stick.game.screen === 'fight' && stick.game.hitstop > 0, 'reprise au clavier, hitstop préservé');
+}
+// Entrées pendant le compte à rebours ignorées, revanche sans résidus
+{
+  releaseAll();
+  stick.startMatch();
+  tap('KeyF', 2); frames(8);
+  assert(!stick.game.fighters[0].attack, 'attaque pendant le compte à rebours ignorée');
+  stick.game.slowmo = 1;
+  stick.game.projectiles.push({ owner: 0, x: 0, y: 0, vx: 0, vy: 0, radius: 10, life: 5, def: {} });
+  stick.startMatch();
+  assert(stick.game.slowmo === 0 && stick.game.projectiles.length === 0
+    && stick.game.countdown > 3, 'revanche sans slowmo ni projectiles résiduels');
+}
+// Égalité parfaite au timer et double KO simultané : mort subite
+{
+  const [a, b] = reset();
+  a.percent = 40; b.percent = 40; stick.game.timer = 0.01;
+  frames(5);
+  assert(stick.game.suddenDeath && a.stocks === 1 && a.percent === 150 && b.percent === 150,
+    'égalité parfaite au timer = mort subite');
+  const [c, d] = reset();
+  c.stocks = 1; d.stocks = 1; c.x = 900; d.x = -900; c.y = -100; d.y = -100;
+  frames(6);
+  assert(stick.game.screen === 'fight' && stick.game.suddenDeath && c.stocks === 1 && d.stocks === 1,
+    'double KO simultané = mort subite, pas de victoire arbitraire');
+}
+// ---------- Audit croisé données/moteur ----------
+// Air up : récupération pure, pas d'explosion fantôme
+{
+  const [a, b] = reset('air', 'glace');
+  a.x = 0; a.y = -200; a.vy = 0; a.onGround = false; a.coyote = 0;
+  b.x = 40; b.y = -200; b.vx = 300; b.vy = 0; b.onGround = false;
+  key('KeyW'); tap('KeyG', 2); key('KeyW', false); frames(20);
+  assert(b.percent === 0 && !stick.game.effects.some(e => e.type === 'explosion'),
+    'Air up damage 0 : aucune explosion, adversaire intact');
+}
+// Blizzard pullForce 0 : aucune aspiration
+{
+  const [a, b] = reset('glace', 'feu');
+  a.x = -250; b.x = 60; b.vx = 0;
+  a.ultGauge = 260; tap('KeyT', 3); frames(45); // startup 0,45 s écoulé
+  const bx = b.x; frames(30);
+  assert(Math.abs(b.x - bx) < 25, `Blizzard sans aspiration (dx=${(b.x - bx).toFixed(0)})`);
+}
+// Startup d'ultime : spawn retardé, interruption possible
+{
+  const [a, b] = reset('feu', 'glace');
+  b.x = 320; a.ultGauge = 260;
+  tap('KeyT', 2); frames(6);
+  assert(stick.game.effects.length === 0, 'startup ultime : rien ne spawn immédiatement');
+  frames(35);
+  assert(stick.game.effects.some(e => e.type === 'spawner'), 'ultime spawn après son startup');
+  const [c, d] = reset('feu', 'glace');
+  c.x = 0; d.x = 55; d.facing = -1; c.ultGauge = 260;
+  tap('KeyT', 2); tap('Numpad1', 2); frames(45);
+  assert(!stick.game.effects.some(e => e.type === 'spawner'), 'ultime interrompu par un coup pendant le startup');
+}
+// Zone Séisme : hauteur respectée, pas de hitbox carrée géante
+{
+  const [a, b] = reset('terre', 'glace');
+  a.x = 0; b.x = 60; b.y = -300; b.vy = 0; b.onGround = false;
+  key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(30);
+  assert(b.percent === 0, 'Séisme height 40 : adversaire en hauteur non touché');
+}
+// Sol gelé : 4 % directs au premier contact + friction déclarée
+{
+  const [a, b] = reset('glace', 'feu');
+  a.x = -60; b.x = 40;
+  key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(35);
+  assert(b.percent >= 4, `Sol gelé inflige ses 4% (${b.percent.toFixed(1)}%)`);
+  const trap = stick.game.effects.find(e => e.trap);
+  assert(trap && trap.frictionScale === 0.18, 'frictionScale du piège glace branchée (0,18)');
+}
+// Glissade gelée : pierce false arrête le dash + traînée gelée
+{
+  const [a, b] = reset('glace', 'feu');
+  a.x = -120; b.x = 0; a.facing = 1;
+  key('KeyD'); tap('KeyG', 2); key('KeyD', false); frames(16);
+  assert(b.percent > 0 && Math.abs(a.vx) < 300,
+    `Glissade pierce false : dash arrêté sur impact (vx=${a.vx.toFixed(0)})`);
+  assert(stick.game.effects.some(e => e.trap && e.noDamage), 'traînée gelée de la Glissade présente');
+}
+// Bourrasque Air : repoussée continue
+{
+  const [a, b] = reset('air', 'glace');
+  a.x = 0; b.x = 70; b.vx = 0;
+  key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(13);
+  assert(b.percent > 0 && b.vx > 60, `Bourrasque pushForce repousse (vx=${b.vx.toFixed(0)})`);
+}
+// Pilier riseTime : hitbox progressive
+{
+  const [, b] = reset('terre', 'glace');
+  b.x = 110; b.y = -150; b.vy = 0; b.onGround = false;
+  stick.game.effects.push({ owner: 0, element: 'terre', type: 'pillar', x: 110, y: 0,
+    w: 56, h: 150, life: 2, hitOnce: true, hitDone: false, riseTime: 10, age: 0,
+    damage: 10, knockback: 300, angle: 70, def: {} });
+  frames(8);
+  assert(b.percent === 0, 'pilier en montée : haut de la hitbox pas encore actif');
+}
+reset();
+
 // 600 frames de combat chaotique sans plantage
 const codes = ['KeyA', 'KeyD', 'KeyW', 'KeyF', 'KeyG', 'KeyH', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'Numpad1', 'Numpad2'];
 for (let i = 0; i < 600; i++) {
