@@ -10,7 +10,22 @@ import { PerfMonitor } from './perf.js';
 
 const W = 1280, H = 720, STEP = 1 / 60;
 const GRAVITY = 1750, MAX_FALL = 920;
-const BLAST = { left: -860, right: 860, top: -700, bottom: 560 };
+// Limites d'éjection élargies (playtest 2026-12-26 : ±860/-700/560
+// coupaient des récupérations encore possibles). +160 px par côté
+// (+36 % de marge au-delà du bord de la principale, ±420), +140 en haut,
+// +120 en bas. Compensées par KNOCKBACK_MUL ci-dessous : seuils KO
+// d'éjection directe quasi inchangés au centre, repoussés de ~7-9 % au
+// bord et sur la plateforme haute, là où la récupération se joue
+// (matrice mesurée, voir tests/smoke.mjs section blast/knockback).
+const BLAST = { left: -1020, right: 1020, top: -840, bottom: 680 };
+// Éjection globale +10 % (playtest : frappes plus franches), appliquée
+// dans applyHit à toute éjection (légères, spéciaux, projectiles,
+// entités, projection de grab, ultimes) et au push d'Eau. Le hitstun,
+// dérivé de la vitesse, suit. Aucun élément ne tue plus de 15 % plus
+// tôt que la moyenne des six sur les légères avant/haut/bas (mesuré :
+// écart maximal 13 %, Terre haut depuis la plateforme haute, payé par
+// le startup/endlag les plus longs du roster).
+const KNOCKBACK_MUL = 1.10;
 const PLATFORMS = [
   { x: -420, y: 0, w: 840, main: true },
   { x: -330, y: -150, w: 200 },
@@ -83,6 +98,27 @@ const DROP = {
   axis: 0.6,        // axe Y franc : clavier/croix = 1, stick poussé à fond
   immunity: 0.25,   // s sans re-collision avec la plateforme traversée
   jumpGrace: 0.11,  // s : un saut pressé dans l'accord bas+saut est absorbé
+};
+// Accroupissement (playtest 2026-12-26) : bas maintenu au sol sur la
+// plateforme PRINCIPALE uniquement. Sur plateforme fine, le bas franc
+// reste la descente (prioritaire, front montant) et le bas maintenu
+// après descente n'enchaîne ni descente ni accroupissement. Jamais en
+// l'air, en hitstun/stun/gel, en attaque, en esquive ni en bouclier.
+// Hurtbox : 92 -> 54 px de haut (-41 %, le haut léger adverse passe
+// au-dessus), 34 -> 36 px de large. Déplacement : ramper à 55 px/s
+// max (pas de dash), facing libre. Bas+attaque depuis l'accroupi =
+// attaque bas existante. Relâcher bas = relevé en 0,05 s, aucun lag.
+// Signaux rendu : f.crouching (bool), f.crouchAmount (0..1, fondu
+// d'entrée 0,08 s / sortie 0,05 s), f.state = 'crouch', hurtbox
+// interpolée par crouchAmount (f.hurtW/f.hurtH tenus à jour).
+const CROUCH = {
+  axis: 0.55,        // entrée : axe Y au-delà (clavier/croix = 1)
+  releaseAxis: 0.35, // sortie : hystérésis, relevé dès repassage sous
+  height: 54,        // hurtbox accroupie (debout : 92)
+  width: 36,         // hurtbox accroupie (debout : 34)
+  crawlSpeed: 55,    // px/s max en rampant
+  enterTime: 0.08,   // s pour crouchAmount 0 -> 1
+  exitTime: 0.05,    // s pour crouchAmount 1 -> 0 (relevé rapide)
 };
 // Attaques chargées (branche G). Le startup se paie d'abord, comme un tap :
 // relâcher avant la fin du startup = attaque normale, timing et chiffres
@@ -646,6 +682,7 @@ function makeFighter(playerIndex, elementKey) {
     inputBuffer: {}, bufferSeq: 0, nextComboStep: 0, comboWindow: 0, comboQueued: false,
     attackProgress: 0, attackPhase: null, charge: 0, chargeState: null, attackTiming: null, landing: 0, landingTime: 0, landingStrength: 0,
     landingLag: 0, landingLagTotal: 0, skidTime: 0, dashTime: 0, dashDir: 0,
+    crouching: false, crouchAmount: 0, hurtW: 34, hurtH: 92,
     jumpHold: false, jumpHeldTime: 0, fastFalling: false,
     ultGauge: 0, ulting: 0, coyote: 0, jumpBuffer: 0, jumpAxisY: 0, jumpAxisX: 0, dropThrough: 0, dead: false, respawn: 0,
     // Descente de plateforme : axe Y précédent (front montant), plateforme
@@ -712,7 +749,16 @@ function endMatch(winnerIndex, reason) {
 // ---------- Combat ----------
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-const hurtbox = (f) => ({ x: f.x - 17, y: f.y - 92, w: 34, h: 92 });
+// Hurtbox interpolée par l'accroupissement : debout 34×92 (sommet à
+// f.y-92), accroupi plein 36×54 (sommet à f.y-54). crouchAmount est
+// intégré une fois par pas dans updateFighter ; les objets fabriqués
+// hors moteur (tests, démo) sans le champ valent debout.
+const hurtbox = (f) => {
+  const a = clamp(f.crouchAmount || 0, 0, 1);
+  const w = 34 + (CROUCH.width - 34) * a;
+  const h = 92 + (CROUCH.height - 92) * a;
+  return { x: f.x - w / 2, y: f.y - h, w, h };
+};
 const dodgeIframe = (f) => f.dodgeTime > 0.067 && f.dodgeTime < 0.25;
 const shieldUp = (f) => f.shielding && f.shieldHp > 0 && f.onGround;
 // Garde commune des forces/statuts (D10) : mêmes immunités que applyHit.
@@ -766,7 +812,7 @@ function applyHit(attacker, target, hit) {
     target.shieldHp -= hit.damage * 1.4; // proportionnel, aucun plat (D12)
     target.shieldStun = 0.12 + hit.damage * 0.008;
     target.shieldRegenDelay = 1;
-    target.vx += (hit.dir || attacker.facing) * (120 + hit.knockback * 0.25);
+    target.vx += (hit.dir || attacker.facing) * (120 + hit.knockback * 0.25) * KNOCKBACK_MUL;
     playAt('shield', target);
     game.hitstop = Math.max(game.hitstop, (hit.damage >= 10 ? 2 : 1) * STEP); // secondes, pas frames rAF
     particles.spawn(target.x, target.y - 52, {
@@ -834,7 +880,7 @@ function applyHit(attacker, target, hit) {
   if (target.ulting <= 0) target.ultGauge = clamp(target.ultGauge + hit.damage * 0.55, 0, ULT_MAX);
   const base = hit.knockback * 0.75;
   const growth = Math.min(hit.knockback * 0.016, 8.5);
-  const V = (base + growth * target.percent) / el.physics.weightKg;
+  const V = (base + growth * target.percent) * KNOCKBACK_MUL / el.physics.weightKg;
   let ang = (hit.angle ?? 35) * Math.PI / 180;
   // DI : la cible incline sa trajectoire de ±12° avec son axe horizontal
   const di = clamp(target._diAxis || 0, -1, 1);
@@ -842,7 +888,7 @@ function applyHit(attacker, target, hit) {
   const dir = hit.dir || attacker.facing || 1;
   target.vx = Math.cos(ang) * V * dir;
   target.vy = -Math.sin(ang) * V;
-  if (hit.push) target.vx += dir * hit.push; // Eau : déplacement sans éjection
+  if (hit.push) target.vx += dir * hit.push * KNOCKBACK_MUL; // Eau : déplacement sans éjection
   if (hit.pushOnly) { target.vy = Math.min(target.vy, -60); }
   target.hitstun = clamp(5 + V / 30, 10, 50) / 60;
   // Indicateur de DI : angle monde corrigé (y vers le bas) + temps d'affichage.
@@ -852,6 +898,7 @@ function applyHit(attacker, target, hit) {
   // L'éjection remplace tout état de déplacement : pas de jump-cut sur la
   // trajectoire reçue, pas de dash/skid/landing lag résiduel.
   target.jumpHold = false; target._tapJumpHold = false; target.fastFalling = false;
+  target.crouching = false; target.crouchAmount = 0; // un coup reçu déplie net
   target._dropFastFallLatch = false; target._dropJumpGrace = 0; // récupération libre après un coup
   target.dashTime = 0; target.skidTime = 0; target.landingLag = 0; target.landingLagTotal = 0;
   target.recoveryLeft = 1; // un coup reçu rend le spécial haut, sinon éjection = mort certaine
@@ -913,7 +960,7 @@ function resolveGrab(entry) {
   // active (tranché dans resolvePendingHits avant d'arriver ici).
   at.grabbedFoe = foe; at.holdT = 0.18; at.hitDone = true;
   foe.grabbedBy = f.playerIndex;
-  foe.shielding = false; clearAttack(foe);
+  foe.shielding = false; foe.crouching = false; foe.crouchAmount = 0; clearAttack(foe);
   foe.state = 'grabbed'; foe.stateTime = 0;
   foe.x = f.x + f.facing * 38; foe.y = f.y; foe.vx = 0; foe.vy = 0;
   playAt('hit', foe);
@@ -1456,6 +1503,22 @@ function groundAt(x, y) {
   }
   return best;
 }
+// Accroupissement : recalculé depuis les conditions à chaque pas, aucun
+// verrou. Plateforme principale seule (standingPlatform().main), bas
+// maintenu avec hystérésis, libre d'agir (busy = hitstun/stun/gel/
+// shieldStun, plus attaque/esquive/bouclier/landing lag/ultime exclus).
+// Sur plateforme fine : jamais accroupi, la descente bas franc garde la
+// priorité et le bas maintenu après descente n'enchaîne rien.
+function refreshCrouch(f, inp, busy) {
+  const axis = f.crouching ? CROUCH.releaseAxis : CROUCH.axis;
+  f.crouching = !busy && !f.dead && f.grabbedBy === null && f.onGround
+    && inp.axisY > axis && !inp.held.shield && !f.shielding
+    && !f.attack && f.dodgeTime === 0 && f.landingLag <= 0
+    && f.ulting <= 0 && !f._ultPending && !f._pendingThrow
+    && !!standingPlatform(f)?.main;
+  if (f.crouching) { f.dashTime = 0; f.skidTime = 0; }
+  return f.crouching;
+}
 function updateFighter(f, inp, dt) {
   const el = ELEMENTS[f.element];
   const foe = game.fighters[1 - f.playerIndex];
@@ -1487,6 +1550,7 @@ function updateFighter(f, inp, dt) {
   if (f.shieldRegenDelay > 0) f.shieldRegenDelay -= dt;
   else if (!f.shielding) f.shieldHp = Math.min(60, f.shieldHp + 14 * dt);
   if (f.dead) {
+    f.crouching = false; f.crouchAmount = 0;
     syncTapLatch(f, inp);
     f.respawn -= dt;
     if (f.respawn <= 0 && f.stocks > 0) {
@@ -1496,6 +1560,7 @@ function updateFighter(f, inp, dt) {
       f.stun = 0; f.hitstun = 0; f.shieldStun = 0; f.shielding = false; f.dodgeTime = 0;
       f.ulting = 0; f.cooldowns = { attack: 0, special: 0 }; f.landing = 0; f.landingTime = 0;
       f.landingLag = 0; f.landingLagTotal = 0; f.skidTime = 0; f.dashTime = 0; f.dashDir = 0;
+      f.crouching = false; f.crouchAmount = 0;
       f.jumpHold = false; f._tapJumpHold = false; f._jumpTap = false; f.jumpHeldTime = 0; f.fastFalling = false;
       f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; f.dropThrough = 0;
       f._dropPlatform = null; f._dropFastFallLatch = false; f._dropJumpGrace = 0;
@@ -1516,7 +1581,7 @@ function updateFighter(f, inp, dt) {
       f.x = grabber.x + grabber.facing * 38;
       f.y = grabber.y; f.vx = 0; f.vy = 0; f.onGround = true;
       f.facing = -grabber.facing;
-      f.state = 'grabbed'; f.shielding = false;
+      f.state = 'grabbed'; f.shielding = false; f.crouching = false; f.crouchAmount = 0;
       syncTapLatch(f, inp);
       return;
     }
@@ -1805,6 +1870,15 @@ function updateFighter(f, inp, dt) {
     }
   }
 
+  // Accroupissement : état recalculé après actions/saut (bas+attaque a
+  // déjà démarré l'attaque bas, bas franc sur fine a déjà descendu,
+  // saut parti = en l'air), avant le mouvement pour plafonner le
+  // ramper dès cette frame. crouchAmount intégré ici, une fois par pas.
+  refreshCrouch(f, inp, busy);
+  f.crouchAmount = clamp((f.crouchAmount || 0)
+    + (f.crouching ? dt / CROUCH.enterTime : -dt / CROUCH.exitTime), 0, 1);
+  const hbNow = hurtbox(f); f.hurtW = hbNow.w; f.hurtH = hbNow.h;
+
   // Mouvement horizontal : courbes différenciées sol/air et par phase.
   // Cible = courbe saturée de l'axe (stick partiel = marche, stick franc
   // = course pleine), plafond historique inchangé, momentum supérieur au
@@ -1822,7 +1896,7 @@ function updateFighter(f, inp, dt) {
   const dashFront = Math.abs(inp.axisX) >= MOVE.dashAxis
     && (Math.abs(prevAxisX) < MOVE.dashAxis || Math.sign(prevAxisX) !== Math.sign(inp.axisX));
   if (!busy && f.frozen <= 0 && !f.attack && !f.shielding && f.dodgeTime === 0
-      && f.landingLag <= 0 && f.onGround && dashFront) {
+      && f.landingLag <= 0 && f.onGround && !f.crouching && dashFront) {
     const dir = Math.sign(inp.axisX);
     if (Math.abs(f.vx) < MOVE.dashFromSpeed) {
       f.dashDir = dir; f.dashTime = MOVE.dashTime; f.skidTime = 0;
@@ -1843,7 +1917,7 @@ function updateFighter(f, inp, dt) {
       const turning = Math.sign(f.vx) === -dir && Math.abs(f.vx) > 40;
       // Skid : retournement à vitesse au sol, poussière + fenêtre signalée
       // au rendu (f.skidTime), freinage/relance au taux de retournement.
-      if (turning && f.onGround && !f.attack && Math.abs(f.vx) > MOVE.skidSpeed) {
+      if (turning && f.onGround && !f.attack && !f.crouching && Math.abs(f.vx) > MOVE.skidSpeed) {
         if (f.skidTime <= 0) {
           particles.spawn(f.x + dir * 12, f.y - 3, {
             count: 6, color: '#a8b6cc', shape: 'smoke',
@@ -1854,6 +1928,9 @@ function updateFighter(f, inp, dt) {
         f.skidTime = MOVE.skidTime; f.dashTime = 0;
       }
       let target = moveFactor(inp.axisX) * cap;
+      // Accroupi : ramper plafonné, le momentum de course s'écrase vite
+      // (accel renforcé ci-dessous), aucun dash possible.
+      if (f.crouching) target = dir * Math.min(Math.abs(target), CROUCH.crawlSpeed);
       if (f.dashTime > 0 && f.onGround && dir === f.dashDir) {
         target = dir * el.physics.runSpeed * MOVE.dashMul * slowMul;
       }
@@ -1865,9 +1942,10 @@ function updateFighter(f, inp, dt) {
         const decay = f.onGround ? MOVE.overspeedDecayGround : MOVE.overspeedDecayAir;
         f.vx = dir * Math.max(Math.abs(target), Math.abs(f.vx) - decay * dt);
       } else {
-        const accel = f.onGround
-          ? (turning ? MOVE.groundTurnAccel : MOVE.groundAccel)
-          : (turning ? MOVE.airTurnAccel : MOVE.airAccel);
+        const accel = f.crouching && f.onGround ? 5200
+          : f.onGround
+            ? (turning ? MOVE.groundTurnAccel : MOVE.groundAccel)
+            : (turning ? MOVE.airTurnAccel : MOVE.airAccel);
         f.vx += clamp(target - f.vx, -accel * dt, accel * dt);
       }
       if (!f.attack) { f.facing = dir; f._faceIntent = 0; }
@@ -1999,6 +2077,11 @@ function updateFighter(f, inp, dt) {
     else { f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; if (f.hitstun > 0 && Math.abs(f.vx) < 240) f.hitstun = 0; }
   }
   if (wasGround && !f.onGround && f.vy >= 0) f.coyote = Math.max(f.coyote, 0.1);
+  // Second recalcul après physique : atterrissage bas maintenu sur la
+  // principale = accroupi dès cette frame (landing lag écoulé), sortie
+  // de plateforme en rampant = relevé immédiat. crouchAmount, lui,
+  // n'avance qu'une fois par pas (avant le mouvement).
+  refreshCrouch(f, inp, busy);
 
   // Poussière de course et traînée d'éjection.
   f._dustTimer = (f._dustTimer || 0) - dt;
@@ -2024,6 +2107,7 @@ function updateFighter(f, inp, dt) {
     else if (f.hitstun > 0) f.state = 'hurt';
     else if (f.ulting > 0) f.state = 'ult';
     else if (!f.onGround) f.state = f.vy < -40 ? 'jump' : 'fall';
+    else if (f.crouching) f.state = 'crouch';
     else if (Math.abs(f.vx) > 40) f.state = 'run';
     else f.state = 'idle';
   }
@@ -2043,6 +2127,7 @@ function updateFighter(f, inp, dt) {
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
     announce('K.O. !', 800);
     f.dead = true; f.respawn = 1.1; clearAttack(f); f.ulting = 0; f._ultPending = null; f.shielding = false;
+    f.crouching = false; f.crouchAmount = 0;
     f.inputBuffer = {}; f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
     f.jumpBuffer = 0; f._jumpTap = false; f.jumpHold = false; f._tapJumpHold = false;
     f.dropThrough = 0; f._dropPlatform = null; f._dropFastFallLatch = false; f._dropJumpGrace = 0;
@@ -2080,7 +2165,7 @@ function startSuddenDeath() {
     f.dead = false; f.stocks = 1; f.percent = 150;
     f.x = i === 0 ? -190 : 190; f.y = -2; f.vx = 0; f.vy = 0;
     f.facing = i === 0 ? 1 : -1; f.invuln = 1; f.hitstun = 0; f.stun = 0; f.frozen = 0;
-    f.burn = 0; f.slow = 0; f.attack = null; f.inputBuffer = {};
+    f.burn = 0; f.slow = 0; f.attack = null; f.inputBuffer = {}; f.crouching = false; f.crouchAmount = 0;
     f.dropThrough = 0; f._dropPlatform = null; f._dropFastFallLatch = false; f._dropJumpGrace = 0;
   });
   announce('MORT SUBITE', 1000);
@@ -2337,7 +2422,8 @@ function updateEntities(dt) {
     }
     if (p.y > 30 && Math.abs(p.x) <= 420) p.life = 0;
   }
-  game.projectiles = game.projectiles.filter(p => p.life > 0 && Math.abs(p.x) < 1000 && p.y < 700);
+  game.projectiles = game.projectiles.filter(p => p.life > 0
+    && p.x > BLAST.left - 100 && p.x < BLAST.right + 100 && p.y < BLAST.bottom + 100);
   resolveInteractions(); // priorité élémentaire aussi après déplacement
   resolveGenericClash();
 
@@ -2415,7 +2501,7 @@ function updateEntities(dt) {
             { source: e, onResult: (result) => {
               if (result === 'hit') { // D10 : pas de poussée sur bouclier/esquive
                 foe.vx += e.facing * (def.pushForce || 400) * 0.22;
-                if (Math.abs(foe.x) > 560) foe.vx = clamp(foe.vx, -420, 420);
+                if (Math.abs(foe.x) > 720) foe.vx = clamp(foe.vx, -420, 420); // frein du jet repoussé avec les limites
               }
             } });
         }
@@ -2590,11 +2676,15 @@ function displayEntity(e) {
 // le centre au minimum pour garder les vivants dans le cadre (marge
 // resserrée avec le poids), prioritaire sur la douceur en cas extrême.
 const CAM = {
-  lookahead: 0.26, lookX: 340, lookY: 220,
+  lookahead: 0.26, lookX: 400, lookY: 260,
   omega: 7, omegaZoom: 6, maxSpeed: 3000, maxZoomRate: 1.7, // px/s, log-échelle/s
-  minScale: 0.46, maxScale: 1.02,
+  // Limites élargies (±1020/-840/680) : zoom arrière jusqu'à 0,40
+  // (l'écart vertical extrême 1520 px tient alors dans les 720 px
+  // d'écran) et centre autorisé plus loin pour suivre une récupération
+  // profonde/haute sans coller le combattant au bord du cadre.
+  minScale: 0.40, maxScale: 1.02,
   marginX: 40, feetTop: 150, feetBottom: H - 36, // cadre écran des pieds (tête ~115 px au-dessus)
-  boundX: 640, boundYMin: -580, boundYMax: 440,
+  boundX: 760, boundYMin: -700, boundYMax: 540,
   weightDown: 2.4, weightUp: 3.0, respawnLead: 0.6,
 };
 function camPoint(f) {
@@ -2704,6 +2794,24 @@ function resetCamera(fighters) {
   cam.x = cam.tx = t.x; cam.y = cam.ty = t.y; cam.scale = cam.tScale = t.scale;
   return cam;
 }
+// Indicateur hors champ : position écran clampée, direction du
+// combattant depuis l'indicateur, danger = proximité relative de la
+// limite d'éjection la plus proche (0 centre, 1 sur la ligne). Avec
+// les limites élargies, un combattant peut rester hors champ plus
+// longtemps pendant sa récupération : l'indicateur doit dire où il
+// est et s'il est sur le point de sortir. Centre du corps (y-46),
+// pas les pieds : la tête sort du cadre avant les pieds.
+function offscreenIndicator(f, cam) {
+  const sx = (f.x - cam.x) * cam.scale + W / 2;
+  const sy = (f.y - 46 - cam.y) * cam.scale + H / 2;
+  if (sx >= 30 && sx <= W - 30 && sy >= 30 && sy <= H - 30) return null;
+  const ix = clamp(sx, 40, W - 40), iy = clamp(sy, 40, H - 40);
+  const danger = clamp(Math.max(
+    Math.abs(f.x) / BLAST.right,
+    f.y < 0 ? -f.y / -BLAST.top : f.y / BLAST.bottom,
+  ), 0, 1);
+  return { x: ix, y: iy, sx, sy, angle: Math.atan2(sy - iy, sx - ix), danger };
+}
 function drawFade() {
   if (fadeT <= 0) return;
   baseTransform();
@@ -2745,15 +2853,28 @@ function drawFight(opts = {}) {
       ...f, shieldHp: f.shieldHp / 60, shielding: f.shielding,
       invuln: f.invuln, frozen: f.frozen > 0, burning: f.burn > 0,
     }, game.time);
-    // Indicateur hors champ
-    const sx = (f.x - game.cam.x) * game.cam.scale + W / 2;
-    const sy = (f.y - game.cam.y) * game.cam.scale + H / 2;
-    if (sx < 30 || sx > W - 30 || sy < 30 || sy > H - 30) {
+    // Indicateur hors champ : pastille J1/J2 + % , flèche de direction,
+    // anneau rouge quand la limite d'éjection approche (danger > 0,85).
+    const ind = offscreenIndicator(f, game.cam);
+    if (ind) {
       ctx.save(); baseTransform();
-      const ix = clamp(sx, 36, W - 36), iy = clamp(sy, 36, H - 36);
-      ctx.fillStyle = f.color; ctx.beginPath(); ctx.arc(ix, iy, 17, 0, Math.PI * 2); ctx.fill();
+      const r = 17 + ind.danger * 4;
+      ctx.fillStyle = f.color; ctx.beginPath(); ctx.arc(ind.x, ind.y, r, 0, Math.PI * 2); ctx.fill();
+      if (ind.danger > 0.85) {
+        ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(ind.x, ind.y, r + 3, 0, Math.PI * 2); ctx.stroke();
+      }
+      // Chevron pointant vers le combattant, sur le bord de la pastille.
+      const ca = Math.cos(ind.angle), sa = Math.sin(ind.angle);
+      ctx.fillStyle = f.color; ctx.beginPath();
+      ctx.moveTo(ind.x + ca * (r + 12), ind.y + sa * (r + 12));
+      ctx.lineTo(ind.x + ca * (r + 2) - sa * 7, ind.y + sa * (r + 2) + ca * 7);
+      ctx.lineTo(ind.x + ca * (r + 2) + sa * 7, ind.y + sa * (r + 2) - ca * 7);
+      ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#0b1120'; ctx.font = '900 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('J' + (f.playerIndex + 1), ix, iy);
+      ctx.fillText('J' + (f.playerIndex + 1), ind.x, ind.y - 5);
+      ctx.font = '800 10px system-ui';
+      ctx.fillText(Math.floor(f.percent) + '%', ind.x, ind.y + 8);
       ctx.restore();
     }
   }
@@ -3083,9 +3204,11 @@ function resetTraining() {
   game.projectiles = []; game.effects = []; particles.clear();
   const [a, b] = game.fighters;
   Object.assign(a, { x: -190, y: -2, vx: 0, vy: 0, percent: 0, dead: false, attack: null, hitstun: 0, grabbedBy: null,
-    dropThrough: 0, _dropPlatform: null, _dropFastFallLatch: false, _dropJumpGrace: 0 });
+    dropThrough: 0, _dropPlatform: null, _dropFastFallLatch: false, _dropJumpGrace: 0,
+    crouching: false, crouchAmount: 0 });
   Object.assign(b, { x: 190, y: -2, vx: 0, vy: 0, percent: t.percent, dead: false, attack: null,
-    hitstun: 0, burn: 0, slow: 0, frozen: 0, stun: 0, grabbedBy: null, shieldHp: 60 });
+    hitstun: 0, burn: 0, slow: 0, frozen: 0, stun: 0, grabbedBy: null, shieldHp: 60,
+    crouching: false, crouchAmount: 0 });
   a.facing = 1; b.facing = -1;
   resetCamera(game.fighters); // reset explicite = coupe franche au cadre de départ
   updateHud();
@@ -3590,6 +3713,7 @@ window.__stick = {
   sound, AUDIO_HOOKS, musicIntensityFor, updateMusicIntensity, panForX, panForFighter,
   interpPos, displayEntity, getRenderAlpha: () => renderAlpha,
   CAM, cameraTarget, updateCamera, resetCamera, getFade: () => fadeT,
+  BLAST, KNOCKBACK_MUL, CROUCH, offscreenIndicator, applyHit,
   getRenderScale: () => ({ x: renderScaleX, y: renderScaleY }),
   openTraining, startTraining, resetTraining, openSettings, openStats,
   entityBox, meleeBoxOf, clashPowerOf, meleeClashPower, hurtbox, CHARGE,

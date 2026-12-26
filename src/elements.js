@@ -6,7 +6,8 @@
 // - angle : degrés, 0 = horizontal vers l'avant, 90 = vertical haut,
 //   négatif = vers le bas. Le moteur miroite selon la direction du combattant.
 // - knockback : le moteur en tire V = (0,75*knockback
-//   + min(0,016*knockback, 8,5) * pourcentage cible) / weightKg cible.
+//   + min(0,016*knockback, 8,5) * pourcentage cible) * 1,10 / weightKg
+//   cible (éjection globale +10 %, limites blast élargies en regard).
 // - duration d'un spécial = phase active ; verrouillage total du combattant
 //   = startup + duration + 0,25 s de recovery (moteur). Le cooldown est
 //   PARTAGÉ entre les 4 spéciaux : utiliser un spécial bloque aussi le "up"
