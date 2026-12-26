@@ -24,6 +24,16 @@ button{font:inherit;font-weight:700;font-size:18px;color:var(--text);background:
   border:1px solid var(--line);border-radius:12px;padding:13px 26px;cursor:pointer;
   transition:transform .08s,border-color .08s,background .08s}
 button:hover,button:focus-visible{border-color:var(--accent);transform:translateY(-1px);outline:none}
+/* Focus manette des menus : ambre franc + halo, sans déplacement, distinct
+   du survol souris (bordure bleue + translation). Visible seulement après
+   un premier geste manette (.pad-nav-active sur l'écran, retirée au clic
+   souris) pour ne pas parasiter la navigation souris/clavier. */
+.screen.pad-nav-active .pad-focus{outline:3px solid #fbbf24;outline-offset:2px;
+  border-color:#fbbf24 !important;position:relative;z-index:1;
+  box-shadow:0 0 0 5px rgba(251,191,36,.22),0 0 26px rgba(251,191,36,.38)}
+.screen.pad-nav-active button.pad-focus:not(.primary){background:rgba(251,191,36,.16)}
+.screen.pad-nav-active .settings-stepper.pad-focus{border-radius:12px}
+.screen.pad-nav-active select.pad-focus{background:rgba(251,191,36,.16)}
 button.primary{background:linear-gradient(180deg,#0ea5e9,#0369a1);border-color:#7dd3fc;color:#fff}
 .controls-grid{display:grid;grid-template-columns:repeat(3,minmax(210px,1fr));gap:18px;text-align:left}
 .controls-grid>div,.join-card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 20px}
