@@ -544,6 +544,98 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   frames(10);
   assert(stick.perf.stats().samples > 0, 'perf : temps de frame mesurés');
 }
+// ---------- Tests ciblés mouvements ----------
+// Short hop vs full hop : relâcher tôt coupe la hauteur, tenir la garde
+{
+  const [a, b] = reset();
+  b.x = 320; a.x = 0;
+  key('KeyW'); frames(2); key('KeyW', false);
+  let shortMin = 0;
+  for (let i = 0; i < 50; i++) { frames(1); shortMin = Math.min(shortMin, a.y); }
+  const [c, d] = reset();
+  d.x = 320; c.x = 0;
+  key('KeyW');
+  let fullMin = 0;
+  for (let i = 0; i < 50; i++) { frames(1); fullMin = Math.min(fullMin, c.y); }
+  key('KeyW', false);
+  assert(fullMin < -150 && shortMin > fullMin + 50,
+    `short hop plus bas que full hop (${shortMin.toFixed(0)} vs ${fullMin.toFixed(0)})`);
+}
+// Dash initial depuis l'arrêt, skid au retournement à vitesse
+{
+  const [a, b] = reset();
+  b.x = 340; a.x = -200; a.vx = 0;
+  key('KeyD'); frames(1);
+  assert(a.dashTime > 0 && a.vx > 430, `dash initial à l'appui franc (vx=${a.vx.toFixed(0)})`);
+  key('KeyD', false); frames(20);
+  const [c, d] = reset();
+  d.x = 340; c.x = 0; c.vx = 380; c.facing = 1;
+  key('KeyA'); frames(2);
+  assert(c.skidTime > 0 && c.facing === -1 && c.vx < 380,
+    `skid au retournement à vitesse (vx=${c.vx.toFixed(0)})`);
+  frames(10); key('KeyA', false);
+  assert(c.vx < 0, `skid terminé, reparti à gauche (vx=${c.vx.toFixed(0)})`);
+}
+// Landing lag différencié : chute douce, chute rapide, attaque aérienne bas
+{
+  const [a, b] = reset();
+  b.x = 340; a.x = 0; a.y = -30; a.vy = 200; a.onGround = false;
+  for (let i = 0; i < 30 && !a.onGround; i++) frames(1);
+  assert(a.landingLag > 0 && a.landingLag <= 0.05,
+    `landing lag chute douce (${a.landingLag.toFixed(3)} s)`);
+  const [c, d] = reset();
+  d.x = 340; c.x = 0; c.y = -160; c.vy = 600; c.onGround = false;
+  for (let i = 0; i < 30 && !c.onGround; i++) frames(1);
+  assert(c.landingLag >= 0.13, `landing lag chute rapide (${c.landingLag.toFixed(3)} s)`);
+  const [e, f] = reset();
+  f.x = 340; e.x = 0; e.y = -70; e.vy = 250; e.onGround = false;
+  key('KeyS'); tap('KeyF', 2); key('KeyS', false);
+  for (let i = 0; i < 40 && !e.onGround; i++) frames(1);
+  assert(e.landingLag > 0.15, `landing lag attaque aérienne bas (${e.landingLag.toFixed(3)} s)`);
+}
+// Landing lag annulable en seconde moitié par bouclier, pas avant
+{
+  const [a, b] = reset();
+  b.x = 340; a.x = 0; a.y = -30; a.vy = 700; a.onGround = false;
+  key('KeyH');
+  for (let i = 0; i < 30 && !a.onGround; i++) frames(1);
+  assert(a.landingLag > 0 && !a.shielding, 'landing lag : bouclier pas encore actif');
+  frames(2);
+  assert(!a.shielding, 'landing lag : première moitié non annulable');
+  frames(2);
+  assert(a.shielding && a.landingLag === 0, 'landing lag annulé par bouclier en seconde moitié');
+  key('KeyH', false);
+}
+// Chute rapide réactive dès le sommet, momentum aérien conservé sans direction
+{
+  const [a, b] = reset();
+  b.x = 340; a.x = -230; a.y = -260; a.vy = 0; a.vx = 340; a.onGround = false;
+  frames(15);
+  assert(!a.onGround && a.vx > 280, `momentum aérien conservé sans direction (vx=${a.vx.toFixed(0)})`);
+  const [c, d] = reset();
+  d.x = 340; c.x = 0; c.y = -260; c.vy = 0; c.onGround = false;
+  key('KeyS'); frames(3); key('KeyS', false);
+  assert(c.fastFalling && c.vy > 240, `chute rapide réactive au sommet (vy=${c.vy.toFixed(0)})`);
+}
+reset();
+
+// Interpolation du rendu : position affichée entre prev et curr selon alpha,
+// snap sur téléportation, état simulé jamais muté par l'affichage.
+{
+  const mid = stick.interpPos({ x: 0, y: 100 }, { x: 10, y: 80 }, 0.5);
+  assert(mid.x === 5 && mid.y === 90, 'interpolation : alpha 0,5 = milieu prev/curr');
+  const at0 = stick.interpPos({ x: 0, y: 0 }, { x: 12, y: 0 }, 0);
+  assert(at0.x === 0, 'interpolation : alpha 0 = prev');
+  const snap = stick.interpPos({ x: 0, y: 0 }, { x: 500, y: -340 }, 0.5);
+  assert(snap.x === 500 && snap.y === -340, 'interpolation : téléportation = snap sur curr');
+  const [a] = reset();
+  key('KeyD'); frames(10); key('KeyD', false);
+  const disp = stick.displayEntity(a);
+  assert(disp !== a || stick.getRenderAlpha() >= 1, 'interpolation : copie d\'affichage distincte si alpha < 1');
+  assert(Number.isFinite(disp.x) && Math.abs(disp.x - a.x) <= 90, 'interpolation : affichage borné près de l\'état simulé');
+  const rs = stick.getRenderScale();
+  assert(rs.x > 0 && rs.y > 0, 'canvas : échelle de rendu positive (DPR)');
+}
 reset();
 
 // 600 frames de combat chaotique sans plantage
