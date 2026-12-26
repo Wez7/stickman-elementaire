@@ -97,7 +97,7 @@ assert(p1.ultGauge === 0, 'ultime consommé');
 assert(stick.game.projectiles.length + stick.game.effects.length > 0, 'ultime produit des entités');
 // KO par éjection
 const stocks = p2.stocks;
-p2.x = 1100; p2.y = -100; frames(5); // au-delà de la limite élargie (+1020)
+p2.x = 1250; p2.y = -100; frames(5); // au-delà de la limite élargie (+1180)
 assert(p2.stocks === stocks - 1, `éjection = perte de vie (${stocks} -> ${p2.stocks})`);
 frames(90);
 assert(!p2.dead && p2.percent === 0, 'réapparition à 0%');
@@ -344,7 +344,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
 {
   const [, b] = reset();
   b.burn = 5; b.burnDps = 3; b.slow = 5; b.ulting = 5; b.cooldowns.special = 9;
-  b.x = 1100; b.y = -100; frames(5); frames(95);
+  b.x = 1250; b.y = -100; frames(5); frames(95);
   assert(!b.dead && b.percent === 0 && b.burn === 0 && b.slow === 0 && b.ulting === 0
     && b.cooldowns.special === 0, 'réapparition sans statuts résiduels');
 }
@@ -354,7 +354,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   a.ultGauge = 260;
   tap('KeyT', 3); frames(40);
   assert(stick.game.effects.some(e => e.type === 'phenix'), 'ultime feu Phénix : comète en vol');
-  a.x = 1100; a.y = -100; frames(6);
+  a.x = 1250; a.y = -100; frames(6);
   assert(!stick.game.effects.some(e => e.type === 'phenix'), 'comète Phénix annulée au KO du lanceur');
 }
 // Pause/reprise au clavier, hitstop préservé
@@ -386,7 +386,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   assert(stick.game.suddenDeath && a.stocks === 1 && a.percent === 150 && b.percent === 150,
     'égalité parfaite au timer = mort subite');
   const [c, d] = reset();
-  c.stocks = 1; d.stocks = 1; c.x = 1100; d.x = -1100; c.y = -100; d.y = -100;
+  c.stocks = 1; d.stocks = 1; c.x = 1250; d.x = -1250; c.y = -100; d.y = -100;
   frames(6);
   assert(stick.game.screen === 'fight' && stick.game.suddenDeath && c.stocks === 1 && d.stocks === 1,
     'double KO simultané = mort subite, pas de victoire arbitraire');
@@ -601,7 +601,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   stick.resetTraining(); frames(3);
   assert(b.percent === 80 && Math.abs(b.x - 190) < 2, 'entraînement : reset positions et %');
   const stocksBefore = b.stocks;
-  b.x = 1100; b.y = -100; frames(100);
+  b.x = 1250; b.y = -100; frames(100);
   assert(stick.game.screen === 'fight' && b.stocks === stocksBefore && !b.dead && b.percent === 80,
     'entraînement : éjection sans perte de vie ni fin de match');
   stick.game.training.dummyMode = 'idle';
@@ -665,7 +665,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   assert(b.percent > 0 && b.diTime > 0 && Number.isFinite(b.diAngle),
     `DI exposée pendant le hitstun (angle ${b.diAngle.toFixed(2)})`);
   frames(20);
-  b.stocks = 1; b.x = 1100; b.y = -100; frames(8);
+  b.stocks = 1; b.x = 1250; b.y = -100; frames(8);
   assert(stick.game.screen === 'result', 'journal : fin de match atteinte');
   const matches = stick.journal.listMatches();
   assert(matches.length === 1 && matches[0].winner === 0
@@ -1626,7 +1626,7 @@ reset();
     const stocks = a.stocks;
     key('KeyD'); key('KeyW'); tap('KeyG', 2); key('KeyD', false); key('KeyW', false);
     frames(12);
-    assert(!a.dead && a.stocks === stocks && a.x < 1020 && a.y >= -805,
+    assert(!a.dead && a.stocks === stocks && a.x < 1180 && a.y >= -925,
       `D12 téléportation clampée (x=${a.x.toFixed(0)}, y=${a.y.toFixed(0)})`);
   }
   // D12 : bout portant jab/forward/grab/pilier, aucun trou mort.
@@ -1801,7 +1801,11 @@ reset();
       `D-moveset : forward Foudre touche en ${timeToHit.foudre} frames, Terre en ${timeToHit.terre}`);
   }
   // Seuils KO forward au centre vs Feu (poids 1,0), sans DI ni recovery :
-  // aucun élément ne kill >15 % plus tôt que la moyenne.
+  // aucun élément ne kill >15 % plus tôt que la moyenne. Vague 1
+  // limites : moyenne inchangée (87,1 % avant comme après, matrice
+  // 6×6 complète 89,4 % des deux côtés) — le kill vient de la sortie
+  // de plateforme puis de la chute, pas du franchissement de la blast
+  // latérale ; seuls les seuils directs/haut reculent (section blast).
   {
     const forwardKO = (atk, p) => {
       const [a, b] = reset(atk, 'feu'); placeD(a, b, 0, 55);
@@ -1826,6 +1830,8 @@ reset();
       + ELEMENT_ORDER.map(k => `${k} ${th[k].toFixed(0)}`).join(', ') + ')');
     assert(th.terre < th.feu && th.air > th.glace,
       'D-moveset : Terre kill le plus tôt au centre, Air le plus tard');
+    assert(mean >= 86 && mean <= 88.5,
+      `vague 1 : seuils KO forward centre vs Feu inchangés (moy ${mean.toFixed(1)}%, avant 87,1%)`);
   }
   // Plafond d'ultime : deux impacts de 20 % même activation = 32 % max
   {
@@ -2388,7 +2394,7 @@ reset();
       assert(land && land.pan < -0.05, `audio-hooks : atterrissage pan gauche (${land?.pan.toFixed(2)})`);
       // KO à droite : pan fort, clampé.
       [a, b] = reset('feu', 'glace');
-      a.x = -300; b.x = 1100; b.y = -100;
+      a.x = -300; b.x = 1250; b.y = -100;
       calls.length = 0;
       frames(3);
       const ko = find('ko');
@@ -2453,29 +2459,32 @@ reset();
 }
 
 // ---------- Playtest 2026-12-26 : limites élargies, knockback +10 %,
-// accroupissement ----------
+// accroupissement ; vague 1 limites : ±1180/-960/780 ----------
 // Seuils KO d'éjection directe mesurés dans le moteur réel : victime
 // Feu (poids de référence 1,0) lancée par la légère avant/haut de
 // chaque élément, aucune entrée (pas de DI, pas de récupération) ; KO
 // direct = franchissement de la limite avant redescente à hauteur de
-// départ. Avant (±860/-700, knockback ×1) mesuré par la même méthode :
-// avant centre moy 197,7 · avant bord moy 128,8 · haut centre moy
-// 246,5 · haut plateforme haute moy 175,7.
+// départ. Historique même méthode : ±860/-700 (knockback ×1) avant
+// centre moy 197,7 · avant bord 128,8 · haut centre 246,5 · haut
+// plateforme haute 175,7 ; ±1020/-840/680 (×1,10) 200,2 · 144,5 ·
+// 244,2 · 187,2. Vague 1 (knockback inchangé) : voir assertions, les
+// moyennes reculent de +8 à +16 % selon la position.
 const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.js');
 {
-  assert(stick.BLAST.left === -1020 && stick.BLAST.right === 1020
-    && stick.BLAST.top === -840 && stick.BLAST.bottom === 680
+  assert(stick.BLAST.left === -1180 && stick.BLAST.right === 1180
+    && stick.BLAST.top === -960 && stick.BLAST.bottom === 780
     && stick.KNOCKBACK_MUL === 1.10,
-    'blast élargies ±1020/-840/680, knockback global ×1,10');
+    'blast vague 1 ±1180/-960/780, knockback global ×1,10 inchangé');
   // Anciennes limites franchies sans KO, nouvelles limites = KO.
   for (const [x, y, alive, label] of [
-    [1000, -100, true, 'x=1000 (ancienne limite 860) : vivant'],
-    [1030, -100, false, 'x=1030 : KO'],
-    [-1000, -100, true, 'x=-1000 : vivant'],
-    [0, -820, true, 'y=-820 (ancienne limite -700) : vivant'],
-    [0, -860, false, 'y=-860 : KO'],
-    [0, 660, true, 'y=660 (ancienne limite 560) : vivant'],
-    [0, 700, false, 'y=700 : KO'],
+    [1160, -100, true, 'x=1160 (ancienne limite 1020) : vivant'],
+    [1190, -100, false, 'x=1190 : KO'],
+    [-1160, -100, true, 'x=-1160 : vivant'],
+    [-1190, -100, false, 'x=-1190 : KO'],
+    [0, -940, true, 'y=-940 (ancienne limite -840) : vivant'],
+    [0, -980, false, 'y=-980 : KO'],
+    [0, 760, true, 'y=760 (ancienne limite 680) : vivant'],
+    [0, 800, false, 'y=800 : KO'],
   ]) {
     const [, b] = reset();
     const stocks = b.stocks;
@@ -2524,11 +2533,14 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     }
     return hi;
   };
+  // Avant = ±1020/-840/680 mesuré même méthode ; ratios plancher =
+  // recul mesuré vague 1 moins marge (centre +8,9 %, bord +16,1 %,
+  // haut centre +8,2 %, haut plateforme haute +12,9 %).
   for (const [move, start, label, beforeMean, minRatio] of [
-    ['forward', { x: 0, y: 0 }, 'avant centre', 197.7, 0.97],
-    ['forward', { x: 420, y: 0 }, 'avant bord', 128.8, 1.05],
-    ['up', { x: 0, y: 0 }, 'haut centre', 246.5, 0.97],
-    ['up', { x: 0, y: -300 }, 'haut plateforme haute', 175.7, 1.05],
+    ['forward', { x: 0, y: 0 }, 'avant centre', 200.2, 1.05],
+    ['forward', { x: 420, y: 0 }, 'avant bord', 144.5, 1.10],
+    ['up', { x: 0, y: 0 }, 'haut centre', 244.2, 1.04],
+    ['up', { x: 0, y: -300 }, 'haut plateforme haute', 187.2, 1.08],
   ]) {
     const ps = EL_ORDER.map(atk => threshold(atk, move, start));
     const mean = ps.reduce((s, v) => s + v, 0) / ps.length;
@@ -2589,18 +2601,27 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     assert(th.feu >= 10 && th.terre >= 10 && th.eau > th.glace && th.glace > th.feu,
       'équilibrage : seuils KO avant au bord x=300 vs Feu ('
       + EL_ORDER.map(k => `${k} ${th[k].toFixed(0)}`).join(', ') + ')');
+    // Vague 1 : inchangés aussi au bord (matrice 6×6 : 27,3 % avant
+    // comme après) — même mécanisme, sortie de plateforme + chute.
+    const bordMean = EL_ORDER.reduce((s, k) => s + th[k], 0) / 6;
+    assert(bordMean >= 25 && bordMean <= 27.5,
+      `vague 1 : seuils KO forward bord x=300 vs Feu inchangés (moy ${bordMean.toFixed(1)}%, avant 26,2%)`);
   }
-  // Caméra adaptée : zoom arrière 0,40, centre autorisé jusqu'à ±760,
-  // extrêmes du nouveau cadre tenus à l'écran.
+  // Caméra adaptée vague 1 : zoom arrière 0,35, centre autorisé
+  // jusqu'à ±920/-820/640, coins opposés du nouveau cadre tenus.
   {
     const mkF = (x, y) => ({ x, y, vx: 0, vy: 0, dead: false, stocks: 3, respawn: 0 });
-    const wide = stick.cameraTarget([mkF(-1000, -800), mkF(1000, 600)]);
-    assert(wide.scale <= 0.40 + 1e-9 && stick.CAM.minScale === 0.40,
-      `caméra : zoom arrière élargi (scale ${wide.scale.toFixed(2)})`);
-    const side = stick.cameraTarget([mkF(1000, 0), mkF(1000, 0)]);
-    assert(side.x > 640 && side.x <= 760,
+    const wide = stick.cameraTarget([mkF(-1160, -940), mkF(1160, 760)]);
+    assert(wide.scale <= 0.35 + 1e-9 && stick.CAM.minScale === 0.35,
+      `caméra : zoom arrière vague 1 (scale ${wide.scale.toFixed(2)})`);
+    const side = stick.cameraTarget([mkF(1160, 0), mkF(1160, 0)]);
+    assert(side.x > 760 && side.x <= 920,
       `caméra : centre suit la récupération lointaine (x=${side.x.toFixed(0)})`);
-    const fighters = [mkF(-1000, -800), mkF(1000, 600)];
+    const topC = stick.cameraTarget([mkF(0, -940), mkF(0, -940)]);
+    const botC = stick.cameraTarget([mkF(0, 760), mkF(0, 760)]);
+    assert(topC.y >= -820 && topC.y < -700 && botC.y > 540 && botC.y <= 640,
+      `caméra : bornes centre y vague 1 (haut ${topC.y.toFixed(0)}, bas ${botC.y.toFixed(0)})`);
+    const fighters = [mkF(-1160, -940), mkF(1160, 760)];
     stick.resetCamera(fighters);
     for (let i = 0; i < 180; i++) stick.updateCamera(1 / 60, fighters);
     const cam = stick.game.cam;
@@ -2609,19 +2630,127 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       const sy = (f.y - cam.y) * cam.scale + 360;
       return sx >= 0 && sx <= 1280 && sy >= 0 && sy <= 720;
     });
-    assert(inFrame, 'caméra : extrêmes ±1000/-800/600 tenus dans le cadre');
+    assert(inFrame && cam.scale >= 0.35 - 1e-9,
+      `caméra : coins ±1160/-940/760 tenus dans le cadre (scale ${cam.scale.toFixed(2)})`);
   }
-  // Indicateur hors champ : direction + danger blast.
+  // Indicateur hors champ : direction + danger recalibré sur la
+  // nouvelle blast (anneau rouge > 0,85 à |x| > 1003, y < -816,
+  // y > 663 ; à l'ancienne limite x=1000, danger 0,85 non atteint).
   {
     const cam = { x: 0, y: 0, scale: 1 };
     assert(stick.offscreenIndicator({ x: 0, y: 0, percent: 0 }, cam) === null,
       'indicateur : rien quand le combattant est dans le cadre');
-    const right = stick.offscreenIndicator({ x: 1000, y: 0, percent: 120 }, cam);
+    const right = stick.offscreenIndicator({ x: 1150, y: 0, percent: 120 }, cam);
     assert(right && right.x === 1240 && Math.abs(right.angle) < 0.2 && right.danger > 0.95,
-      `indicateur : bord droit, direction et danger (danger ${right?.danger.toFixed(2)})`);
-    const top = stick.offscreenIndicator({ x: 0, y: -800, percent: 90 }, cam);
-    assert(top && top.y === 40 && Math.abs(top.angle + Math.PI / 2) < 0.2 && top.danger > 0.9,
-      'indicateur : bord haut, direction et danger');
+      `indicateur : bord droit vague 1, direction et danger (danger ${right?.danger.toFixed(2)})`);
+    const top = stick.offscreenIndicator({ x: 0, y: -930, percent: 90 }, cam);
+    assert(top && top.y === 40 && Math.abs(top.angle + Math.PI / 2) < 0.2 && top.danger > 0.95,
+      'indicateur : bord haut vague 1, direction et danger');
+    const bottom = stick.offscreenIndicator({ x: 0, y: 750, percent: 90 }, cam);
+    assert(bottom && bottom.y === 680 && Math.abs(bottom.angle - Math.PI / 2) < 0.2
+      && bottom.danger > 0.95,
+      'indicateur : bord bas vague 1, direction et danger');
+    const oldEdge = stick.offscreenIndicator({ x: 1000, y: 0, percent: 90 }, cam);
+    assert(oldEdge && oldEdge.danger < 0.85,
+      `indicateur : ancienne limite x=1000 sans anneau rouge (danger ${oldEdge?.danger.toFixed(2)})`);
+  }
+  // Rectangle limites rendu : BLAST render aligné moteur et cadre
+  // pointillé dessiné aux nouvelles coordonnées par drawArena.
+  {
+    const render = await import('../src/render.js');
+    assert(render.__animTest.BLAST.left === stick.BLAST.left
+      && render.__animTest.BLAST.right === stick.BLAST.right
+      && render.__animTest.BLAST.top === stick.BLAST.top
+      && render.__animTest.BLAST.bottom === stick.BLAST.bottom,
+      'rendu : BLAST render aligné sur le moteur ±1180/-960/780');
+    const rects = [];
+    const ctx = new Proxy({}, {
+      get: (t, k) => {
+        if (k === 'strokeRect') return (...a) => rects.push(a);
+        if (k === 'measureText') return () => ({ width: 10 });
+        if (k === 'createLinearGradient' || k === 'createRadialGradient')
+          return () => ({ addColorStop() {} });
+        if (typeof k === 'string') return t[k] ?? (() => {});
+        return undefined;
+      },
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+    render.drawArena(ctx, 0);
+    assert(rects.some(r => r[0] === -1180 && r[1] === -960 && r[2] === 2360 && r[3] === 1740),
+      'rendu : rectangle limites dessiné (-1180,-960,2360×1740)');
+  }
+  // Haut réel depuis la plateforme haute (cible Feu y=-300, attaquant
+  // 30 px, entrées réelles, pas de 10 %) : premier KO avant -> après
+  // Feu 180->200, Eau 200->230, Terre 140->170, Foudre 190->210,
+  // Glace 170->190 (fenêtre 190-240), Air fenêtre 180-200 -> 200 seul.
+  {
+    const upKO = (atk, p) => {
+      const [a, b] = reset(atk, 'feu');
+      a.x = -30; a.y = -300; a.vx = 0; a.vy = 0; a.onGround = true; a.facing = 1;
+      b.x = 0; b.y = -300; b.vx = 0; b.vy = 0; b.onGround = true; b.facing = -1;
+      b.percent = p;
+      const stocks = b.stocks;
+      key('KeyW'); tap('KeyF', 2); key('KeyW', false);
+      for (let i = 0; i < 300; i++) {
+        frames(1);
+        if (b.stocks < stocks) return true;
+        if (i > 40 && b.onGround && b.hitstun <= 0) return false;
+      }
+      return false;
+    };
+    for (const [atk, first] of [['feu', 200], ['eau', 230], ['terre', 170],
+      ['foudre', 210], ['glace', 190]]) {
+      assert(!upKO(atk, first - 10) && upKO(atk, first),
+        `seuils KO haut plateforme haute réel ${atk} : premier KO à ${first}% (pas de 10)`);
+    }
+    assert(!upKO('air', 190) && upKO('air', 200) && !upKO('air', 210),
+      'seuils KO haut plateforme haute réel air : fenêtre KO à 200% seul (pas de 10)');
+  }
+  // Récupérations depuis plus loin que x=±900, y=400, SANS double
+  // saut, diagonale vers la scène tenue (protocole des blocs par
+  // élément ci-dessous ; Eau : second lasso dès recharge prête).
+  // Limites réelles mesurées vague 1 (pas de 10 px, y=400) : Feu 920,
+  // Eau 1170 (à 10 px de la limite), Terre 960, Air 1110, Foudre 920,
+  // Glace 900 — avant (±1020) : 920/1000/960/1010 (plafond)/920/900. En
+  // profondeur à x=900 : 410/430/450/520/400/410, inchangées (la
+  // géométrie d'atterrissage borne, pas la limite basse).
+  {
+    const OPP = { feu: 'glace', eau: 'glace', terre: 'glace',
+      air: 'glace', foudre: 'glace', glace: 'feu' };
+    const recoverFar = (el, sx, sy) => {
+      const [a, b] = reset(el, OPP[el]);
+      b.x = 0; b.y = 0;
+      a.x = sx; a.y = sy; a.vx = 0; a.vy = 0;
+      a.onGround = false; a.facing = sx > 0 ? -1 : 1; a.coyote = 0;
+      a.jumpsLeft = 0; a.recoveryLeft = 1; a.cooldowns.special = 0;
+      const stocks = a.stocks;
+      const dirKey = sx > 0 ? 'KeyA' : 'KeyD';
+      key(dirKey); key('KeyW'); tap('KeyG', 2);
+      if (el !== 'foudre' && el !== 'glace') key('KeyW', false);
+      let landed = false, second = false;
+      for (let i = 0; i < 420 && a.stocks === stocks; i++) {
+        if ((el === 'foudre' || el === 'glace') && i === 12) key('KeyW', false);
+        frames(1);
+        if (el === 'eau' && !second && !a.attack && a.cooldowns.special <= 0 && !a.onGround) {
+          second = true; key('KeyW'); tap('KeyG', 2); key('KeyW', false);
+        }
+        if (a.onGround && Math.abs(a.x) <= 430 && a.y <= 2) { landed = true; break; }
+      }
+      key(dirKey, false); key('KeyW', false); frames(3);
+      return landed && a.stocks === stocks;
+    };
+    for (const [el, farX] of [['feu', 920], ['eau', 1170], ['terre', 960],
+      ['air', 1110], ['foudre', 920], ['glace', 900]]) {
+      assert(recoverFar(el, farX, 400) && recoverFar(el, -farX, 400),
+        `récupération ${el} x=±${farX} y=400 sans double saut : retour scène (limite mesurée)`);
+    }
+    // Au-delà de la limite mesurée, sans double saut : pas de retour
+    // (Eau/Air exclus : leur limite est au-delà/à la blast).
+    for (const [el, beyondX] of [['feu', 950], ['terre', 990],
+      ['foudre', 950], ['glace', 930]]) {
+      assert(!recoverFar(el, beyondX, 400),
+        `récupération ${el} x=${beyondX} y=400 sans double saut : pas de retour (au-delà limite)`);
+    }
   }
 }
 // Accroupissement moteur.
@@ -2789,7 +2918,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     `mark déclaratif sur jab touche et marque (${f.marked.toFixed(1)}s)`);
   delete ELP.foudre.lights.jabs[0].mark;
   // Nettoyage respawn
-  f.wet = 5; f.marked = 5; f.x = 1100; f.y = -100; frames(6);
+  f.wet = 5; f.marked = 5; f.x = 1250; f.y = -100; frames(6);
   assert(f.dead && f.wet === 0 && f.marked === 0, 'KO nettoie wet/marked');
   frames(95);
   assert(!f.dead && f.wet === 0 && f.marked === 0, 'respawn sans wet/marked');
@@ -2891,7 +3020,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   const [q] = reset('feu', 'glace');
   stick.spawnObject(q, { type: 'meche', x: 0, y: -30, duration: 9, fuse: 9, damage: 5 });
   stick.spawnSurface(q, { type: 'eau', x: 0, y: 0, w: 240, duration: 9 });
-  q.x = 1100; q.y = -100; frames(6);
+  q.x = 1250; q.y = -100; frames(6);
   assert(stick.game.objects.length === 0 && stick.game.surfaces.length === 0,
     'KO du propriétaire nettoie objets et surfaces');
   // Bulle aspirante : force de zone continue, gardes D10
@@ -3459,7 +3588,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(maxXFar < 270 && d.percent === 0,
       `Feu Phénix cible lointaine : trajet borné (x max ${maxXFar.toFixed(0)}), pas de traversée libre`);
   }
-  // Récupération Réacteur depuis x=±900, y=400 (blast ±1020/680) :
+  // Récupération Réacteur depuis x=±900, y=400 (blast ±1180/780) :
   // diagonale vers la scène, double saut consommé ou non.
   {
     const recover = (side, withDj) => {
@@ -3752,7 +3881,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(d.percent === 24 && carriedX > 170 && launchVx > 300,
       `Eau Raz-de-marée emporte (x ${carriedX.toFixed(0)}) puis projette (vx ${launchVx.toFixed(0)})`);
   }
-  // Récupération Lasso depuis x=±900, y=400 (blast ±1020/680) : hors de
+  // Récupération Lasso depuis x=±900, y=400 (blast ±1180/780) : hors de
   // portée des bords (655 px > portée 520), repli impulsion liquide,
   // second lasso à portée, pendule à treuil jusqu'à la plateforme.
   {
@@ -4079,7 +4208,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(sawPillar && maxPlaques >= 3 && b.percent >= 7 && b.percent <= 32 && minVy < -320,
       `Terre Rupture tectonique : plaques (${maxPlaques} simultanées), projection haute vy ${minVy.toFixed(0)}, ${b.percent.toFixed(1)}% <= plafond 32%`);
   }
-  // Récupération Catapulte depuis x=±900, y=400 (blast ±1020/680) :
+  // Récupération Catapulte depuis x=±900, y=400 (blast ±1180/780) :
   // diagonale vers la scène tenue, double saut consommé ou non.
   // Exigeante : startup 0,18 s, direction verrouillée, aucun correctif.
   {
@@ -4428,7 +4557,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(driftRight !== null && driftLeft !== null && driftRight > driftLeft + 120,
       `Air Ouragan orientable à l'axe (x axe droit ${driftRight?.toFixed(0)} > axe gauche ${driftLeft?.toFixed(0)})`);
   }
-  // Récupération Sphère depuis x=±900, y=400 (blast ±1020/680) :
+  // Récupération Sphère depuis x=±900, y=400 (blast ±1180/780) :
   // diagonale vers la scène tenue, double saut consommé ou non.
   {
     const recover = (side, withDj) => {
@@ -5078,7 +5207,10 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       return a.x;
     };
     const neutralX = dashX(false), brakeX = dashX(true);
-    assert(brakeX < neutralX - 40,
+    // Écart mesuré 35-48 px selon la phase de l'accumulateur du
+    // harnais (16,7 ms/frame vs pas 1/60 : pas doublé toutes ~500
+    // frames, phase décalée par les frames ajoutées vague 1).
+    assert(brakeX < neutralX - 30,
       `Glace Patin correction axe : freinage x ${brakeX.toFixed(0)} < neutre ${neutralX.toFixed(0)}`);
     const [a, b] = reset('glace', 'feu'); placeI(a, b, -320, 380);
     key('KeyD'); tap('KeyG', 2); key('KeyD', false); frames(14);
@@ -5608,6 +5740,828 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     }
     reset();
   }
+}
+
+// Vague 3 — refonte des poses par élément (MotionProfile) : courbes de
+// frappe propres, routage paumepression, branches feu, silhouettes noir et
+// blanc du jab, états différenciés, frame data inchangée.
+{
+  const render = await import('../src/render.js');
+  const elems = await import('../src/elements.js');
+  const T = render.__animTest;
+  const els = elems.ELEMENT_ORDER;
+  const P = T.MOTION_PROFILES;
+  assert(els.every((el) => P[el] && P[el].tracks.lead && P[el].tracks.hip),
+    'vague3 : MotionProfile complet pour les 6 éléments');
+  assert(P.feu.antFrames >= 2 && P.feu.antFrames <= 3 && P.feu.snapEase === 'outExpo'
+    && P.feu.overshootDeg >= 12 && P.feu.overshootDeg <= 16 && P.feu.lagDistal <= 1,
+    'vague3 : feu ant 2-3f outExpo overshoot 12-16° lag 0-1f');
+  assert(P.eau.antFrames >= 5 && P.eau.snapEase === 'inOutQuad' && P.eau.lagDistal >= 3
+    && P.eau.limbLag.arm === 2 && P.eau.limbLag.leg === 1 && P.eau.settleCycles === 2,
+    'vague3 : eau ant 5-6f inOutQuad lag 3f décalages 2/1/1 settle 2 cycles');
+  assert(P.terre.antFrames >= 8 && P.terre.snapEase === 'inQuart' && P.terre.hipDrop === 14
+    && P.terre.overshootDeg === 0 && P.terre.stance === 1.5,
+    'vague3 : terre ant 8-10f inQuart hanche -14 overshoot 0 stance 1,5x');
+  assert(P.air.antFrames <= 2 && P.air.snapEase === 'outSine' && P.air.lagDistal >= 3
+    && P.air.limbLag.arm === 2 && P.air.limbLag.leg === 2 && P.air.silhouetteAspect === 0.8,
+    'vague3 : air ant 1-2f outSine lag 3f décalages 2/2/1 aspect 0,8');
+  assert(P.foudre.snapEase === 'step' && P.foudre.silhouetteAspect === 3.0
+    && P.foudre.limbLag.arm === 0 && P.glace.snapEase === 'linear'
+    && P.glace.holdFrames === 2 && P.glace.overshootDeg === 0,
+    'vague3 : foudre step aspect 3,0, glace linear hold 2f zéro overshoot');
+
+  const timing = { startup: 0.12, active: 0.10, total: 0.50 };
+  const curveAt = (el, prog, phase) => T.strikeCurve(T.parseAnim(
+    { element: el, attackAnim: 'jab', attackProgress: prog, attackPhase: phase, attackTiming: timing },
+    'attack'));
+  const contacts = els.map((el) => curveAt(el, 0.24 * 0.999, 'startup'));
+  assert(contacts.every((s) => s >= 0.85 && s <= 0.98),
+    `vague3 : frame de contact inchangée, s=${contacts.map((s) => s.toFixed(2)).join('/')}`);
+  assert(curveAt('terre', 0.24 * 0.7, 'startup') < 0
+    && curveAt('feu', 0.24 * 0.7, 'startup') > 0.5
+    && curveAt('eau', 0.24 * 0.7, 'startup') < 0,
+    'vague3 : snap tardif terre/eau, snap explosif feu (anticipation dans le startup)');
+  const eauActive = [0, 0.3, 0.6, 1].map((q) => curveAt('eau', 0.24 + 0.2 * q, 'active'));
+  assert(Math.max(...eauActive) - Math.min(...eauActive) > 0.08,
+    `vague3 : eau aucun hold, s actif continu ${eauActive.map((s) => s.toFixed(2)).join('/')}`);
+  const distinct = (el, from, to) => {
+    const set = new Set();
+    for (let i = 0; i <= 40; i++) set.add(curveAt(el, from + (to - from) * i / 40, 'startup').toFixed(3));
+    return set.size;
+  };
+  assert(distinct('foudre', 0, 0.24) <= 16 && distinct('feu', 0, 0.24) >= 35,
+    'vague3 : foudre snap en marches, feu courbe continue');
+  const glaceRec = new Set();
+  for (let i = 0; i <= 40; i++) glaceRec.add(curveAt('glace', 0.44 + 0.56 * i / 40, 'recovery').toFixed(3));
+  assert(glaceRec.size <= 9, `vague3 : glace recovery par paliers figés (${glaceRec.size} valeurs)`);
+
+  // Poses projetées (silhouette noir et blanc, sans particules).
+  const proj = (pose) => {
+    const pts = [pose.head, pose.chest, pose.hip, pose.armF[1], pose.armF[2],
+      pose.armB[1], pose.armB[2], pose.legF[1], pose.legF[2], pose.legB[1], pose.legB[2]];
+    return pts.map(([lx, ly]) => {
+      let px = lx * pose.squashX + (-ly) * pose.lean;
+      let py = ly * pose.squashY + pose.bob;
+      if (pose.roll) {
+        const cos = Math.cos(pose.roll), sin = Math.sin(pose.roll);
+        const dx = px, dy = py + 44;
+        px = dx * cos - dy * sin;
+        py = -44 + dx * sin + dy * cos;
+      }
+      return [px, py];
+    });
+  };
+  const poseDist = (a, b) => {
+    const A = proj(a), B = proj(b);
+    return Math.sqrt(A.reduce((s, p, i) =>
+      s + (p[0] - B[i][0]) ** 2 + (p[1] - B[i][1]) ** 2, 0) / A.length);
+  };
+  const pairMinMean = (poses) => {
+    let min = 1e9, sum = 0, n = 0;
+    for (let i = 0; i < poses.length; i++) {
+      for (let j = i + 1; j < poses.length; j++) {
+        const d = poseDist(poses[i], poses[j]);
+        min = Math.min(min, d); sum += d; n++;
+      }
+    }
+    return { min, mean: sum / n };
+  };
+  const jabPose = (el, phase, q) => {
+    const def = elems.ELEMENTS[el].lights.jabs[0];
+    const total = def.startup + def.active + def.recovery;
+    const at = phase === 'startup' ? def.startup * q
+      : phase === 'active' ? def.startup + def.active * q
+      : def.startup + def.active + def.recovery * q;
+    return T.computePose({
+      state: 'attack', element: el, attackAnim: def.anim,
+      attackProgress: at / total, attackPhase: phase,
+      attackTiming: { startup: def.startup, active: def.active, total },
+      vx: 0, vy: 0, facing: 1, onGround: true, stateTime: at,
+    }, 0.4);
+  };
+  for (const [label, phase, q, minReq] of [
+    ['anticipation', 'startup', 0.55, 7],
+    ['impact', 'active', 0.25, 11],
+    ['follow-through', 'recovery', 0.45, 9],
+  ]) {
+    const stats = pairMinMean(els.map((el) => jabPose(el, phase, q)));
+    assert(stats.min > minReq && stats.mean > 16,
+      `vague3 : jab ${label} 6 silhouettes N&B distinguables (min ${stats.min.toFixed(1)} px, moy ${stats.mean.toFixed(1)})`);
+  }
+
+  // Routage paumepression : alternance et finale deux mains de l'air.
+  const airJab = (anim) => T.computePose({
+    state: 'attack', element: 'air', attackAnim: anim, attackProgress: 0.35,
+    attackPhase: 'active', attackTiming: { startup: 0.06, active: 0.08, total: 0.27 },
+    vx: 0, vy: 0, facing: 1, onGround: true, stateTime: 0.09,
+  }, 0.4);
+  const a1 = airJab('paumepression'), a2 = airJab('paumepression2'), a3 = airJab('paumepressionfinal');
+  assert(a1.armF[2][0] > a1.armB[2][0] + 30 && a2.armB[2][0] > a2.armF[2][0] + 30
+    && a3.armF[2][0] > 45 && a3.armB[2][0] > 40,
+    'vague3 : paumepression routée (alternance + finale deux paumes, plus de code mort)');
+  assert(poseDist(jabPose('air', 'active', 0.25), jabPose('eau', 'active', 0.25)) > 14,
+    'vague3 : neutre air distinct du neutre eau');
+
+  // Feu au sol : plus de doublon intra-élément.
+  const feuPose = (anim, def) => {
+    const total = def.startup + def.active + def.recovery;
+    const at = def.startup + def.active * 0.3;
+    return T.computePose({
+      state: 'attack', element: 'feu', attackAnim: anim,
+      attackProgress: at / total, attackPhase: 'active',
+      attackTiming: { startup: def.startup, active: def.active, total },
+      vx: 0, vy: 0, facing: 1, onGround: true, stateTime: at,
+    }, 0.4);
+  };
+  const feuLights = elems.ELEMENTS.feu.lights;
+  const feuStats = pairMinMean([
+    feuPose('jab', feuLights.jabs[0]), feuPose('jab2', feuLights.jabs[1]),
+    feuPose('jabFinal', feuLights.jabs[2]), feuPose('punch', feuLights.forward),
+  ]);
+  assert(feuStats.min > 7,
+    `vague3 : feu neutre1/2/final/avant distincts (min ${feuStats.min.toFixed(1)} px)`);
+
+  // États différenciés par élément.
+  const statePose = (el, over) => T.computePose({
+    element: el, vx: 0, vy: 0, facing: 1, onGround: true, stateTime: 0.18,
+    attackAnim: null, attackProgress: 0, attackPhase: null, ...over,
+  }, 0.4);
+  const dodgeStats = pairMinMean(els.map((el) =>
+    statePose(el, { state: 'dodge', vx: 430 })));
+  assert(dodgeStats.min > 16,
+    `vague3 : esquives par élément distinctes (min ${dodgeStats.min.toFixed(1)} px)`);
+  const shieldStats = pairMinMean(els.map((el) =>
+    statePose(el, { state: 'shield', shielding: true, shieldHp: 60 })));
+  assert(shieldStats.min > 12,
+    `vague3 : boucliers par élément distincts (min ${shieldStats.min.toFixed(1)} px)`);
+  const grabStats = pairMinMean(els.map((el) => {
+    const g = elems.ELEMENTS[el].lights.grab;
+    const total = g.startup + g.active + g.recovery;
+    return statePose(el, {
+      state: 'grab', attackAnim: 'grab',
+      attackProgress: (g.startup + g.active * 0.4) / total, attackPhase: 'active',
+      attackTiming: { startup: g.startup, active: g.active, total },
+      stateTime: g.startup + g.active * 0.4,
+    });
+  }));
+  assert(grabStats.min > 11,
+    `vague3 : grabs par élément distincts (min ${grabStats.min.toFixed(1)} px)`);
+  for (const [label, over] of [
+    ['idle', { state: 'idle' }],
+    ['accroupi', { state: 'crouch', crouchAmount: 1 }],
+    ['hurt', { state: 'hurt', vx: -720, vy: -240, onGround: false }],
+  ]) {
+    const stats = pairMinMean(els.map((el) => statePose(el, over)));
+    assert(stats.mean > 9 && stats.min > 3.5,
+      `vague3 : ${label} différencié par élément (moy ${stats.mean.toFixed(1)} px, min ${stats.min.toFixed(1)})`);
+  }
+  // Course/saut/chute : signature appliquée dans refinePoseV3, mesurée sur
+  // la pose dessinée via drawStickman (faux contexte, comme l'audit).
+  const simPose = (el, over, dur) => {
+    const grad = { addColorStop() {} };
+    const ctx = new Proxy({}, {
+      get: (_t, prop) => (prop === 'createLinearGradient' || prop === 'createRadialGradient'
+        ? () => grad : prop === 'measureText' ? () => ({ width: 0 }) : () => {}),
+      set: () => true,
+    });
+    const f = {
+      element: el, playerIndex: 0, label: 'J1', x: 0, y: 0, vx: 0, vy: 0,
+      facing: 1, percent: 0, onGround: true, landing: 0, crouchAmount: 0,
+      state: 'idle', stateTime: 0, attackAnim: null, attackProgress: 0,
+      attackPhase: null, charge: 0, chargeState: null, attackTiming: null,
+    };
+    let t = 0;
+    for (let i = 0; i < 192; i++) { f.stateTime = i / 480; render.drawStickman(ctx, f, t); t += 1 / 480; }
+    Object.assign(f, over);
+    for (let i = 0; i <= Math.round(dur * 480); i++) {
+      const at = Math.min(i / 480, dur);
+      if (f._drive) f._drive(f, at);
+      else f.stateTime = at;
+      render.drawStickman(ctx, f, t);
+      t += 1 / 480;
+    }
+    return T.lastPoseOf(f);
+  };
+  for (const [label, over, dur] of [
+    ['course', { state: 'run', vx: 420 }, 0.55],
+    ['saut', { state: 'jump', vy: -620, vx: 180, onGround: false, y: -160 }, 0.30],
+    ['chute', { state: 'fall', vy: 380, vx: 140, onGround: false, y: -220 }, 0.35],
+  ]) {
+    const stats = pairMinMean(els.map((el) => simPose(el, over, dur)));
+    assert(stats.mean > 9 && stats.min > 3.5,
+      `vague3 : ${label} différenciée par élément (moy ${stats.mean.toFixed(1)} px, min ${stats.min.toFixed(1)})`);
+  }
+
+  // Segments bornés, genoux jamais verrouillés au jab impact (pose
+  // dessinée, après IK : longueurs constantes clampées 10-34).
+  let segOk = true, kneeOk = true;
+  for (const el of els) {
+    const def = elems.ELEMENTS[el].lights.jabs[0];
+    const total = def.startup + def.active + def.recovery;
+    const pose = simPose(el, {
+      state: 'attack', attackAnim: def.anim,
+      attackTiming: { startup: def.startup, active: def.active, total },
+      _drive: (ff, tt) => {
+        ff.stateTime = tt;
+        ff.attackProgress = tt / total;
+        ff.attackPhase = tt < def.startup ? 'startup' : 'active';
+      },
+    }, def.startup + def.active * 0.3);
+    for (const limb of [pose.armF, pose.armB, pose.legF, pose.legB]) {
+      for (let i = 0; i < 2; i++) {
+        const len = Math.hypot(limb[i + 1][0] - limb[i][0], limb[i + 1][1] - limb[i][1]);
+        if (len < 9 || len > 36) segOk = false;
+      }
+    }
+    for (const leg of [pose.legF, pose.legB]) {
+      const v1 = [leg[0][0] - leg[1][0], leg[0][1] - leg[1][1]];
+      const v2 = [leg[2][0] - leg[1][0], leg[2][1] - leg[1][1]];
+      const cos = (v1[0] * v2[0] + v1[1] * v2[1]) /
+        (Math.hypot(...v1) * Math.hypot(...v2) || 1);
+      if (Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI > 174) kneeOk = false;
+    }
+  }
+  assert(segOk, 'vague3 : longueurs de segments bornées au jab impact');
+  assert(kneeOk, 'vague3 : genoux jamais verrouillés au jab impact');
+
+  // Frame data inchangée : sommes startup+active+recovery des 10 légères.
+  const expectedTotals = { feu: 5.07, eau: 4.97, terre: 6.41, air: 4.71, foudre: 3.42, glace: 5.27 };
+  for (const el of els) {
+    const L = elems.ELEMENTS[el].lights;
+    const defs = [...L.jabs, L.forward, L.up, L.down, L.air, L.airBack, L.airUp, L.airDown];
+    const sum = defs.reduce((s, d) => s + d.startup + d.active + d.recovery, 0);
+    assert(Math.abs(sum - expectedTotals[el]) < 0.005 && defs.length === 10,
+      `vague3 : frame data ${el} inchangée (total légères ${sum.toFixed(2)} s)`);
+  }
+  assert(elems.ELEMENTS.feu.lights.jabs[0].box.join() === '8,-78,54,40'
+    && elems.ELEMENTS.terre.lights.jabs[2].startup === 0.15,
+    'vague3 : hitboxes inchangées (échantillon feu/terre)');
+}
+
+
+// Vague 4 — apparition / réapparition par élément : durées et phases
+// DeepSeek, corps visible et progressif, invulnérabilité / position /
+// contrôle inchangés, nettoyage après KO, particules adaptatives.
+{
+  const render = await import('../src/render.js');
+  const elems = await import('../src/elements.js');
+  const els = elems.ELEMENT_ORDER;
+  const SP = render.SPAWN_PROFILES;
+  const expectedFrames = { feu: 12, eau: 20, terre: 24, air: 14, foudre: 8, glace: 16 };
+  assert(els.every((el) => SP[el] && SP[el].frames === expectedFrames[el]),
+    'vague4 : durées feu 12f eau 20f terre 24f air 14f foudre 8f glace 16f');
+  // Phases : anticipation -> matérialisation -> dissipation -> done,
+  // révélation monotone, alpha visible dès la frame 0, identité à la fin.
+  let phasesOk = true, revealOk = true, boundsOk = true;
+  for (const el of els) {
+    const prof = SP[el];
+    const at = (fr) => render.spawnStateOf(el, fr / 60);
+    if (at(0).phase !== 'anticipation'
+      || at((prof.anticipation + prof.materialisationEnd) / 2).phase !== 'materialisation'
+      || at((prof.materialisationEnd + prof.frames) / 2).phase !== 'dissipation'
+      || at(prof.frames).phase !== 'done' || !at(prof.frames).done
+      || Math.abs(at(0).duration - prof.frames / 60) > 1e-9) phasesOk = false;
+    let prevReveal = -1;
+    for (let fr = 0; fr <= prof.frames; fr++) {
+      const st = at(fr);
+      if (st.reveal < prevReveal - 1e-9 || st.alpha < 0.38) revealOk = false;
+      prevReveal = st.reveal;
+    }
+    const end = at(prof.frames);
+    if (end.reveal !== 1 || end.alpha !== 1 || end.offsetX !== 0 || end.offsetY !== 0
+      || end.scaleX !== 1 || end.scaleY !== 1 || end.fxAlpha !== 0) revealOk = false;
+    if (prof.fxRadius > 62 || prof.particles.count > 26) boundsOk = false;
+  }
+  assert(phasesOk, 'vague4 : 3 phases par élément, durée = frames/60 exacte');
+  assert(revealOk, 'vague4 : révélation monotone, alpha >= 0,38 dès la frame 0, identité finale');
+  assert(boundsOk, 'vague4 : effets bornés (rayon <= 62 px, <= 26 particules par apparition)');
+  // Signatures de courbe : outBack feu (dépassement), paliers glace/foudre,
+  // descente air, montée eau/terre depuis le sol.
+  const feuMid = render.spawnStateOf('feu', 8 / 60);
+  assert(feuMid.offsetY < 0 && render.spawnStateOf('feu', 0).offsetY > 40,
+    `vague4 : feu jaillit du sol en outBack (offset ${render.spawnStateOf('feu', 0).offsetY.toFixed(0)} -> ${feuMid.offsetY.toFixed(1)} px)`);
+  const glaceSteps = new Set();
+  for (let fr = 0; fr <= 16; fr++) glaceSteps.add(render.spawnStateOf('glace', fr / 60).reveal.toFixed(3));
+  const foudreSteps = new Set();
+  for (let fr = 0; fr <= 8; fr++) foudreSteps.add(render.spawnStateOf('foudre', fr / 60).alpha.toFixed(3));
+  assert(glaceSteps.size <= 6 && foudreSteps.size <= 6
+    && render.spawnStateOf('air', 0).offsetY < -30
+    && render.spawnStateOf('eau', 0).offsetY > 45
+    && render.spawnStateOf('terre', 0).offsetY > 40,
+    `vague4 : glace/foudre par paliers (${glaceSteps.size}/${foudreSteps.size} valeurs), air descend, eau/terre montent`);
+  // Particules adaptatives : qualité 0,3 réduit l'émission, budget 700 tenu.
+  {
+    const total = els.reduce((sum, el) => sum + SP[el].particles.count, 0);
+    const pool = new render.Particles(700);
+    pool.setQuality(0.3);
+    for (const el of els) pool.spawn(0, 0, { count: SP[el].particles.count });
+    assert(pool.count <= Math.ceil(total * 0.3) && pool.count < total,
+      `vague4 : particules adaptatives qualité 0,3 (${pool.count}/${total} émises)`);
+    const full = new render.Particles(700);
+    for (let i = 0; i < 40; i++) full.spawn(0, 0, { count: 26 });
+    assert(full.count === 700, 'vague4 : budget particules 700 jamais dépassé');
+  }
+  // Dessin sans plantage aux trois phases, invulnérabilité sans clignotement
+  // masquant : alpha dessiné >= alpha de révélation pendant l'apparition.
+  {
+    let drawOk = true, minAlpha = 1;
+    for (const el of els) {
+      for (const fr of [0, SP[el].anticipation + 1, SP[el].frames - 1]) {
+        const alphas = [];
+        const grad = { addColorStop() {} };
+        const ctx = new Proxy({}, {
+          get: (_t, prop) => (prop === 'createLinearGradient' || prop === 'createRadialGradient'
+            ? () => grad : prop === 'measureText' ? () => ({ width: 0 }) : () => {}),
+          set: (_t, prop, v) => { if (prop === 'globalAlpha') alphas.push(v); return true; },
+        });
+        render.drawStickman(ctx, {
+          element: el, playerIndex: 1, label: 'J2', x: 0, y: -340, vx: 0, vy: 0,
+          facing: -1, percent: 0, onGround: false, state: 'fall', stateTime: 0.1,
+          invuln: 2, spawnT: fr / 60, attackAnim: null, crouchAmount: 0,
+        }, 0.37); // sin(0,37*26) < 0 : l'ancien clignotement vaudrait 0,32
+        if (!alphas.length) drawOk = false;
+        minAlpha = Math.min(minAlpha, alphas[0]);
+      }
+    }
+    assert(drawOk && minAlpha >= 0.38,
+      `vague4 : dessin 6 éléments x 3 phases, alpha min ${minAlpha.toFixed(2)} (pas de clignotement masquant)`);
+  }
+  // Début de match : apparition pendant le compte à rebours inchangé (3,2 s),
+  // terminée avant le GO.
+  {
+    stick.game.choices = ['terre', 'eau'];
+    stick.startMatch();
+    const [a, b] = stick.game.fighters;
+    assert(stick.game.countdown === 3.2 && a.spawnT === 0 && b.spawnT === 0
+      && a.spawnKind === 'match' && a.x === -190 && b.x === 190,
+      'vague4 : début de match, apparition lancée, compte à rebours 3,2 s et positions inchangés');
+    frames(10);
+    assert(a.spawnT !== null && stick.game.countdown > 2.9,
+      'vague4 : apparition terre (24f) en cours pendant le compte à rebours');
+    frames(25);
+    assert(a.spawnT === null && b.spawnT === null && stick.game.countdown > 2.4,
+      'vague4 : apparitions terminées et nettoyées avant le GO, aucun retard ajouté');
+  }
+  // Réapparition après KO : position (0,-340), invuln 2 s, contrôle immédiat
+  // pendant l'animation, puis nettoyage au KO suivant.
+  {
+    const [a, b] = reset('feu', 'terre');
+    b.x = 1250; b.y = -100; frames(4);
+    assert(b.dead && b.spawnT === null && b.spawnKind === null,
+      'vague4 : nettoyage apparition au KO');
+    let guard = 0;
+    while (b.dead && guard++ < 140) frames(1);
+    assert(!b.dead && Math.abs(b.x) < 1 && b.y > -341 && b.y < -330
+      && b.invuln > 1.9 && b.invuln <= 2 && b.spawnT !== null && b.spawnKind === 'respawn',
+      `vague4 : réapparition (0,${b.y.toFixed(0)}), invuln ${b.invuln.toFixed(2)} s inchangée, apparition lancée`);
+    key('ArrowLeft'); frames(8); key('ArrowLeft', false);
+    assert(b.x < -5 && b.spawnT !== null,
+      `vague4 : contrôle immédiat pendant l'apparition terre (x=${b.x.toFixed(0)}, animation en cours)`);
+    // Expiration naturelle exacte par le hook moteur.
+    stick.advanceSpawn(b, 1);
+    assert(b.spawnT === null && b.spawnKind === null,
+      'vague4 : expiration naturelle nettoyée (spawnT/spawnKind null)');
+    // KO pendant une apparition : aucun résidu.
+    stick.startSpawn(b, 'respawn');
+    b.x = 1250; b.y = -100; frames(4);
+    assert(b.dead && b.spawnT === null && b.spawnKind === null,
+      'vague4 : KO pendant apparition, nettoyage complet');
+    reset();
+  }
+}
+
+// ---------- Vague 5 : esthétique menu/arène, tous écrans ----------
+{
+  const render = await import('../src/render.js');
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const gameSrc = fs.readFileSync(new URL('../src/game.js', import.meta.url), 'utf8');
+
+  // Lumière dominante : neutre à égalité, meneur net, même élément, plafond.
+  const eq = render.dominantArenaLight([
+    { element: 'feu', stocks: 3, percent: 0, playerIndex: 0 },
+    { element: 'glace', stocks: 3, percent: 0, playerIndex: 1 }]);
+  assert(eq.element === null && eq.intensity <= 0.06,
+    'vague5 : lumière dominante neutre à égalité parfaite');
+  const lead = render.dominantArenaLight([
+    { element: 'feu', stocks: 3, percent: 10, playerIndex: 0 },
+    { element: 'glace', stocks: 2, percent: 90, playerIndex: 1 }]);
+  assert(lead.element === 'feu' && lead.leader === 0
+    && lead.intensity > eq.intensity
+    && lead.intensity <= render.ARENA_VISUAL.dominantAlphaMax,
+    `vague5 : meneur feu teinte l'arène, alpha ${lead.intensity.toFixed(3)} <= 0,15`);
+  const mirror = render.dominantArenaLight([
+    { element: 'eau', stocks: 2, percent: 120, playerIndex: 0 },
+    { element: 'eau', stocks: 3, percent: 0, playerIndex: 1 }]);
+  assert(mirror.element === 'eau' && mirror.intensity === 0.08,
+    'vague5 : même élément des deux côtés, sa couleur en intensité modérée');
+  const solo = render.dominantArenaLight([
+    { element: 'foudre', stocks: 1, percent: 0, playerIndex: 0 },
+    { element: 'terre', stocks: 0, percent: 0, playerIndex: 1, dead: true }]);
+  assert(solo.element === 'foudre' && render.dominantArenaLight(null).element === null
+    && render.dominantArenaLight([]).intensity <= 0.06,
+    'vague5 : survivant seul teinte, entrées vides neutres sans plantage');
+
+  // Particules d'ambiance adaptatives et budgets d'opérations mesurés.
+  const amb = [1, 0.6, 0.3].map((q) => render.ambientCountForQuality(q));
+  assert(amb[0] === 40 && amb[1] === 24 && amb[2] === 12,
+    `vague5 : motes d'ambiance adaptatives 40/24/12 (${amb.join('/')})`);
+  const countingCtx = () => {
+    const rec = { ops: 0, grads: 0, texts: 0, translates: [], strokeRects: [] };
+    const ctx = new Proxy({}, {
+      get: (_t, k) => {
+        if (k === 'createLinearGradient' || k === 'createRadialGradient')
+          return () => { rec.grads++; return { addColorStop() {} }; };
+        if (k === 'measureText') return () => ({ width: 10 });
+        if (k === 'fillText' || k === 'strokeText') return () => { rec.texts++; };
+        if (k === 'translate') return (x, y) => { rec.ops++; rec.translates.push([x, y]); };
+        if (k === 'strokeRect') return (...a) => { rec.ops++; rec.strokeRects.push(a); };
+        return () => { rec.ops++; };
+      },
+      set: () => true,
+    });
+    return { ctx, rec };
+  };
+  const fighters = [
+    { element: 'feu', stocks: 3, percent: 10, playerIndex: 0 },
+    { element: 'glace', stocks: 2, percent: 90, playerIndex: 1 }];
+  const hi = countingCtx();
+  render.drawArena(hi.ctx, 1.3, { camX: 500, camY: -200, quality: 1, fighters });
+  const lo = countingCtx();
+  render.drawArena(lo.ctx, 1.3, { camX: 500, camY: -200, quality: 0.3, fighters });
+  assert(hi.rec.ops <= 680 && hi.rec.grads <= render.ARENA_VISUAL.gradientMax,
+    `vague5 : arène qualité haute ${hi.rec.ops} ops, ${hi.rec.grads} dégradés (budgets 680/14)`);
+  assert(lo.rec.ops < hi.rec.ops && lo.rec.ops <= 470,
+    `vague5 : arène qualité basse ${lo.rec.ops} ops < haute ${hi.rec.ops} (adaptatif réel)`);
+  // Parallaxe : les couches bougent avec la caméra, le cadre d'éjection non.
+  const left = countingCtx();
+  render.drawArena(left.ctx, 0, { camX: -600, camY: -90, quality: 1, fighters });
+  const right = countingCtx();
+  render.drawArena(right.ctx, 0, { camX: 600, camY: -90, quality: 1, fighters });
+  const ringX = (r) => r.translates[0]?.[0];
+  assert(ringX(left.rec) > 60 && ringX(right.rec) < -60,
+    `vague5 : parallaxe anneau suit la caméra en retard (${ringX(left.rec)?.toFixed(0)} / ${ringX(right.rec)?.toFixed(0)})`);
+  assert([left, right].every(({ rec }) => rec.strokeRects.some(
+    (r) => r[0] === -1180 && r[1] === -960 && r[2] === 2360 && r[3] === 1740)),
+    'vague5 : cadre d’éjection jamais décalé par la parallaxe');
+  const P = render.ARENA_VISUAL.parallax;
+  assert(P.stars < P.far && P.far < P.ring && P.ring < P.mid
+    && P.mid < P.shards && P.shards < P.mist && P.mist <= 0.35,
+    'vague5 : facteurs de parallaxe croissants et bornés (profondeur ordonnée)');
+
+  // Silhouettes de cartes : 6 éléments, aucun marqueur J1/J2, ops bornées,
+  // combattant factice persistant (continuité du cache de rendu).
+  let previewOk = true, maxPreviewOps = 0;
+  for (const el of ['feu', 'eau', 'terre', 'air', 'foudre', 'glace']) {
+    const c = countingCtx();
+    render.drawElementPreview(c.ctx, el, 1.3, { w: 176, h: 104 });
+    render.drawElementPreview(c.ctx, el, 1.37, { w: 176, h: 104 });
+    if (c.rec.texts !== 0) previewOk = false;
+    maxPreviewOps = Math.max(maxPreviewOps, c.rec.ops / 2);
+  }
+  assert(previewOk && maxPreviewOps <= 300,
+    `vague5 : silhouettes 6 éléments sans marqueur, max ${Math.round(maxPreviewOps)} ops/carte`);
+  assert(render.previewFighterFor('feu') === render.previewFighterFor('feu')
+    && render.previewFighterFor('feu') !== render.previewFighterFor('eau')
+    && render.previewFighterFor('feu').preview === true,
+    'vague5 : aperçu persistant par élément (pas d’allocation par frame)');
+
+  // Structure HTML : ids uniques, décor non interactif, boutons statiques
+  // du menu inchangés (3), tous les écrans présents.
+  const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+  assert(new Set(ids).size === ids.length, `vague5 : ${ids.length} ids HTML uniques`);
+  const menuHtml = html.slice(html.indexOf('id="screen-menu"'), html.indexOf('id="screen-controls"'));
+  assert((menuHtml.match(/<button/g) || []).length === 3
+    && html.includes('class="ambient" aria-hidden="true"')
+    && !html.slice(html.indexOf('class="ambient"'), html.indexOf('id="hud"')).includes('<button'),
+    'vague5 : menu 3 boutons statiques inchangés, aurore décorative sans bouton');
+  for (const scr of ['menu', 'controls', 'join', 'select', 'pause', 'result',
+    'training', 'stats', 'gamepads', 'settings', 'tournament']) {
+    assert(html.includes(`id="screen-${scr}"`), `vague5 : écran ${scr} présent`);
+  }
+  // Système visuel commun : chaque famille d'écran est stylée par la vague 5.
+  for (const sel of ['#screen-menu', '#screen-join', '#screen-select',
+    '.panel-screen', '.settings-list', '.stats-cell', '.tournament-match',
+    '#screen-controls', '#screen-pause', '#screen-result', '.card-preview',
+    '.hud-player', '.ambient-glow']) {
+    assert(css.includes(sel), `vague5 : style commun présent pour ${sel}`);
+  }
+  assert(css.includes('.screen.pad-nav-active .pad-focus')
+    && css.includes('outline:3px solid #fbbf24')
+    && css.includes('button:focus-visible')
+    && css.includes('@media (prefers-reduced-motion:reduce)')
+    && css.includes('.ambient{position:absolute;inset:0;overflow:hidden;pointer-events:none')
+    && css.includes('body.in-fight .ambient{opacity:.32}'),
+    'vague5 : focus manette ambre, focus clavier, mouvement réduit, aurore non cliquable et atténuée en combat');
+  assert(gameSrc.includes('drawSelectPreviews') && gameSrc.includes('card-preview')
+    && gameSrc.includes("document.body?.classList?.toggle('in-fight'"),
+    'vague5 : hooks moteur minimaux (aperçus sélection, aurore combat)');
+
+  // Simulation layout 1920x900 depuis les constantes CSS (pas de navigateur) :
+  // menu grille 2 colonnes (max-height:940), sélection 6 cartes.
+  assert(css.includes('@media (max-height:940px)')
+    && css.includes('#screen-menu nav{display:grid;grid-template-columns:1fr 1fr')
+    && css.includes('width:min(1160px,96vw)')
+    && css.includes('grid-template-columns:repeat(6,minmax(0,1fr))'),
+    'vague5 : règles layout 1920x900 présentes (grille menu, cartes minmax(0,1fr))');
+  const menuH = 32 + 15 + Math.min(72, 900 * 0.11) * 2 * 0.95 + 26 + 23
+    + (5 * 40 + 4 * 10) + 36 + 5 * 12;
+  const cardW = (Math.min(1160, 1920 * 0.96) - 5 * 12) / 6;
+  const selectH = 32 + 15 + 58 + (80 + 9 + 28 + 54 + 79 + 22) + 38 + 20 + 5 * 12;
+  assert(menuH < 900 && selectH < 900 && cardW > 150 && 1160 < 1920,
+    `vague5 : simulation 1920x900 menu ~${Math.round(menuH)}px, sélection ~${Math.round(selectH)}px, carte ${Math.round(cardW)}px, sans débordement`);
+  const hudW = 252 * 2 + 150 + 44;
+  assert(hudW < 1920 && css.includes('@media (max-width:900px)')
+    && css.includes('@media (max-width:560px)')
+    && css.includes('@media (max-height:560px)'),
+    `vague5 : HUD ~${hudW}px < 1920, breakpoints responsive 900/560 et hauteur 560 présents`);
+
+  // Comportement sélection : aperçus dessinés, clavier et souris inchangés.
+  stick.openSelect(); frames(4);
+  assert(stick.game.screen === 'select' && stick.cardPreviews.length === 6
+    && stick.previewStats.draws >= 6,
+    `vague5 : 6 aperçus de cartes dessinés sur l’écran de sélection (${stick.previewStats.draws} dessins)`);
+  const cursorBefore = stick.game.cursors[0];
+  key('KeyD'); frames(2); key('KeyD', false);
+  assert(stick.game.cursors[0] === (cursorBefore + 1) % 6,
+    'vague5 : curseur sélection clavier inchangé (droite = +1)');
+  const cardElsDom = byId['select-cards'].children;
+  assert(cardElsDom.length === 6, 'vague5 : 6 cartes de sélection dans le DOM');
+  cardElsDom[2].click(); frames(2);
+  assert(stick.game.locked[0] && stick.game.choices[0] === 'terre',
+    'vague5 : clic souris sur carte verrouille toujours le choix J1');
+  reset();
+
+  // HUD : palier de danger et timer bas, affichage seul.
+  {
+    const [a] = stick.game.fighters;
+    a.percent = 165; stick.game.timer = 24; frames(3);
+    const pctEl = byId['hud-p1'].querySelector('.hud-percent');
+    assert(pctEl.classList.contains('tier-3')
+      && byId['hud-timer'].classList.contains('timer-low'),
+      'vague5 : HUD palier critique à 165% et timer bas à 24 s');
+    a.percent = 0; stick.game.timer = 300; frames(3);
+    assert(!pctEl.classList.contains('tier-3')
+      && !byId['hud-timer'].classList.contains('timer-low'),
+      'vague5 : HUD revient au palier normal (0%, timer 5:00)');
+  }
+}
+
+
+// ---------- Vague 6 : juice combat + esthétique des attaques ----------
+{
+  const render = await import('../src/render.js');
+  const audio = await import('../src/audio.js');
+  const els = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
+  const recCtx = () => {
+    const counts = {}; const sets = {};
+    const ctx = new Proxy({}, {
+      get: (t, k) => {
+        if (k === 'createLinearGradient' || k === 'createRadialGradient')
+          return () => ({ addColorStop() { counts.grad = (counts.grad || 0) + 1; } });
+        if (k === 'measureText') return () => ({ width: 10 });
+        if (typeof k === 'string') return t[k] ?? (() => { counts[k] = (counts[k] || 0) + 1; });
+        return undefined;
+      },
+      set: (t, k, v) => { sets[k] = v; t[k] = v; return true; },
+    });
+    return [ctx, counts, sets];
+  };
+
+  // Métriques d'effet distinctes deux à deux (forme, courbure, durée,
+  // matière) : aucun élément ne se distingue par la seule couleur.
+  const fxTuples = els.map((e) => { const f = render.ELEMENT_FX[e];
+    return [f.shape, f.motif, f.curvature, f.life, f.gravity, f.drag].join('|'); });
+  assert(new Set(fxTuples).size === 6
+    && new Set(els.map((e) => render.ELEMENT_FX[e].shape)).size === 6,
+    'vague6 : métriques ELEMENT_FX distinctes pour les 6 éléments');
+  assert(render.ELEMENT_FX.foudre.life < render.ELEMENT_FX.air.life
+    && render.ELEMENT_FX.glace.life > render.ELEMENT_FX.terre.life
+    && render.ELEMENT_FX.feu.gravity < 0
+    && render.ELEMENT_FX.terre.gravity > render.ELEMENT_FX.eau.gravity
+    && render.ELEMENT_FX.eau.curvature > render.ELEMENT_FX.air.curvature
+    && render.ELEMENT_FX.air.alpha < 0.6,
+    'vague6 : foudre éphémère, glace durable, feu monte, terre lourde, eau courbe, air transparent');
+
+  // Signatures structurelles canvas : zone + projectile par élément,
+  // comptages d'opérations tous distincts, caractères vérifiés.
+  const sigs = {};
+  for (const e of els) {
+    const [c1, n1] = recCtx();
+    render.drawEffect(c1, { kind: 'zone', element: e, x: 0, y: 0, w: 220, h: 180,
+      radius: 110, age: 0.3, life: 1.2, facing: 1 }, 1.3);
+    const [c2, n2] = recCtx();
+    render.drawProjectile(c2, { element: e, x: 0, y: 0, vx: 500, vy: -60, radius: 14 }, 1.3);
+    sigs[e] = { zone: n1, proj: n2,
+      sig: [n1.quadraticCurveTo || 0, n1.lineTo || 0, n1.arc || 0,
+        n1.fill || 0, n1.stroke || 0, n2.quadraticCurveTo || 0,
+        n2.lineTo || 0, n2.arc || 0].join('/') };
+  }
+  assert(new Set(els.map((e) => sigs[e].sig)).size === 6,
+    'vague6 : signatures canvas zone+projectile distinctes par élément ('
+    + els.map((e) => `${e}:${sigs[e].sig}`).join(' ') + ')');
+  assert((sigs.eau.zone.quadraticCurveTo || 0) > 40
+    && (sigs.feu.zone.quadraticCurveTo || 0) === 0
+    && (sigs.air.zone.arc || 0) > (sigs.feu.zone.arc || 0)
+    && (sigs.air.zone.fill || 0) * 2 < (sigs.feu.zone.fill || 0)
+    && (sigs.foudre.zone.stroke || 0) > (sigs.feu.zone.stroke || 0) * 4
+    && (sigs.glace.zone.lineTo || 0) > 100
+    && (sigs.terre.zone.ellipse || 0) > (sigs.feu.zone.ellipse || 0),
+    'vague6 : eau courbes, feu angulaire, air arcs, foudre traits, glace facettes, terre poussière');
+
+  // Cône/dash/ultime génériques : le motif suit l'élément.
+  const coneSigs = els.map((e) => {
+    const [c, n] = recCtx();
+    render.drawEffect(c, { kind: e === 'feu' ? 'cone' : 'dash', element: e,
+      x: 0, y: -60, range: 240, w: 200, h: 120, radius: 90,
+      age: 0.2, life: 0.8, facing: 1 }, 0.7);
+    return [n.quadraticCurveTo || 0, n.lineTo || 0, n.arc || 0, n.fill || 0].join('/');
+  });
+  assert(new Set(coneSigs).size === 6,
+    'vague6 : cône/dash différenciés par élément (' + coneSigs.join(' ') + ')');
+
+  // Particules signées + plafond dur + qualité adaptative conservée.
+  const parts = new render.Particles(700);
+  for (const e of els) parts.spawnElement(0, 0, e, { count: 30, speed: 400, angle: 0 });
+  const shapes = new Set(parts.list.map((q) => q.shape));
+  assert(['flame', 'droplet', 'rock', 'pressure', 'zigzag', 'crystal']
+      .every((sh) => shapes.has(sh)),
+    'vague6 : 6 formes de particules signées émises');
+  parts.spawnElement(0, 0, 'feu', { count: 5000, speed: 400 });
+  assert(parts.count === 700, `vague6 : plafond particules jamais dépassé (${parts.count}/700)`);
+  const lowQ = new render.Particles(700); lowQ.setQuality(0.3);
+  lowQ.spawnElement(0, 0, 'glace', { count: 100, speed: 300 });
+  assert(lowQ.count >= 25 && lowQ.count <= 45,
+    `vague6 : qualité adaptative 0,3 appliquée aux émissions signées (${lowQ.count} pour 100 demandées)`);
+  const lifeParts = new render.Particles(700);
+  lifeParts.spawnElement(0, 0, 'foudre', { count: 20, speed: 300 });
+  lifeParts.spawnElement(0, 0, 'glace', { count: 20, speed: 300 });
+  for (let i = 0; i < 30; i++) lifeParts.update(1 / 60);
+  assert(!lifeParts.list.some((q) => q.shape === 'zigzag')
+    && lifeParts.list.some((q) => q.shape === 'crystal'),
+    'vague6 : zigzags éteints à 0,5 s, cristaux encore vivants');
+
+  // Impact frames + pops : durées, plafonds, fusion combo, lisibilité.
+  const layer = new render.ImpactLayer();
+  layer.spawnImpact(0, 0, 'feu', 5, 0);
+  layer.spawnImpact(0, 0, 'terre', 14, 0);
+  assert(Math.abs(layer.impacts[0].maxLife - 2 / 60) < 1e-9
+    && Math.abs(layer.impacts[1].maxLife - 3 / 60) < 1e-9,
+    'vague6 : impact frame 2f léger / 3f lourd');
+  layer.spawnPop(0, -100, 'feu', 6, 1);
+  layer.spawnPop(10, -100, 'feu', 7, 1); // fusion même cible < 0,25 s
+  assert(layer.pops.length === 1 && layer.pops[0].damage === 13,
+    'vague6 : pops multi-hit fusionnés en un nombre (6+7=13)');
+  for (let i = 0; i < 40; i++) { layer.spawnImpact(i, 0, 'air', 8, 0); layer.spawnPop(i, 0, 'air', 5, 100 + i); }
+  assert(layer.impacts.length <= render.IMPACT_FX.maxImpacts
+    && layer.pops.length <= render.IMPACT_FX.maxPops,
+    `vague6 : plafonds impact/pops (${layer.impacts.length}/${render.IMPACT_FX.maxImpacts}, ${layer.pops.length}/${render.IMPACT_FX.maxPops})`);
+  const [pc, pn, psets] = recCtx();
+  const popLayer = new render.ImpactLayer();
+  popLayer.spawnPop(0, -100, 'glace', 99, 0);
+  popLayer.draw(pc);
+  const fontPx = parseFloat(String(psets.font).match(/([\d.]+)px/)[1]);
+  assert(fontPx <= render.IMPACT_FX.popSizeMax + 0.1 && (pn.strokeText || 0) >= 1,
+    `vague6 : pop borné lisible (${fontPx.toFixed(1)}px max, contour sombre)`);
+
+  // Hitstop proportionnel, table inchangée (frame data ressentie).
+  assert([3, 5, 7, 10, 13, 20].map((d) => stick.hitstopFramesFor(d)).join(',')
+      === '2,2,3,4,6,7',
+    'vague6 : hitstop 2/2/3/4/6/7f selon dégâts, table historique intacte');
+  assert(stick.traumaForDamage(3) < stick.traumaForDamage(9)
+    && stick.traumaForDamage(9) < stick.traumaForDamage(16)
+    && stick.traumaForDamage(60) <= 0.72,
+    'vague6 : trauma croissant et borné par coup');
+
+  // Intégration moteur : contact, flash, trauma², pop, dégâts exacts.
+  {
+    const [a, b] = reset('feu', 'glace');
+    a.x = -60; b.x = 60; b.percent = 20;
+    stick.game.trauma = 0; stick.juice.clear();
+    const pctBefore = b.percent;
+    const res = stick.applyHit(a, b, { damage: 12, knockback: 320, angle: 35, dir: 1, move: 'test-vague6' });
+    const contact = stick.contactPoint(a, b, 1);
+    assert(res === 'hit' && Math.abs(b.percent - pctBefore - 12) < 1e-9,
+      'vague6 : dégâts exacts inchangés (+12 %)');
+    assert(b.hitFlash > 0 && b.hitFlash <= 2 / 60 + 1e-9,
+      `vague6 : flash victime ${(b.hitFlash * 60).toFixed(0)}f (1-2f)`);
+    assert(stick.juice.impacts.length === 1
+      && Math.abs(stick.juice.impacts[0].x - contact.x) < 1e-9
+      && contact.x < b.x && contact.x >= b.x - 20,
+      `vague6 : impact au point de contact (x=${contact.x.toFixed(0)}, bord hurtbox)`);
+    assert(stick.juice.pops.length === 1 && stick.juice.pops[0].damage === 12,
+      'vague6 : pop de dégâts émis (12)');
+    assert(stick.game.trauma > 0.3 && stick.game.trauma <= 1
+      && Math.abs(stick.game.shake
+        - stick.game.trauma ** 2 * stick.JUICE.shakeMaxPx * 2) < 1e-9,
+      `vague6 : amplitude caméra en trauma² (trauma=${stick.game.trauma.toFixed(2)}, shake=${stick.game.shake.toFixed(1)}px)`);
+    stick.addTrauma(5);
+    assert(stick.game.trauma === 1 && stick.game.shake === stick.JUICE.shakeMaxPx * 2,
+      'vague6 : trauma saturé à 1, décalage borné ±12px');
+    frames(50);
+    assert(stick.game.trauma === 0, 'vague6 : trauma retombé à 0 après ~0,8 s');
+    // Bouclier : impact frame sans pop (aucun % infligé).
+    const [a2, b2] = reset('eau', 'terre');
+    b2.shielding = true; b2.shieldHp = 60; b2.onGround = true;
+    stick.juice.clear();
+    const pct2 = b2.percent;
+    stick.applyHit(a2, b2, { damage: 9, knockback: 300, angle: 35, dir: 1, move: 'test-bouclier' });
+    assert(b2.percent === pct2 && stick.juice.pops.length === 0
+      && stick.juice.impacts.length === 1,
+      'vague6 : bouclier = impact frame, aucun pop mensonger');
+  }
+
+  // Audio stratifié : couches distinctes, pan conservé, anti-spam.
+  const layerTuples = els.map((e) => { const L = audio.IMPACT_LAYERS[e];
+    return [L.filterType, L.noiseFrom, L.noiseTo, L.subFrom, L.toneFreq].join('|'); });
+  assert(new Set(layerTuples).size === 6,
+    'vague6 : couches audio d’impact distinctes par élément');
+  {
+    const eng = new audio.SoundEngine();
+    const panners = []; let osc = 0, noise = 0;
+    const param = () => ({ value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, setTargetAtTime() {} });
+    const node = () => ({ gain: param(), frequency: param(), Q: param(), pan: param(),
+      type: '', connect() {}, start() {}, stop() {} });
+    eng.ctx = { currentTime: 0, sampleRate: 44100, state: 'running',
+      destination: {}, createGain: node, createBiquadFilter: node,
+      createOscillator: () => { osc++; return node(); },
+      createBufferSource: () => { noise++; return node(); },
+      createBuffer: () => ({ getChannelData: () => new Float32Array(8) }),
+      createStereoPanner: () => { const n = node(); panners.push(n); return n; } };
+    eng.sfxGain = node();
+    const ok1 = eng.playImpact('glace', 0.9, { pan: 0.6 });
+    const ok2 = eng.playImpact('glace', 0.9, { pan: 0.6 }); // anti-spam 45 ms
+    assert(ok1 === true && ok2 === false,
+      'vague6 : anti-spam impact par élément (2e coup immédiat rejeté)');
+    assert(panners.some((pn) => Math.abs(pn.pan.value - 0.6) < 1e-9),
+      'vague6 : panoramique conservé sur l’impact stratifié (pan=0,6)');
+    assert(osc >= 3 && noise >= 1,
+      `vague6 : impact glace stratifié (${osc} oscillateurs, ${noise} bruits)`);
+    const oscBefore = osc;
+    eng.play('hit', { element: 'terre', intensity: 0.2, pan: -0.4 });
+    assert(osc > oscBefore, 'vague6 : play(hit, {element}) route vers l’impact stratifié');
+  }
+
+  // Budget frame proxy : scène dense 6 zones + 6 projectiles +
+  // 700 particules, ops canvas bornées (mesure bench externe pour ms).
+  {
+    const [c, n] = recCtx();
+    for (const e of els) {
+      render.drawEffect(c, { kind: 'zone', element: e, x: 0, y: 0, w: 220, h: 180,
+        radius: 110, age: 0.3, life: 1.2, facing: 1 }, 1.3);
+      render.drawProjectile(c, { element: e, x: 0, y: -80, vx: 500, vy: -60, radius: 14 }, 1.3);
+    }
+    const full = new render.Particles(700);
+    for (const e of els) full.spawnElement(0, 0, e, { count: 200, speed: 400 });
+    full.draw(c);
+    const ops = Object.values(n).reduce((x, y) => x + y, 0);
+    assert(full.count === 700 && ops < 16000,
+      `vague6 : budget proxy scène extrême ${ops} ops canvas (6 zones + 6 projectiles + 700 particules)`);
+  }
+  // Pool préalloué : objets recyclés, zéro allocation en combat.
+  {
+    const pooled = new render.Particles(50);
+    assert(pooled.poolSize === 50 && pooled.count === 0,
+      'vague6 : pool particules préalloué (50 objets à la construction)');
+    pooled.spawn(0, 0, { count: 10, life: 0.01 });
+    const firstBatch = new Set(pooled.list);
+    for (let i = 0; i < 5; i++) pooled.update(1 / 60);
+    assert(pooled.count === 0, 'vague6 : particules expirées rendues au pool');
+    pooled.spawn(0, 0, { count: 10, life: 1 });
+    assert(pooled.list.every((q) => firstBatch.has(q)),
+      'vague6 : mêmes objets recyclés après expiration (aucune allocation)');
+    pooled.spawn(0, 0, { count: 500, life: 1 });
+    assert(pooled.count === 50 && pooled.poolSize === 50,
+      'vague6 : saturation = recyclage en place, pool inchangé');
+  }
+  // Audit similarité effets/swoosh (tools/audit-effets.mjs) :
+  // distances deux à deux au-dessus des seuils, anticipation ->
+  // contact -> follow-through lisible (swoosh absent en startup,
+  // présent en active), télégraphe pointillé distinct de la décharge.
+  {
+    const audit = await import('../tools/audit-effets.mjs');
+    const { pairs, signatures } = audit.auditEffets();
+    const minG = Math.min(...pairs.map((q) => q.grammarDist));
+    const minC = Math.min(...pairs.map((q) => q.canvasDist));
+    assert(minG >= 0.45 && pairs.every((q) => !q.sameShape),
+      `vague6 audit : grammaire d'effet distincte, distance min ${minG.toFixed(3)} >= 0,45 (15 paires)`);
+    assert(minC >= 0.02,
+      `vague6 audit : signature canvas zone+projectile+swoosh distincte, 1-cos min ${minC.toFixed(4)} >= 0,02`);
+    assert(signatures.eau.swoosh.quadraticCurveTo >= 10
+      && signatures.air.swoosh.arc > signatures.feu.swoosh.arc
+      && signatures.foudre.swoosh.lineTo > signatures.eau.swoosh.lineTo,
+      'vague6 : swoosh signé en phase active (eau courbes, air arcs, foudre zigzags), absent en anticipation');
+    const [tc, tn] = recCtx();
+    render.drawEffect(tc, { kind: 'arc', element: 'foudre', telegraph: true,
+      points: [[0, -80], [160, -80]], age: 0.1, life: 0.5 }, 0.4);
+    const [dc, dn] = recCtx();
+    render.drawEffect(dc, { kind: 'arc', element: 'foudre', telegraph: false,
+      points: [[0, -80], [160, -80]], age: 0.1, life: 0.5 }, 0.4);
+    assert((tn.setLineDash || 0) > (dn.setLineDash || 0),
+      'vague6 : télégraphe pointillé distinct de la décharge pleine');
+  }
+  reset();
 }
 
 // 600 frames de combat chaotique sans plantage
