@@ -1693,9 +1693,15 @@ function refreshJoin() {
     if (join.source) card.querySelector('.join-state').textContent = join.label + ' — prêt';
   }
   const pads = input.gamepads.filter(g => g.connected);
+  // Diagnostic : nombre brut vu par le navigateur, pour distinguer
+  // « le navigateur ne voit rien » de « le jeu ne rejoint pas ».
+  const raw = Number.isFinite(input.rawGamepadCount) ? input.rawGamepadCount : pads.length;
   $('join-gamepads').textContent = pads.length
-    ? 'Manettes détectées : ' + pads.map(g => g.label).join(' · ')
-    : "Manettes détectées : aucune pour l'instant. Appuie sur un bouton pour réveiller une manette.";
+    ? 'Manettes détectées : ' + pads.map(g => g.label
+      + (g.mapping ? '' : ' (mapping non standard)')).join(' · ')
+      + ` · navigateur : ${raw} · appuie sur n'importe quel bouton pour rejoindre.`
+    : `Manettes détectées : aucune · navigateur : ${raw}. `
+      + 'Branche la manette en USB ou appuie sur A/Croix, page cliquée au préalable.';
 }
 
 // ---------- Écrans injectés : entraînement ----------

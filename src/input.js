@@ -154,6 +154,9 @@ export class InputManager {
 
     this.players = [neutralInput(), neutralInput()];
     this.gamepads = []; // [{ index, id, connected, mapping, assignedTo, label }]
+    // Nombre brut d'entrées non nulles renvoyées par getGamepads(),
+    // avant tout filtre : ligne de diagnostic de l'écran d'attribution.
+    this.rawGamepadCount = 0;
     this.anyConfirmPressed = false;
     this.onDisconnect = null; // (playerIndex, gamepad) => {}
     this.onConnect = null;    // (gamepad) => {} — bonus hors contrat
@@ -426,6 +429,7 @@ export class InputManager {
     // tap bref encore en file, pas encore passé par update().
     for (const input of this._sources.values()) {
       for (const k of Object.keys(input.pressed)) input.pressed[k] = false;
+      input.joinPressed = false;
     }
     this._queuedPresses.clear();
     this._disconnectNotified.clear();
@@ -443,8 +447,11 @@ export class InputManager {
   }
 
   // À appeler après update() sur l'écran d'attribution 2 joueurs.
-  // Attribue Joueur 1 puis Joueur 2 au premier appui confirmer/attaque
-  // d'une source libre. Renvoie true quand les deux places sont prises.
+  // Attribue Joueur 1 puis Joueur 2 à la première source libre qui se
+  // manifeste : n'importe quel bouton ou mouvement franc du stick pour
+  // une manette (y compris l'appui qui vient de la réveiller), confirmer
+  // ou attaque pour un clavier. Renvoie true quand les deux places sont
+  // prises.
   pollJoin() {
     for (const candidate of this._joinCandidates()) {
       const slot = this.joinState.findIndex((j) => j.source === null);
@@ -456,8 +463,8 @@ export class InputManager {
     return this.joinState.every((j) => j.source !== null);
   }
 
-  // Mode IA : attribue Joueur 1 à la première source qui appuie
-  // (confirmer ou attaque), Joueur 2 reste à l'IA.
+  // Mode IA : attribue Joueur 1 à la première source qui se manifeste
+  // (mêmes règles que pollJoin), Joueur 2 reste à l'IA.
   // Renvoie true dès que Joueur 1 est attribué.
   assignSolo() {
     this.joinState[1] = { source: null, gamepadIndex: null, gamepadId: null, label: 'IA' };
@@ -478,13 +485,14 @@ export class InputManager {
       && (candidate.source !== 'gamepad' || j.gamepadIndex === candidate.gamepadIndex));
   }
 
-  // Sources libres ayant appuyé sur confirmer ou attaque cette frame,
-  // dans un ordre déterministe : manettes (par index), clavier J1, clavier J2.
+  // Sources libres s'étant manifestées cette frame (joinPressed, calculé
+  // dans update), dans un ordre déterministe : manettes (par index),
+  // clavier J1, clavier J2.
   _joinCandidates() {
     const candidates = [];
     const pressedJoin = (id) => {
       const input = this._sources.get(id);
-      return !!input && (input.pressed.confirm || input.pressed.attack);
+      return !!input && input.joinPressed === true;
     };
     for (const gp of this._connectedGamepads()) {
       if (pressedJoin(`gamepad:${gp.index}`)) {
@@ -623,10 +631,32 @@ export class InputManager {
           && ((input._dirs[d] && !(prev && prev.dirs[d]))
             || !!(input._forcePressed && input._forcePressed[d]));
       }
-      this._prev.set(id, { held: { ...input.held }, dirs: { ...input._dirs } });
+      // Manifestation pour l'écran d'attribution. Manette : n'importe
+      // quel bouton ou mouvement franc du stick, en front montant — sauf
+      // la frame d'apparition, où l'état tenu compte immédiatement :
+      // c'est l'appui qui a réveillé la manette, il doit rejoindre, pas
+      // être avalé. Les pressed d'actions restent supprimés cette
+      // frame-là (pas d'attaque/pause fantôme), seul joinPressed passe.
+      // Clavier : confirmer ou attaque, comme avant.
+      if (id.startsWith('gamepad:')) {
+        input.joinPressed = input._isNewPad
+          ? !!(input._anyButton || input._stickActive)
+          : !!((input._anyButton && !(prev && prev.anyButton))
+            || (input._stickActive && !(prev && prev.stickActive)));
+      } else {
+        input.joinPressed = !!(input.pressed.confirm || input.pressed.attack);
+      }
+      this._prev.set(id, {
+        held: { ...input.held },
+        dirs: { ...input._dirs },
+        anyButton: !!input._anyButton,
+        stickActive: !!input._stickActive,
+      });
       delete input._dirs;
       delete input._isNewPad;
       delete input._forcePressed;
+      delete input._anyButton;
+      delete input._stickActive;
     }
     // Oublie l'état des manettes déconnectées (le retour est traité comme
     // une nouvelle manette ci-dessus, sans appui fantôme).
@@ -730,15 +760,36 @@ export class InputManager {
       up: dpad.up || dirOn(-input.axisY, prevDirs.up),
       down: dpad.down || dirOn(input.axisY, prevDirs.down),
     };
+    // Pour l'attribution : n'importe quel bouton physique compte, même
+    // hors mapping (Select, Home, boutons d'une manette non standard),
+    // ainsi qu'un mouvement franc de l'un des deux sticks.
+    const buttons = Array.isArray(gp.buttons) ? gp.buttons : [];
+    input._anyButton = buttons.some((b, i) => !!b && buttonDown(i));
+    const axes = Array.isArray(gp.axes) ? gp.axes : [];
+    const stickMag = (i) => Math.hypot(
+      clamp(finite(axes[i]), -1, 1),
+      clamp(finite(axes[i + 1]), -1, 1),
+    );
+    input._stickActive = stickMag(0) > 0.6 || stickMag(2) > 0.6;
     return input;
   }
 
   _connectedGamepads() {
     const nav = typeof globalThis !== 'undefined' ? globalThis.navigator : null;
-    if (!nav || typeof nav.getGamepads !== 'function') return [];
+    if (!nav || typeof nav.getGamepads !== 'function') {
+      this.rawGamepadCount = 0;
+      return [];
+    }
     try {
-      return [...nav.getGamepads()].filter((gp) => gp && gp.connected);
+      const raw = [...nav.getGamepads()];
+      this.rawGamepadCount = raw.filter((gp) => gp).length;
+      // Aucun filtre sur gp.mapping : une manette non standard (mapping
+      // vide) est listée et pilotée avec le mapping par défaut, comme
+      // une manette standard. Seuls les emplacements vides et les
+      // manettes explicitement déconnectées sont écartés.
+      return raw.filter((gp) => gp && gp.connected);
     } catch {
+      this.rawGamepadCount = 0;
       return [];
     }
   }
