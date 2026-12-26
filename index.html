@@ -6819,12 +6819,12 @@ const ARP_PATTERN = [
 ];
 const STEP_DURATION = 60 / 112 / 2; // croche à 112 BPM
 
-function clamp(v, lo, hi, fallback) {
+function clampA(v, lo, hi, fallback) {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
 }
 function smoothstep(a, b, x) {
-  const t = clamp((x - a) / (b - a), 0, 1, 0);
+  const t = clampA((x - a) / (b - a), 0, 1, 0);
   return t * t * (3 - 2 * t);
 }
 
@@ -6832,7 +6832,7 @@ function smoothstep(a, b, x) {
 // Base toujours présente (légèrement duckée quand la tension monte, pour
 // garder de la marge), rythmique dès ~0,12, tension dès ~0,5.
 function musicLayerGains(intensity) {
-  const i = clamp(intensity, 0, 1, DEFAULT_INTENSITY);
+  const i = clampA(intensity, 0, 1, DEFAULT_INTENSITY);
   const rhythm = smoothstep(0.12, 0.55, i);
   const tension = smoothstep(0.5, 0.95, i);
   return { base: 1 - 0.15 * tension, rhythm, tension };
@@ -6840,7 +6840,7 @@ function musicLayerGains(intensity) {
 
 // Coupure du passe-bas du bus musique : feutré au calme, ouvert sous tension.
 function musicFilterCutoff(intensity) {
-  const i = clamp(intensity, 0, 1, DEFAULT_INTENSITY);
+  const i = clampA(intensity, 0, 1, DEFAULT_INTENSITY);
   return 1600 + Math.pow(i, 1.5) * 6400; // 1 600 Hz .. 8 000 Hz
 }
 
@@ -6881,7 +6881,7 @@ class SoundEngine {
       const raw = this._storage()?.getItem(STORAGE_KEY);
       if (!raw) return;
       const data = JSON.parse(raw);
-      this.volume = clamp(data?.volume, 0, 1, this.volume);
+      this.volume = clampA(data?.volume, 0, 1, this.volume);
       this.muted = data?.muted === true;
     } catch {
       // Stockage illisible : valeurs par défaut, jamais de plantage.
@@ -6965,7 +6965,7 @@ class SoundEngine {
   // --- Volume maître / mute ------------------------------------------------
 
   setMasterVolume(v) {
-    this.volume = clamp(v, 0, 1, this.volume);
+    this.volume = clampA(v, 0, 1, this.volume);
     this._applyVolume();
     this._persist();
     return this.volume;
@@ -7010,7 +7010,7 @@ class SoundEngine {
   // x continu 0..1. Transitions par setTargetAtTime : aucun clic, les
   // couches déjà planifiées fondent vers leur nouveau gain.
   setMusicIntensity(x) {
-    this.musicIntensity = clamp(x, 0, 1, this.musicIntensity);
+    this.musicIntensity = clampA(x, 0, 1, this.musicIntensity);
     if (this.ctx && this.baseGain) {
       const t = this.ctx.currentTime;
       const gains = musicLayerGains(this.musicIntensity);
@@ -7072,8 +7072,8 @@ class SoundEngine {
   // bus.dest : entrée par défaut ; bus.input : entrée avant panoramique,
   // pour les signatures qui placent leurs composantes en stéréo absolue.
   _makeBus(o) {
-    const pan = clamp(o.pan, -1, 1, 0);
-    const gain = clamp(o.gain, 0, 1.5, 1);
+    const pan = clampA(o.pan, -1, 1, 0);
+    const gain = clampA(o.gain, 0, 1.5, 1);
     let input = this.sfxGain;
     if (gain !== 1) {
       const g = this.ctx.createGain();
@@ -7096,7 +7096,7 @@ class SoundEngine {
   _panDest(bus, offset) {
     if (!offset || typeof this.ctx.createStereoPanner !== 'function') return bus.dest;
     const panner = this.ctx.createStereoPanner();
-    panner.pan.value = clamp(bus.pan + offset, -1, 1, 0);
+    panner.pan.value = clampA(bus.pan + offset, -1, 1, 0);
     panner.connect(bus.input);
     return panner;
   }
