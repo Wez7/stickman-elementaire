@@ -981,16 +981,212 @@ function drawLimb(ctx, pts, coreColor, width) {
     ctx.lineWidth = w;
     ctx.beginPath();
     ctx.moveTo(pts[0][0], pts[0][1]);
-    ctx.lineTo(pts[1][0], pts[1][1]);
-    ctx.lineTo(pts[2][0], pts[2][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.stroke();
   }
-  // Main / pied.
+  // Main / pied (dernier point de la chaîne).
+  const end = pts[pts.length - 1];
   ctx.fillStyle = coreColor;
   ctx.beginPath();
-  ctx.arc(pts[2][0], pts[2][1], width * 0.62, 0, TAU);
+  ctx.arc(end[0], end[1], width * 0.62, 0, TAU);
   ctx.fill();
 }
+
+// ---------------------------------------------------------------------------
+// Animations v3 : IK deux segments, démarche ancrée, respiration continue,
+// inertie de tête, colonne vertébrale courbe.
+// ---------------------------------------------------------------------------
+
+const distPt = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+// Cinématique inverse deux segments (loi des cosinus). Le pôle indique de
+// quel côté l'articulation doit plier : genou vers l'avant (+x local),
+// coude vers le bas-arrière. La cible hors de portée est ramenée sur le
+// cercle de portée maximale : le membre se tend sans jamais se disloquer.
+function solveIK(root, target, len1, len2, pole) {
+  const dx = target[0] - root[0];
+  const dy = target[1] - root[1];
+  const rawD = Math.hypot(dx, dy) || 0.0001;
+  // Clamp à 0,97 de la portée totale : le genou/coude garde toujours une
+  // légère flexion, plus de pop d'articulation quand le membre se tend.
+  const d = clamp(rawD, Math.abs(len1 - len2) + 0.01, (len1 + len2) * 0.97);
+  const ux = dx / rawD;
+  const uy = dy / rawD;
+  const end = [root[0] + ux * d, root[1] + uy * d];
+  const a = (len1 * len1 - len2 * len2 + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, len1 * len1 - a * a));
+  // Perpendiculaire à l'axe racine→cible, orientée vers le pôle.
+  let px = -uy;
+  let py = ux;
+  if (px * pole[0] + py * pole[1] < 0) { px = -px; py = -py; }
+  const mid = [root[0] + ux * a + px * h, root[1] + uy * a + py * h];
+  return [root, mid, end];
+}
+
+// Applique l'IK à un membre de pose [racine, articulation, extrémité].
+// Longueurs dérivées de la pose (bornées) sauf si forcées (jambes de course,
+// où l'ancrage du pied exige une portée constante).
+function ikLimb(limb, pole, forcedLen) {
+  const len1 = forcedLen || clamp(distPt(limb[0], limb[1]), 10, 34);
+  const len2 = forcedLen || clamp(distPt(limb[1], limb[2]), 10, 34);
+  return solveIK(limb[0], limb[2], len1, len2, pole);
+}
+
+// Pied de course : phase d'appui (u<0,5) linéaire de +A à -A au sol, phase
+// d'oscillation (u>=0,5) retour en avant pied levé. Si la phase avance à
+// dφ/dt = π·vx_local/(2A), la vitesse du pied en appui vaut exactement
+// -vx_local : le pied est fixe dans le monde, aucun glissement.
+function gaitFoot(phase, amplitude, lift) {
+  const u = ((phase / TAU) % 1 + 1) % 1;
+  if (u < 0.5) return [amplitude * (1 - 4 * u), 0, true];
+  const v = (u - 0.5) * 2;
+  const smooth = v * v * (3 - 2 * v);
+  return [-amplitude + 2 * amplitude * smooth, -Math.sin(v * Math.PI) * lift, false];
+}
+
+// Colonne en courbe : bassin → torse → cou échantillonnés sur deux
+// quadratiques de Bézier dont le point de contrôle dévie selon le lean et
+// la vitesse — le dos se cambre/s'arrondit au lieu d'un segment droit.
+function spinePoints(pose, localVx) {
+  const curve = clamp(pose.lean * 26 + localVx * 0.014, -15, 15);
+  const quad = (p0, pc, p1, tt) => {
+    const a = (1 - tt) * (1 - tt);
+    const b = 2 * (1 - tt) * tt;
+    const c = tt * tt;
+    return [a * p0[0] + b * pc[0] + c * p1[0], a * p0[1] + b * pc[1] + c * p1[1]];
+  };
+  const midTorso = [(pose.hip[0] + pose.chest[0]) / 2 + curve,
+    (pose.hip[1] + pose.chest[1]) / 2];
+  const midNeck = [(pose.chest[0] + pose.head[0]) / 2 + curve * 0.45,
+    (pose.chest[1] + pose.head[1]) / 2];
+  return [
+    pose.hip,
+    quad(pose.hip, midTorso, pose.chest, 0.36),
+    quad(pose.hip, midTorso, pose.chest, 0.72),
+    pose.chest,
+    quad(pose.chest, midNeck, pose.head, 0.55),
+  ];
+}
+
+// Rythme respiratoire par élément (rad/s) : la phase vit dans le cache et
+// s'intègre avec dt, jamais remise à zéro au changement d'état.
+const BREATH_RATE = { feu: 2.9, eau: 2.0, terre: 1.6, air: 2.4, foudre: 3.3, glace: 1.8 };
+
+// Raffinement v3 d'une pose brute : démarche ancrée en course, respiration
+// continue, puis IK sur les quatre membres.
+function refinePoseV3(pose, f, cache, dt) {
+  const state = f.state || 'idle';
+  const facing = f.facing < 0 ? -1 : 1;
+  const localVx = num(f.vx, 0) * facing;
+
+  // Respiration/micro-balancement continus entre états.
+  cache.breathPhase += dt * (BREATH_RATE[f.element] || 2.2);
+  const calm = state === 'hurt' || state === 'dead' || state === 'dodge' || state === 'ult';
+  if (!calm) {
+    const amp = (state === 'attack' || state === 'special' || state === 'run') ? 0.35 : 1;
+    const br = Math.sin(cache.breathPhase + seedPhase(f));
+    const sway = Math.sin(cache.breathPhase * 0.47 + seedPhase(f)) * 0.8 * amp;
+    pose.chest[1] += br * 0.9 * amp;
+    pose.chest[0] += sway * 0.6;
+    pose.head[1] += br * 1.1 * amp;
+    pose.head[0] += sway;
+    pose.armF[2][1] += br * 1.4 * amp;
+    pose.armB[2][1] -= br * 1.4 * amp;
+  }
+
+  // Course : phase intégrée depuis la vitesse réelle, pieds ancrés en appui.
+  if (state === 'run') {
+    const speed = Math.abs(localVx);
+    const amplitude = clamp(16 + speed * 0.04, 22, 27);
+    if (cache.runPhase === null) cache.runPhase = seedPhase(f);
+    // dφ/dt = π·vx/(2A) : pied d'appui fixe dans le monde (voir gaitFoot).
+    cache.runPhase += dt * Math.PI * localVx / (2 * amplitude);
+    const lift = 11 + clamp(speed / 55, 0, 8);
+    const hipY = pose.hip[1];
+    const footF = gaitFoot(cache.runPhase, amplitude, lift);
+    const footB = gaitFoot(cache.runPhase + Math.PI, amplitude, lift);
+    pose.legF = [[pose.hip[0] + 1, hipY], [0, 0], [pose.hip[0] + footF[0], footF[1]]];
+    pose.legB = [[pose.hip[0] - 1, hipY], [0, 0], [pose.hip[0] + footB[0], footB[1]]];
+    // Rebond synchronisé sur les appuis, pas sur stateTime. squashX figé
+    // à 1 : sinon la déformation ferait glisser le pied d'appui.
+    pose.bob = -Math.abs(Math.sin(cache.runPhase)) * 3.6;
+    pose.squashX = 1;
+    pose.legF = ikLimb(pose.legF, [1, 0.15], 26);
+    pose.legB = ikLimb(pose.legB, [1, 0.15], 26);
+  } else {
+    cache.runPhase = null;
+    pose.legF = ikLimb(pose.legF, [1, 0.15]);
+    pose.legB = ikLimb(pose.legB, [1, 0.15]);
+  }
+
+  // Regard : la tête s'oriente légèrement vers la direction de
+  // déplacement et d'attaque, offset borné (±4 px), en plus du ressort
+  // de tête appliqué ensuite sur la pose mélangée.
+  {
+    const anim = parseAnim(f, state);
+    let gx = clamp(localVx / 900, -1, 1) * 3.2;
+    let gy = clamp(num(f.vy, 0) / 1500, -1, 1) * 1.8;
+    if (state === 'attack' || state === 'special' || state === 'grab' || state === 'throw') {
+      gx += 2.4;
+      if (anim.kind.includes('up')) gy -= 2.2;
+      else if (anim.kind.includes('down')) gy += 2.0;
+    }
+    pose.gaze = [clamp(gx, -4, 4), clamp(gy, -3, 3)];
+    pose.head[0] += pose.gaze[0];
+    pose.head[1] += pose.gaze[1];
+  }
+
+  // Bras : coude vers le bas-arrière, main sur la cible de la pose
+  // (arc d'attaque, garde, charge…) sans dépasser la portée du bras.
+  if (state !== 'dodge' && state !== 'dead') {
+    pose.armF = ikLimb(pose.armF, [-0.45, 1]);
+    pose.armB = ikLimb(pose.armB, [-0.45, 1]);
+  }
+  return pose;
+}
+
+// Tête sur ressort amorti : retard et léger overshoot vers la cible de la
+// pose. k=170, ζ=0,68 (sous-amorti), intégration semi-implicite en
+// sous-pas, écart borné pour que le cou ne se détache jamais visuellement.
+function springHead(pose, cache, dt) {
+  const target = pose.head;
+  if (!cache.headPos || dt <= 0) {
+    cache.headPos = [target[0], target[1]];
+    cache.headVel = [0, 0];
+    return pose;
+  }
+  const k = 170;
+  const c = 2 * 0.68 * Math.sqrt(k);
+  let remaining = Math.min(dt, 1 / 20);
+  while (remaining > 0) {
+    const h = Math.min(remaining, 1 / 240);
+    const ax = k * (target[0] - cache.headPos[0]) - c * cache.headVel[0];
+    const ay = k * (target[1] - cache.headPos[1]) - c * cache.headVel[1];
+    cache.headVel[0] += ax * h;
+    cache.headVel[1] += ay * h;
+    cache.headPos[0] += cache.headVel[0] * h;
+    cache.headPos[1] += cache.headVel[1] * h;
+    remaining -= h;
+  }
+  const off = [cache.headPos[0] - target[0], cache.headPos[1] - target[1]];
+  const offLen = Math.hypot(off[0], off[1]);
+  if (offLen > 9) {
+    cache.headPos = [target[0] + off[0] / offLen * 9, target[1] + off[1] / offLen * 9];
+  }
+  pose.head = [cache.headPos[0], cache.headPos[1]];
+  return pose;
+}
+
+// Crochets de test numérique (IK, démarche, colonne) : purs, sans effet de bord.
+export const __animTest = {
+  solveIK, gaitFoot, spinePoints, blendDurationFor,
+  footAnchorOf: (f) => {
+    const c = renderCache.get(f);
+    return c && c.footAnchor
+      ? { leg: c.footAnchor.leg, world: [...c.footAnchor.world], lastFootWorld: c.lastFootWorld && [...c.lastFootWorld] }
+      : null;
+  },
+};
 
 function seedPhase(f) { return f && f.playerIndex === 1 ? 1.7 : 0; }
 
@@ -1008,6 +1204,11 @@ function cacheOf(f) {
       state: null, fromPose: null, blendStart: 0, blendDur: 0.08,
       lastPose: null, lastTime: null, tails: null,
       prevVx: 0, prevVy: 0,
+      // v3 : phase de démarche intégrée, respiration continue, ressort de tête.
+      runPhase: null, breathPhase: 0, headPos: null, headVel: [0, 0],
+      prevX: null, prevY: null,
+      // v3 passe 2 : phase d'attaque, ancre de pied, membres précédents (smear).
+      phase: null, footAnchor: null, lastFootWorld: null, prevLimbs: null,
     };
     renderCache.set(f, c);
   }
@@ -1036,7 +1237,80 @@ function blendPose(a, b, k) {
     swoosh: b.swoosh,
     orb: b.orb,
     aura: lerp(a.aura, b.aura, k),
+    gaze: b.gaze ? lerpPt(a.gaze || [0, 0], b.gaze, k) : (a.gaze || [0, 0]),
   };
+}
+
+// Durée de blend différenciée selon la transition (revues externes) :
+// idle↔course 0,07 s, vers saut/chute 0,04 s, startup d'attaque 0,03 s
+// max (la frappe n'est jamais retardée), recovery 0,10 s (sortie
+// d'attaque ou entrée en phase recovery), hurt 0,05 s. Les réactions
+// dead/dodge/grabbed/throw restent immédiates (gérées par l'appelant).
+function blendDurationFor(from, to, fromPhase, toPhase) {
+  const atk = (s) => s === 'attack' || s === 'special' || s === 'ult' || s === 'grab';
+  if (to === 'hurt') return 0.05;
+  if (atk(to) && toPhase === 'startup') return 0.03;
+  if (atk(to) && toPhase === 'active' && fromPhase === 'startup') return 0;
+  if (atk(to) && toPhase === 'recovery') return 0.10;
+  if (atk(from) && !atk(to)) return 0.10; // recovery vers idle/course…
+  if (to === 'jump' || to === 'fall') return 0.04;
+  if ((from === 'idle' && to === 'run') || (from === 'run' && to === 'idle')) return 0.07;
+  if (to === 'shield' || to === 'grab') return 0.05;
+  return 0.07;
+}
+
+// Ancrage de pied : pendant une attaque au sol ou un atterrissage, le
+// pied d'appui est verrouillé en coordonnées monde ; la hanche s'adapte
+// via l'IK de la jambe. Décrochage propre quand l'écart entre le pied
+// de la pose et l'ancre dépasse 14 px (le pied fait alors un pas et se
+// replante). Évite le glissement du pied d'appui pendant les lunges et
+// l'écrasement d'atterrissage.
+const FOOT_ANCHOR_MAX_GAP = 14;
+function poseWorldOf(pose, x, y, facing, pt) {
+  const px = pt[0] * pose.squashX + (-pt[1]) * pose.lean;
+  const py = pt[1] * pose.squashY + pose.bob;
+  return [x + px * facing, y + py];
+}
+function poseLocalOf(pose, x, y, facing, w) {
+  const px = (w[0] - x) / facing;
+  const py = w[1] - y - pose.bob;
+  const ly = py / (pose.squashY || 1);
+  const lx = (px - (-ly) * pose.lean) / (pose.squashX || 1);
+  return [lx, ly];
+}
+function applyFootAnchor(pose, f, cache, x, y, facing, state) {
+  const grounded = f.onGround === true || clamp(num(f.landing, 0), 0, 1) > 0.01;
+  const eligible = grounded && !pose.roll &&
+    (state === 'attack' || state === 'special' || state === 'grab' ||
+     state === 'throw' || state === 'shield' || state === 'idle');
+  if (!eligible) {
+    cache.footAnchor = null;
+    cache.lastFootWorld = null;
+    return pose;
+  }
+  if (!cache.footAnchor) {
+    // Pied d'appui : le plus bas (y local le plus grand), arrière à égalité.
+    const leg = pose.legB[2][1] >= pose.legF[2][1] - 0.5 ? 'legB' : 'legF';
+    cache.footAnchor = { leg, world: poseWorldOf(pose, x, y, facing, pose[leg][2]) };
+  }
+  const anchor = cache.footAnchor;
+  const footWorld = poseWorldOf(pose, x, y, facing, pose[anchor.leg][2]);
+  const gap = Math.hypot(footWorld[0] - anchor.world[0], footWorld[1] - anchor.world[1]);
+  if (gap > FOOT_ANCHOR_MAX_GAP) {
+    // Décrochage : le pied se replante à sa position actuelle (un pas).
+    anchor.world = footWorld;
+    cache.lastFootWorld = footWorld;
+    return pose;
+  }
+  const desired = poseLocalOf(pose, x, y, facing, anchor.world);
+  // La hanche suit légèrement l'ancre, l'IK fait le reste.
+  const shiftX = clamp((desired[0] - pose[anchor.leg][2][0]) * 0.22, -3, 3);
+  pose.hip[0] += shiftX;
+  pose.chest[0] += shiftX * 0.6;
+  const root = [pose[anchor.leg][0][0] + shiftX, pose[anchor.leg][0][1]];
+  pose[anchor.leg] = ikLimb([root, [0, 0], desired], [1, 0.15], 26.5);
+  cache.lastFootWorld = poseWorldOf(pose, x, y, facing, pose[anchor.leg][2]);
+  return pose;
 }
 
 // Posture signature par élément : lisible même en miroir et sans la couleur.
@@ -1646,37 +1920,92 @@ export function drawStickman(ctx, f, time = 0) {
   const label = f.label || (isP2 ? 'J2' : 'J1');
   const percent = num(f.percent, 0);
 
-  // Transition douce entre états (~0,08 s, 0,045 s vers une attaque pour
-  // ne pas retarder la frappe). Réactions immédiates sans blend : hurt,
-  // dead, dodge. Le temps qui recule (nouveau match) réinitialise le cache.
+  // Transition douce entre états, durée différenciée selon la transition
+  // (blendDurationFor). Réactions immédiates sans blend : dead, dodge,
+  // grabbed, throw ; hurt blend court 0,05 s. Le temps qui recule
+  // (nouveau match) réinitialise le cache.
   const cache = cacheOf(f);
-  const rawPose = computePose(f, t);
   let dt = 0;
   if (cache.lastTime !== null) dt = t - cache.lastTime;
   if (dt < 0 || dt > 0.5) {
     cache.state = null;
+    cache.phase = null;
     cache.fromPose = null;
     cache.tails = null;
+    cache.runPhase = null;
+    cache.headPos = null;
+    cache.footAnchor = null;
+    cache.prevLimbs = null;
     dt = 0;
   }
-  const instant = (s) => s === 'hurt' || s === 'dead' || s === 'dodge' ||
+  // Téléportation (réapparition) : la tête et la démarche repartent à neuf,
+  // la respiration, elle, reste continue.
+  if (cache.prevX !== null && Math.hypot(x - cache.prevX, y - cache.prevY) > 260) {
+    cache.headPos = null;
+    cache.runPhase = null;
+    cache.tails = null;
+    cache.footAnchor = null;
+    cache.prevLimbs = null;
+  }
+  cache.prevX = x;
+  cache.prevY = y;
+  const animNow = parseAnim(f, state);
+  const rawPose = refinePoseV3(computePose(f, t), f, cache, dt);
+  const instant = (s) => s === 'dead' || s === 'dodge' ||
     s === 'grabbed' || s === 'throw';
-  if (cache.state !== state) {
-    if (cache.lastPose && !instant(state) && !instant(cache.state)) {
+  const stateChanged = cache.state !== state;
+  const phaseChanged = !stateChanged && cache.phase !== animNow.phase &&
+    (state === 'attack' || state === 'special' || state === 'ult' || state === 'grab');
+  if (stateChanged || phaseChanged) {
+    const dur = blendDurationFor(cache.state, state, cache.phase, animNow.phase);
+    if (cache.lastPose && dur > 0 && !instant(state) && !instant(cache.state)) {
       cache.fromPose = cache.lastPose;
       cache.blendStart = t;
-      cache.blendDur = (state === 'attack' || state === 'special' || state === 'ult') ? 0.045 : 0.08;
+      cache.blendDur = dur;
     } else {
       cache.fromPose = null;
     }
     cache.state = state;
   }
+  cache.phase = animNow.phase;
   let pose = rawPose;
   if (cache.fromPose) {
     const k = clamp((t - cache.blendStart) / cache.blendDur, 0, 1);
     pose = blendPose(cache.fromPose, rawPose, easeOutCubic(k));
     if (k >= 1) cache.fromPose = null;
   }
+  // Pied d'appui ancré au sol pendant attaque/atterrissage, puis inertie
+  // de tête sur la pose mélangée, puis colonne courbe finale.
+  applyFootAnchor(pose, f, cache, x, y, facing, state);
+  springHead(pose, cache, dt);
+  pose.spine = spinePoints(pose, num(f.vx, 0) * facing);
+
+  // Smear frames : pendant la phase active uniquement (jamais en
+  // startup), 1–2 silhouettes fantômes du membre le plus rapide,
+  // interpolées entre la pose précédente et la pose actuelle.
+  let smear = null;
+  if (cache.prevLimbs && animNow.phase === 'active' &&
+      (state === 'attack' || state === 'special' || state === 'throw')) {
+    let best = null;
+    let bestSpeed = 0;
+    for (const key of ['armF', 'armB', 'legF', 'legB']) {
+      const prevEnd = cache.prevLimbs[key][2];
+      const end = pose[key][2];
+      const sp = Math.hypot(end[0] - prevEnd[0], end[1] - prevEnd[1]);
+      if (sp > bestSpeed) { bestSpeed = sp; best = key; }
+    }
+    if (best && bestSpeed > 6) {
+      smear = {
+        prev: cache.prevLimbs[best].map((p) => [...p]),
+        now: pose[best].map((p) => [...p]),
+        ghosts: bestSpeed > 16 ? 2 : 1,
+      };
+    }
+  }
+  cache.prevLimbs = {
+    armF: pose.armF.map((p) => [...p]), armB: pose.armB.map((p) => [...p]),
+    legF: pose.legF.map((p) => [...p]), legB: pose.legB.map((p) => [...p]),
+  };
   cache.lastPose = pose;
   cache.lastTime = t;
 
@@ -1909,11 +2238,25 @@ export function drawStickman(ctx, f, time = 0) {
   if (slow > 0) drawSlowTrail(ctx, f, hip, head, facing, t);
   drawElementBack(ctx, f.element, chest, facing, cols, t);
 
+  // Smear : fantômes du membre le plus rapide (phase active seulement).
+  if (smear) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = smear.ghosts; i >= 1; i--) {
+      const k = i / (smear.ghosts + 1);
+      const ghost = smear.prev.map((p, j) => lerpPt(p, smear.now[j], k));
+      ctx.globalAlpha = alpha * (i === smear.ghosts ? 0.25 : 0.4);
+      drawLimb(ctx, mapPts(ghost), rgba(cols.color2, 0.9), 5.4);
+    }
+    ctx.restore();
+    ctx.globalAlpha = alpha;
+  }
+
   drawLimb(ctx, mapPts(pose.legB), farColor, 5.2);
   drawLimb(ctx, mapPts(pose.armB), farColor, 4.8);
   ctx.shadowColor = cols.glow;
   ctx.shadowBlur = 11;
-  drawLimb(ctx, [hip, [(hip[0] + chest[0]) / 2 + 2 * facing, (hip[1] + chest[1]) / 2], chest], torsoColor, 6.4);
+  drawLimb(ctx, mapPts(pose.spine), torsoColor, 6.4);
   ctx.shadowBlur = 0;
 
   // Noyau élémentaire à la poitrine.
@@ -1957,8 +2300,8 @@ export function drawStickman(ctx, f, time = 0) {
   updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt);
 
   // Œil : fente lumineuse vers l'avant ; croix si mort/sonné.
-  const eyeX = head[0] + facing * 4.6;
-  const eyeY = head[1] + 0.5;
+  const eyeX = head[0] + facing * (4.6 + clamp(num(pose.gaze && pose.gaze[0], 0), -4, 4) * 0.45);
+  const eyeY = head[1] + 0.5 + clamp(num(pose.gaze && pose.gaze[1], 0), -3, 3) * 0.4;
   if (state === 'dead' || state === 'hurt' || stun > 0) {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2.2;

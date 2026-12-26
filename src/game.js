@@ -18,9 +18,57 @@ const PLATFORMS = [
   { x: -110, y: -300, w: 220 },
 ];
 const ULT_MAX = 260;
+// Ressenti de déplacement (platform fighter) : démarrage vif, arrêt avec
+// courte glissade contrôlée, retournement avec skid, dérive aérienne
+// progressive. Les vitesses maximales par élément ne changent pas
+// (plafond historique runSpeed/airSpeed × 1,15) : seul le chemin pour y
+// arriver et en sortir est retravaillé, l'équilibre des seuils est préservé.
+const MOVE = {
+  topMul: 1.15,          // plafond historique, inchangé
+  groundAccel: 3600,     // avant 3200 : départ plus vif (~0,12 s au plafond feu)
+  groundTurnAccel: 5400, // retournement au sol : skid bref puis repart
+  groundFriction: 1900,  // avant 2600 : arrêt ~0,19 s, glissade ~34 px à pleine vitesse
+  skidSpeed: 180,        // au-delà, un retournement déclenche le skid
+  skidTime: 0.12,
+  dashTime: 0.13,        // dash initial depuis quasi-arrêt, appui franc
+  dashMul: 1.32,         // pointe initiale, retombe vers le plafond
+  dashFromSpeed: 150,    // pas de dash si déjà lancé (sinon skid/course)
+  airAccel: 2150,        // avant 1900 : dérive plus réactive
+  airTurnAccel: 2700,    // inversion en l'air plus franche que la dérive
+  airDrag: 150,          // sans direction : momentum conservé, érosion lente
+  overspeedDecayGround: 1500, // momentum d'éjection/dash, inchangé
+  overspeedDecayAir: 320,     // idem
+  jumpCutMul: 0.52,      // relâché tôt : vy coupée, short hop ~45 % de hauteur
+  jumpCutMinTime: 0.045, // avant ça, un tap d'une frame vaut quand même un saut
+  jumpHoldWindow: 0.18,  // tenu jusque-là : full hop, plus de coupure ensuite
+  fastFallAxis: 0.55,    // avant 0,65 : chute rapide plus réactive
+  fastFallKick: 240,     // vy minimale immédiate au déclenchement
+  fastFallGravityMul: 1.75, // avant 1,55
+  fastFallCapMul: 1.45,     // avant 1,35
+  landingLagSoft: 0.05,  // chute douce : 3 frames
+  landingLagHard: 0.10,  // chute > 520 px/s : 6 frames
+  landingLagFast: 0.14,  // chute rapide > 900 px/s : ~8 frames
+};
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
+// Canvas net : backing store = taille CSS × DPR (plafonné à 2 et ~2560 px
+// de large), coordonnées logiques 1280×720 conservées par la transform de
+// base appliquée à chaque dessin. Recalcul uniquement au resize.
+let renderScaleX = 1, renderScaleY = 1;
+function resizeCanvas() {
+  const cssW = canvas.clientWidth || W, cssH = canvas.clientHeight || H;
+  const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+  const scale = Math.min(dpr, 2560 / cssW);
+  const bw = Math.max(1, Math.round(cssW * scale));
+  const bh = Math.max(1, Math.round(cssH * scale));
+  if (canvas.width !== bw) canvas.width = bw;
+  if (canvas.height !== bh) canvas.height = bh;
+  renderScaleX = bw / W; renderScaleY = bh / H;
+}
+resizeCanvas();
+addEventListener('resize', resizeCanvas);
+function baseTransform() { ctx.setTransform(renderScaleX, 0, 0, renderScaleY, 0, 0); }
 const $ = (id) => document.getElementById(id);
 const screens = {
   menu: $('screen-menu'), controls: $('screen-controls'), join: $('screen-join'),
@@ -183,6 +231,8 @@ function makeFighter(playerIndex, elementKey) {
     // Ressenti : buffer d'entrées, combo jab, signaux pour le rendu.
     inputBuffer: {}, bufferSeq: 0, nextComboStep: 0, comboWindow: 0, comboQueued: false,
     attackProgress: 0, attackPhase: null, charge: 0, landing: 0, landingTime: 0, landingStrength: 0,
+    landingLag: 0, landingLagTotal: 0, skidTime: 0, dashTime: 0, dashDir: 0,
+    jumpHold: false, jumpHeldTime: 0, fastFalling: false,
     ultGauge: 0, ulting: 0, coyote: 0, jumpBuffer: 0, jumpAxisY: 0, dropThrough: 0, dead: false, respawn: 0,
     stats: { dealt: 0, taken: 0, kos: 0 },
   };
@@ -316,6 +366,10 @@ function applyHit(attacker, target, hit) {
   target.diAngle = Math.atan2(target.vy, target.vx);
   target.diTime = 0.45;
   target.onGround = false;
+  // L'éjection remplace tout état de déplacement : pas de jump-cut sur la
+  // trajectoire reçue, pas de dash/skid/landing lag résiduel.
+  target.jumpHold = false; target.fastFalling = false;
+  target.dashTime = 0; target.skidTime = 0; target.landingLag = 0; target.landingLagTotal = 0;
   target.recoveryLeft = 1; // un coup reçu rend le spécial haut, sinon éjection = mort certaine
   target.state = 'hurt'; target.stateTime = 0;
   target.nextComboStep = 0; target.comboWindow = 0; target.comboQueued = false; // un coup reçu casse le combo
@@ -419,7 +473,7 @@ function startCommonAttack(f, inp) {
     f.nextComboStep = comboStep < 2 ? comboStep + 1 : 0;
     f.comboWindow = a.startup + a.active + a.recovery + 0.24;
   }
-  f.attack = { kind: 'common', def: a, key: key || 'jab', comboStep, t: 0, hitDone: false };
+  f.attack = { kind: 'common', def: a, key: key || 'jab', comboStep, t: 0, hitDone: false, airborne: !f.onGround };
   f.state = 'attack'; f.stateTime = 0; f.attackAnim = a.anim;
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0;
   f.cooldowns.attack = a.startup + a.active + a.recovery + (comboStep === 2 ? 0.12 : 0);
@@ -444,7 +498,7 @@ function startSpecial(f, inp) {
   }
   f.cooldowns.special = def.cooldown;
   f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
-  f.attack = { kind: 'special', def, dirKey, t: 0, spawned: false, hitDone: false };
+  f.attack = { kind: 'special', def, dirKey, t: 0, spawned: false, hitDone: false, airborne: !f.onGround };
   f.state = 'special'; f.stateTime = 0;
   f.attackAnim = dirKey === 'up' ? 'up' : dirKey === 'down' ? 'down' : 'forward';
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0;
@@ -602,6 +656,8 @@ function updateFighter(f, inp, dt) {
       f.burn = 0; f.burnDps = 0; f.slow = 0; f.slowFactor = 1; f.frozen = 0; f.freezeImmune = 0;
       f.stun = 0; f.hitstun = 0; f.shieldStun = 0; f.shielding = false; f.dodgeTime = 0;
       f.ulting = 0; f.cooldowns = { attack: 0, special: 0 }; f.landing = 0; f.landingTime = 0;
+      f.landingLag = 0; f.landingLagTotal = 0; f.skidTime = 0; f.dashTime = 0; f.dashDir = 0;
+      f.jumpHold = false; f.jumpHeldTime = 0; f.fastFalling = false;
       f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; f.dropThrough = 0;
       f.attack = null; f.attackAnim = null; f.attackProgress = 0; f.attackPhase = null; f.charge = 0;
       f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false; f.inputBuffer = {}; f.jumpBuffer = 0;
@@ -637,6 +693,9 @@ function updateFighter(f, inp, dt) {
     f.landingTime = Math.max(0, f.landingTime - dt);
     f.landing = f.landingStrength * (f.landingTime / 0.18);
   } else f.landing = 0;
+  if (f.landingLag > 0) f.landingLag = Math.max(0, f.landingLag - dt);
+  if (f.skidTime > 0) f.skidTime = Math.max(0, f.skidTime - dt);
+  if (f.dashTime > 0) f.dashTime = Math.max(0, f.dashTime - dt);
   f._downTimer = inp.axisY > 0.6 ? 0.15 : Math.max(0, (f._downTimer || 0) - dt);
   if (f._ultPending) {
     f._ultPending.t -= dt;
@@ -758,7 +817,13 @@ function updateFighter(f, inp, dt) {
     f.dodgeTime += dt;
     if (f.dodgeTime >= 0.36) f.dodgeTime = 0;
   }
-  const canAct = !busy && !f.attack && f.dodgeTime === 0;
+  // Landing lag annulable dans sa seconde moitié par esquive ou bouclier :
+  // la première moitié reste punissable, la sortie défensive est réactive.
+  if (f.landingLag > 0 && f.landingLag <= f.landingLagTotal * 0.5
+      && (f.inputBuffer.dodge || inp.held.shield)) {
+    f.landingLag = 0; f.landingLagTotal = 0;
+  }
+  const canAct = !busy && !f.attack && f.dodgeTime === 0 && f.landingLag <= 0;
   if (canAct && f._faceIntent) { f.facing = f._faceIntent; f._faceIntent = 0; }
   f.shielding = false;
   if (canAct) {
@@ -796,7 +861,9 @@ function updateFighter(f, inp, dt) {
       }
       if (acted) break;
     }
+    if (acted) f.dashTime = 0; // une action coupe le dash : combo/grab inchangés
     if (!acted && inp.held.shield && f.onGround && f.shieldHp > 0) {
+      f.dashTime = 0;
       f.shielding = true; f.state = 'shield';
       if (game.mode !== 'training') journal.recordShieldTime(f.playerIndex, dt);
       f.shieldHp -= 11 * dt; f.shieldRegenDelay = 1;
@@ -807,37 +874,93 @@ function updateFighter(f, inp, dt) {
     if (f.onGround || f.coyote > 0) {
       const standing = allPlatforms().find(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8);
       if (f.jumpAxisY > 0.6 && standing && !standing.main && f.onGround) { f.dropThrough = 0.22; f.onGround = false; f.y += 4; }
-      else { f.vy = -el.physics.jumpVel; f.onGround = false; f.coyote = 0; sound.play('jump'); }
+      else {
+        // Hauteur variable : tenu = full hop historique, relâché tôt =
+        // short hop par coupure de vy (voir plus bas). Coyote/buffer inchangés.
+        f.vy = -el.physics.jumpVel; f.onGround = false; f.coyote = 0;
+        f.jumpHold = true; f.jumpHeldTime = 0; f.fastFalling = false; f.dashTime = 0;
+        sound.play('jump');
+      }
       f.jumpBuffer = 0;
     } else if (f.jumpsLeft > 0) {
+      // Double saut à hauteur fixe : fiabilité de récupération prioritaire.
       f.vy = -el.physics.doubleJumpVel; f.jumpsLeft--; f.jumpBuffer = 0;
+      f.jumpHold = false; f.fastFalling = false;
       sound.play('jump');
       particles.burst(f.x, f.y, f.color, 10, 180);
     }
   }
 
-  // Mouvement horizontal
+  // Mouvement horizontal : courbes différenciées sol/air et par phase.
+  // Cible proportionnelle à l'axe (stick analogique = marche/course),
+  // plafond historique inchangé, momentum supérieur au plafond préservé.
   const maxSpeed = (f.onGround ? el.physics.runSpeed : el.physics.airSpeed) * slowMul;
-  if (!busy && f.frozen <= 0 && !f.shielding && f.dodgeTime === 0) {
+  const cap = maxSpeed * MOVE.topMul;
+  // Dash initial : appui directionnel franc depuis quasi-arrêt au sol.
+  // Clavier (axe ±1) et stick flick (≥0,7) le déclenchent ; déjà lancé
+  // dans le sens = course, lancé à contre-sens = skid, jamais de dash.
+  // Une action (attaque/grab/esquive/bouclier) le coupe : combo et
+  // attrapage gardent leurs lunges/portées historiques.
+  if (!busy && f.frozen <= 0 && !f.attack && !f.shielding && f.dodgeTime === 0
+      && f.landingLag <= 0 && f.onGround && Math.abs(inp.axisX) >= 0.7
+      && (inp.pressed.left || inp.pressed.right)) {
+    const dir = Math.sign(inp.axisX);
+    if (Math.abs(f.vx) < MOVE.dashFromSpeed) {
+      f.dashDir = dir; f.dashTime = MOVE.dashTime; f.skidTime = 0;
+      f.vx = dir * Math.max(Math.abs(f.vx), el.physics.runSpeed * MOVE.dashMul * slowMul);
+      f.facing = dir; f._faceIntent = 0;
+      particles.spawn(f.x - dir * 14, f.y - 3, {
+        count: 5, color: '#a8b6cc', shape: 'smoke',
+        angle: dir > 0 ? Math.PI + 0.3 : -0.3, spread: 0.5,
+        speed: 130, life: 0.35, size: 5, gravity: -50, drag: 2.4,
+      });
+    }
+  }
+  if (!busy && f.frozen <= 0 && !f.shielding && f.dodgeTime === 0 && f.landingLag <= 0) {
     if (Math.abs(inp.axisX) > 0.12) {
-      const accel = f.onGround ? 3200 : 1900;
-      const cap = maxSpeed * 1.15;
-      if (Math.sign(f.vx) === Math.sign(inp.axisX) && Math.abs(f.vx) > cap) {
+      const dir = Math.sign(inp.axisX);
+      const turning = Math.sign(f.vx) === -dir && Math.abs(f.vx) > 40;
+      // Skid : retournement à vitesse au sol, poussière + fenêtre signalée
+      // au rendu (f.skidTime), freinage/relance au taux de retournement.
+      if (turning && f.onGround && !f.attack && Math.abs(f.vx) > MOVE.skidSpeed) {
+        if (f.skidTime <= 0) {
+          particles.spawn(f.x + dir * 12, f.y - 3, {
+            count: 6, color: '#a8b6cc', shape: 'smoke',
+            angle: dir > 0 ? -0.3 : Math.PI + 0.3, spread: 0.55,
+            speed: 150, life: 0.4, size: 5, gravity: -50, drag: 2.4,
+          });
+        }
+        f.skidTime = MOVE.skidTime; f.dashTime = 0;
+      }
+      let target = inp.axisX * cap;
+      if (f.dashTime > 0 && f.onGround && dir === f.dashDir) {
+        target = dir * el.physics.runSpeed * MOVE.dashMul * slowMul;
+      }
+      if (Math.sign(f.vx) === dir && Math.abs(f.vx) > Math.abs(target)
+          && Math.abs(target) >= cap * 0.99) {
         // Momentum d'éjection ou de dash : on le laisse retomber en douceur
         // au lieu de le couper net à la vitesse de course dès qu'on tient
         // la direction (ça tuait les récupérations après un gros coup).
-        const decay = f.onGround ? 1500 : 320;
-        f.vx = Math.sign(f.vx) * Math.max(cap, Math.abs(f.vx) - decay * dt);
+        const decay = f.onGround ? MOVE.overspeedDecayGround : MOVE.overspeedDecayAir;
+        f.vx = dir * Math.max(Math.abs(target), Math.abs(f.vx) - decay * dt);
       } else {
-        f.vx += inp.axisX * accel * dt;
-        f.vx = clamp(f.vx, -cap, cap);
+        const accel = f.onGround
+          ? (turning ? MOVE.groundTurnAccel : MOVE.groundAccel)
+          : (turning ? MOVE.airTurnAccel : MOVE.airAccel);
+        f.vx += clamp(target - f.vx, -accel * dt, accel * dt);
       }
-      if (!f.attack) { f.facing = Math.sign(inp.axisX); f._faceIntent = 0; }
+      if (!f.attack) { f.facing = dir; f._faceIntent = 0; }
     } else if (f.onGround) {
       const trap = game.effects.find(e => e.trap && e.owner !== f.playerIndex
         && Math.abs(f.x - e.x) < e.w / 2 && Math.abs(f.y - e.y) < 8);
-      const friction = trap ? 2600 * (trap.frictionScale ?? 0.18) : 2600;
+      // Piège glace : friction historique 2600×0,18 préservée ; sol normal
+      // plus doux (1900) pour une courte glissade contrôlée à l'arrêt.
+      const friction = trap ? 2600 * (trap.frictionScale ?? 0.18) : MOVE.groundFriction;
       f.vx -= clamp(f.vx, -friction * dt, friction * dt);
+    } else {
+      // Air sans direction : le momentum du saut est conservé, érosion
+      // lente seulement (avant : aucune, dérive infinie à vitesse pleine).
+      f.vx -= clamp(f.vx, -MOVE.airDrag * dt, MOVE.airDrag * dt);
     }
   } else if (f.hitstun > 0) {
     f.vx -= clamp(f.vx, -520 * dt, 520 * dt); // décélération d'éjection
@@ -850,9 +973,27 @@ function updateFighter(f, inp, dt) {
   // Gravité et intégration (sous-pas anti-tunneling)
   const prevY = f.y, wasGround = f.onGround;
   if (!f.onGround) {
-    const fastFall = inp.axisY > 0.65 && f.vy > 0 && f.hitstun <= 0;
-    f.vy += GRAVITY * el.physics.gravityScale * dt * (fastFall ? 1.55 : 1);
-    f.vy = Math.min(f.vy, MAX_FALL * (fastFall ? 1.35 : 1));
+    // Short hop : relâcher le saut tôt coupe vy une seule fois ; tenu
+    // jusqu'à la fenêtre, le full hop historique est garanti.
+    if (f.jumpHold) {
+      f.jumpHeldTime += dt;
+      if (f.vy >= 0 || f.jumpHeldTime >= MOVE.jumpHoldWindow) f.jumpHold = false;
+      else if (!inp.held.jump && f.jumpHeldTime >= MOVE.jumpCutMinTime) {
+        f.vy *= MOVE.jumpCutMul;
+        f.jumpHold = false;
+      }
+    }
+    // Chute rapide réactive : seuil abaissé, déclenchable dès le sommet
+    // (vy > -40), coup de pouce vertical immédiat, état tenu jusqu'au sol.
+    if (!f.fastFalling && inp.axisY > MOVE.fastFallAxis && f.vy > -40 && f.hitstun <= 0) {
+      f.fastFalling = true;
+      f.vy = Math.max(f.vy, MOVE.fastFallKick);
+    }
+    const fastFall = f.fastFalling && f.hitstun <= 0;
+    f.vy += GRAVITY * el.physics.gravityScale * dt * (fastFall ? MOVE.fastFallGravityMul : 1);
+    f.vy = Math.min(f.vy, MAX_FALL * (fastFall ? MOVE.fastFallCapMul : 1));
+  } else {
+    f.jumpHold = false; f.fastFalling = false;
   }
   const steps = Math.max(1, Math.ceil(Math.hypot(f.vx, f.vy) * dt / 26));
   let landedSpeed = 0;
@@ -866,6 +1007,23 @@ function updateFighter(f, inp, dt) {
         f.y = p.y; f.vy = 0; f.onGround = true; break;
       }
     }
+  }
+  if (landedSpeed > 0) {
+    // Landing lag différencié : attaque aérienne > chute rapide > chute
+    // dure > chute douce. Annulable en seconde moitié (esquive/bouclier).
+    // En hitstun ou esquive, ces états gouvernent déjà, pas de double peine.
+    let lag = 0;
+    if (f.hitstun <= 0 && f.dodgeTime === 0) {
+      if (f.attack?.airborne) {
+        lag = f.attack.key === 'airDown' ? 0.20
+          : f.attack.key === 'airUp' ? 0.12
+          : f.attack.kind === 'special' ? 0.14 : 0.10;
+      } else if (landedSpeed > 900) lag = MOVE.landingLagFast;
+      else if (landedSpeed > 520) lag = MOVE.landingLagHard;
+      else if (landedSpeed > 120) lag = MOVE.landingLagSoft;
+    }
+    if (lag > 0) { f.landingLag = lag; f.landingLagTotal = lag; }
+    f.jumpHold = false; f.fastFalling = false; f.dashTime = 0;
   }
   if (landedSpeed > 120) {
     // Signal d'écrasement pour le rendu, proportionnel à la chute, ~0,18 s.
@@ -1262,37 +1420,93 @@ function updateEntities(dt) {
   game.effects = game.effects.filter(e => e.life > 0);
 }
 
+// HUD : références DOM cachées une fois, écritures seulement si la valeur
+// affichée change (updateHud tourne à chaque pas de simulation).
+let hudEls = null;
+const hudCache = new WeakMap();
+function hudSet(el, key, value, apply) {
+  let m = hudCache.get(el);
+  if (!m) hudCache.set(el, m = new Map());
+  if (m.get(key) === value) return;
+  m.set(key, value); apply(value);
+}
+function hudText(el, value) { hudSet(el, 'text', value, v => { el.textContent = v; }); }
+function hudStyle(el, prop, value) {
+  hudSet(el, 'style:' + prop, value, v => { el.style[prop] = v; });
+}
+function getHudEls() {
+  if (hudEls) return hudEls;
+  hudEls = {
+    timer: $('hud-timer'),
+    players: [0, 1].map(i => {
+      const el = $(i === 0 ? 'hud-p1' : 'hud-p2');
+      const ult = el.querySelector('.hud-ult');
+      return {
+        element: el.querySelector('.hud-element'),
+        pct: el.querySelector('.hud-percent'),
+        stocks: el.querySelector('.hud-stocks'),
+        ult, ultFill: ult.querySelector('.hud-ult-fill'),
+      };
+    }),
+  };
+  return hudEls;
+}
 function updateHud() {
   // Timer/mode réécrit ici : startMatch appelle updateHud avant le compte à
   // rebours, donc aucune étiquette d'entraînement ne survit au match suivant.
+  const hud = getHudEls();
   const t = Math.max(0, Math.ceil(game.timer));
-  $('hud-timer').textContent = game.mode === 'training' ? 'ENTRAÎNEMENT'
+  hudText(hud.timer, game.mode === 'training' ? 'ENTRAÎNEMENT'
     : (settings.time === 0 && !game.suddenDeath) ? '∞'
-    : Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+    : Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
   game.fighters.forEach((f, i) => {
-    const el = $(i === 0 ? 'hud-p1' : 'hud-p2');
-    el.querySelector('.hud-element').textContent =
-      (game.mode === 'tournament' ? game.names[i] + ' · ' : '') + ELEMENTS[f.element].name.toUpperCase();
-    const pct = el.querySelector('.hud-percent');
-    pct.textContent = Math.floor(f.percent) + '%';
-    pct.style.color = f.percent < 50 ? '#e8eefc' : f.percent < 100 ? '#fbbf24' : f.percent < 150 ? '#fb923c' : '#ef4444';
-    el.querySelector('.hud-stocks').textContent =
-      game.mode === 'training' ? '∞' : '◆'.repeat(Math.max(0, f.stocks));
-    el.querySelector('.hud-stocks').style.color = f.color;
-    const ult = el.querySelector('.hud-ult');
+    const el = hud.players[i];
+    hudText(el.element,
+      (game.mode === 'tournament' ? game.names[i] + ' · ' : '') + ELEMENTS[f.element].name.toUpperCase());
+    hudText(el.pct, Math.floor(f.percent) + '%');
+    hudStyle(el.pct, 'color', f.percent < 50 ? '#e8eefc' : f.percent < 100 ? '#fbbf24' : f.percent < 150 ? '#fb923c' : '#ef4444');
+    hudText(el.stocks, game.mode === 'training' ? '∞' : '◆'.repeat(Math.max(0, f.stocks)));
+    hudStyle(el.stocks, 'color', f.color);
     // Couleur de la barre d'ultime = couleur de l'élément du joueur.
-    ult.style.setProperty?.('--ult-color', f.color);
-    ult.style.opacity = settings.ults ? '' : '0.35';
-    ult.querySelector('.hud-ult-fill').style.width = (f.ultGauge / ULT_MAX * 100) + '%';
-    ult.classList.toggle('ready', settings.ults && f.ultGauge >= ULT_MAX);
+    hudSet(el.ult, '--ult-color', f.color, v => el.ult.style.setProperty?.('--ult-color', v));
+    hudStyle(el.ult, 'opacity', settings.ults ? '' : '0.35');
+    hudStyle(el.ultFill, 'width', (f.ultGauge / ULT_MAX * 100) + '%');
+    hudSet(el.ult, 'ready', settings.ults && f.ultGauge >= ULT_MAX,
+      v => el.ult.classList.toggle('ready', v));
   });
 }
 
 // ---------- Rendu ----------
+// Interpolation d'affichage entre pas de simulation 60 Hz : positions
+// prev (avant le dernier pas) → curr (état simulé), alpha = reste
+// d'accumulateur / STEP. Copies d'affichage uniquement, l'état simulé et
+// les flags logiques ne sont jamais mutés ni interpolés. Saut de position
+// > seuil (téléportation, réapparition) = snap sur curr.
+const INTERP_SNAP = 90;
+let renderAlpha = 1;
+let frameDt = STEP; // delta réel de la frame, pour les lissages indépendants du framerate
+const prevPos = new Map();
+function snapshotPositions() {
+  prevPos.clear(); // les entités mortes ne s'accumulent pas dans la map
+  for (const e of [...game.fighters, ...game.projectiles, ...game.effects]) {
+    if (Number.isFinite(e.x) && Number.isFinite(e.y)) prevPos.set(e, { x: e.x, y: e.y });
+  }
+}
+function interpPos(prev, curr, alpha) {
+  if (!prev || alpha >= 1) return { x: curr.x, y: curr.y };
+  if (Math.hypot(curr.x - prev.x, curr.y - prev.y) > INTERP_SNAP) return { x: curr.x, y: curr.y };
+  const a = Math.max(0, alpha);
+  return { x: prev.x + (curr.x - prev.x) * a, y: prev.y + (curr.y - prev.y) * a };
+}
+function displayEntity(e) {
+  const p = interpPos(prevPos.get(e), e, renderAlpha);
+  return p.x === e.x && p.y === e.y ? e : { ...e, x: p.x, y: p.y };
+}
 function drawFight() {
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  baseTransform();
   ctx.fillStyle = '#070b16'; ctx.fillRect(0, 0, W, H);
-  const alive = game.fighters.filter(f => !f.dead);
+  const dispFighters = game.fighters.map(displayEntity);
+  const alive = dispFighters.filter(f => !f.dead);
   let tx = 0, ty = -90, ts = 0.92;
   if (alive.length === 2) {
     tx = clamp((alive[0].x + alive[1].x) / 2, -330, 330);
@@ -1300,9 +1514,11 @@ function drawFight() {
     const dist = Math.hypot(alive[0].x - alive[1].x, alive[0].y - alive[1].y);
     ts = clamp(980 / (dist + 620), 0.52, 1.02);
   } else if (alive.length === 1) { tx = clamp(alive[0].x, -330, 330); ty = clamp(alive[0].y - 80, -330, 60); ts = 0.85; }
-  game.cam.x += (tx - game.cam.x) * 0.08;
-  game.cam.y += (ty - game.cam.y) * 0.08;
-  game.cam.scale += (ts - game.cam.scale) * 0.06;
+  const camK = 1 - Math.exp(-frameDt * 5);   // ≈ 0,08 à 60 fps, stable à 120/144 Hz
+  const zoomK = 1 - Math.exp(-frameDt * 3.7); // ≈ 0,06 à 60 fps
+  game.cam.x += (tx - game.cam.x) * camK;
+  game.cam.y += (ty - game.cam.y) * camK;
+  game.cam.scale += (ts - game.cam.scale) * zoomK;
   const shakeX = game.shake > 0 ? (Math.random() - 0.5) * game.shake : 0;
   const shakeY = game.shake > 0 ? (Math.random() - 0.5) * game.shake : 0;
   ctx.translate(W / 2 + shakeX, H / 2 + shakeY);
@@ -1311,10 +1527,10 @@ function drawFight() {
   drawArena(ctx, game.time);
   for (const e of game.effects) {
     if (e.type === 'spawner' || e.type === 'strikes') continue;
-    drawEffect(ctx, { ...e, progress: e.age / Math.max(0.01, e.age + e.life) }, game.time);
+    drawEffect(ctx, { ...displayEntity(e), progress: e.age / Math.max(0.01, e.age + e.life) }, game.time);
   }
-  for (const p of game.projectiles) drawProjectile(ctx, p, game.time);
-  for (const f of game.fighters) {
+  for (const p of game.projectiles) drawProjectile(ctx, displayEntity(p), game.time);
+  for (const f of dispFighters) {
     if (f.dead) continue;
     drawStickman(ctx, {
       ...f, shieldHp: f.shieldHp / 60, shielding: f.shielding,
@@ -1324,7 +1540,7 @@ function drawFight() {
     const sx = (f.x - game.cam.x) * game.cam.scale + W / 2;
     const sy = (f.y - game.cam.y) * game.cam.scale + H / 2;
     if (sx < 30 || sx > W - 30 || sy < 30 || sy > H - 30) {
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.save(); baseTransform();
       const ix = clamp(sx, 36, W - 36), iy = clamp(sy, 36, H - 36);
       ctx.fillStyle = f.color; ctx.beginPath(); ctx.arc(ix, iy, 17, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#0b1120'; ctx.font = '900 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1334,11 +1550,11 @@ function drawFight() {
   }
   particles.draw(ctx);
   if (game.mode === 'training' && game.training.showHitboxes) {
-    drawTrainingOverlay(ctx, game.fighters.filter(f => !f.dead));
+    drawTrainingOverlay(ctx, dispFighters.filter(f => !f.dead));
   }
 }
 function drawBackdrop() {
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  baseTransform();
   ctx.fillStyle = '#070b16'; ctx.fillRect(0, 0, W, H);
   ctx.translate(W / 2, H / 2 + 40); ctx.scale(0.92, 0.92); ctx.translate(0, 90);
   drawArena(ctx, game.time);
@@ -1362,8 +1578,14 @@ function frame(now) {
   updatePerfOverlay(now);
 }
 function frameInner(now) {
-  let dt = Math.min((now - last) / 1000, 0.1);
+  const rawDt = (now - last) / 1000;
   last = now;
+  // Écart > 0,25 s (onglet caché, reprise) : accumulateur remis à zéro,
+  // aucun rattrapage en rafale. Sinon delta clampé, max 5 pas plus bas.
+  let dt;
+  if (!(rawDt >= 0) || rawDt > 0.25) { acc = 0; renderAlpha = 1; dt = 0; }
+  else dt = Math.min(rawDt, 0.1);
+  frameDt = dt > 0 ? dt : STEP;
   game.time += dt;
   game.shake = Math.max(0, game.shake - dt * 42);
   input.update();
@@ -1394,7 +1616,7 @@ function frameInner(now) {
     trainingPause.classList.toggle('hidden', game.mode !== 'training');
     if (game.mode === 'training') trainingPause._refresh();
     if (input.players.some(p => p.pressed.pause)) { show('fight'); sound.startMusic(); }
-    drawFight(); return; // retour immédiat : le même appui ne re-pause pas
+    renderAlpha = 1; drawFight(); return; // retour immédiat : le même appui ne re-pause pas
   }
   if (game.screen === 'gamepads') { pollGamepadRemap(now); drawBackdrop(); particles.update(dt); return; }
   if (game.screen !== 'fight') { drawBackdrop(); particles.update(dt); return; }
@@ -1407,14 +1629,14 @@ function frameInner(now) {
     const after = Math.ceil(game.countdown);
     if (after !== before && after > 0) announce(String(after), 620);
     if (game.countdown <= 0) announce('GO !', 620);
-    drawFight(); particles.update(dt);
+    renderAlpha = 1; drawFight(); particles.update(dt);
     return;
   }
   if (game.hitstop > 0) {
     game.hitstop--;
     // Les pressions pendant le gel d'impact entrent dans le buffer.
     game.fighters.forEach((f, i) => { if (!f.dead) captureBuffers(f, input.players[i]); });
-    drawFight(); return;
+    renderAlpha = 1; drawFight(); return;
   }
   const timeScale = game.slowmo > 0 ? 0.35 : 1;
   if (game.slowmo > 0) game.slowmo -= dt;
@@ -1450,13 +1672,15 @@ function frameInner(now) {
         pressed: {},
       };
     }
+    snapshotPositions();
     updateFighter(game.fighters[0], inputs[0], STEP);
     if (game.screen === 'fight') updateFighter(game.fighters[1], inputs[1], STEP);
     if (game.screen === 'fight') { separateFighters(); updateEntities(STEP); }
     if (game.screen === 'fight' && game.matchOver) { resolveMatchOver(); break; }
     if (game.screen !== 'fight') break;
   }
-  if (steps === 5) acc = 0;
+  if (steps === 5) { acc = 0; renderAlpha = 1; }
+  else renderAlpha = Math.min(1, Math.max(0, acc / STEP));
   if (steps > 0) updateHud();
   particles.update(dt);
   drawFight();
@@ -2020,6 +2244,8 @@ document.addEventListener('visibilitychange', () => {
 // Crochet de test automatisé (invisible pour les joueurs)
 window.__stick = {
   game, input, startMatch, openSelect, show, settings, journal, perf,
+  interpPos, displayEntity, getRenderAlpha: () => renderAlpha,
+  getRenderScale: () => ({ x: renderScaleX, y: renderScaleY }),
   openTraining, startTraining, resetTraining, openSettings, openStats,
   openGamepads, openTournamentSetup, startTournament, advanceTournament,
   currentTournamentMatch, saveSettings,
