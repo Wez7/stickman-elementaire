@@ -1686,7 +1686,9 @@ function drawMainPlatform(ctx, t) {
 // ---------------------------------------------------------------------------
 
 // attackAnim peut être une chaîne, un objet {kind|type|name, t|progress} ou
-// un nombre (progression). On normalise défensivement.
+// un nombre (progression). Le moteur peut aussi fournir attackProgress,
+// attackPhase ('startup'|'active'|'recovery') et charge (0..1) : on les
+// utilise quand ils existent, repli complet sur stateTime sinon.
 function parseAnim(f, state) {
   const a = f.attackAnim;
   let kind = '';
@@ -1698,237 +1700,351 @@ function parseAnim(f, state) {
     if (typeof a.progress === 'number') progress = a.progress;
     else if (typeof a.t === 'number') progress = a.t;
   }
+  if (typeof f.attackProgress === 'number' && Number.isFinite(f.attackProgress)) {
+    progress = f.attackProgress;
+  }
   if (progress === null) {
     const dur = state === 'ult' ? 0.9 : state === 'special' ? 0.45 : 0.3;
     progress = clampR(num(f.stateTime, 0) / dur, 0, 1);
   }
-  return { kind: kind.toLowerCase(), progress: clampR(progress, 0, 1) };
+  progress = clampR(progress, 0, 1);
+  let phase = typeof f.attackPhase === 'string' ? f.attackPhase.toLowerCase() : '';
+  if (phase !== 'startup' && phase !== 'active' && phase !== 'recovery') {
+    phase = progress < 0.3 ? 'startup' : progress < 0.55 ? 'active' : 'recovery';
+  }
+  const charge = typeof f.charge === 'number' && Number.isFinite(f.charge)
+    ? clampR(f.charge, 0, 1)
+    : (phase === 'startup' ? clampR(progress / 0.3, 0, 1) : 1);
+  return { kind: kind.toLowerCase(), progress, phase, charge };
 }
 
-// Courbe d'un coup : armé en arrière, frappe nette, retour.
-function strikeCurve(p) {
-  if (p < 0.28) return -0.35 * (p / 0.28);
-  if (p < 0.48) return lerp(-0.35, 1, (p - 0.28) / 0.2);
-  return lerp(1, 0, (p - 0.48) / 0.52);
+// Easings d'animation : anticipation lente, frappe explosive, retour amorti.
+function easeOutCubic(p) { return 1 - Math.pow(1 - p, 3); }
+function easeInCubic(p) { return p * p * p; }
+function easeOutBack(p) {
+  const c = 1.9;
+  return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2);
+}
+
+// Courbe d'un coup : anticipation marquée en arrière (startup), frappe
+// nette avec léger dépassement (active), follow-through qui retombe
+// lentement (recovery). Renvoie s dans [-0.5 .. 1.12].
+function strikeCurve(anim) {
+  const p = typeof anim === 'number' ? anim : anim.progress;
+  const phase = typeof anim === 'number' ? null : anim.phase;
+  if (phase === 'startup') {
+    // Anticipation : on arme en arrière, de plus en plus vite.
+    const q = clampR(p / 0.3, 0, 1);
+    return -0.5 * easeInCubic(q) - 0.06 * Math.sin(q * Math.PI);
+  }
+  if (phase === 'active') {
+    const q = clampR((p - 0.3) / 0.25, 0, 1);
+    return lerp(-0.5, 1.12, easeOutCubic(q));
+  }
+  if (phase === 'recovery') {
+    const q = clampR((p - 0.55) / 0.45, 0, 1);
+    return lerp(1.12, 0, easeOutBack(q) * 0.92 + q * 0.08);
+  }
+  if (p < 0.3) return -0.5 * easeInCubic(p / 0.3);
+  if (p < 0.55) return lerp(-0.5, 1.12, easeOutCubic((p - 0.3) / 0.25));
+  return lerp(1.12, 0, easeOutCubic((p - 0.55) / 0.45));
+}
+// Intensité du swoosh : invisible en anticipation, plein en phase active,
+// fondu pendant le follow-through.
+function swooshAlpha(anim) {
+  if (anim.phase === 'startup') return 0;
+  if (anim.phase === 'active') return clampR((anim.progress - 0.3) / 0.12, 0, 1);
+  return clampR(1 - (anim.progress - 0.55) / 0.4, 0, 1) * 0.85;
 }
 
 // Pose en coordonnées locales : x vers l'avant du personnage, pieds en (0,0),
 // y vers le bas (donc valeurs négatives vers le haut). ~92 px de haut.
+// Champs bonus : squashX/squashY (déformation autour des pieds), lean
+// (cisaillement du haut du corps), swoosh {x,y,r,a0,a1,alpha,width}.
 function computePose(f, time) {
   const state = f.state || 'idle';
   const t = num(f.stateTime, 0);
   const vx = num(f.vx, 0);
   const vy = num(f.vy, 0);
+  const facing = f.facing < 0 ? -1 : 1;
+  const localVx = vx * facing; // >0 : avance dans le sens du regard
+  const landing = clampR(num(f.landing, 0), 0, 1);
   const anim = parseAnim(f, state);
+  const seed = f.playerIndex === 1 ? 1.7 : 0;
 
   const pose = {
     bob: 0,
     roll: 0,
+    squashX: 1,
+    squashY: 1,
+    lean: 0,
     hip: [0, -46],
     chest: [2, -71],
     head: [4, -84],
-    // Bras avant (côté regard) et arrière : [épaule, coude, main]
     armF: [[3, -69], [12, -55], [19, -63]],
     armB: [[1, -69], [-7, -55], [2, -48]],
-    // Jambes avant et arrière : [hanche, genou, pied]
     legF: [[1, -46], [11, -24], [13, 0]],
     legB: [[-1, -46], [-9, -24], [-13, 0]],
-    swoosh: null, // {x,y,r,a0,a1} arc de frappe, coordonnées locales
-    orb: null,    // {x,y,r} orbe d'énergie (spécial / ultime)
-    aura: 0,      // intensité d'aura élémentaire 0..1
+    swoosh: null,
+    orb: null,
+    aura: 0,
+  };
+
+  // Écrasement d'atterrissage : prioritaire sur les poses au sol.
+  const applyLanding = () => {
+    if (landing <= 0.01) return;
+    const k = Math.sin(clampR(landing, 0, 1) * Math.PI); // pic au milieu
+    pose.squashY *= 1 - 0.24 * k;
+    pose.squashX *= 1 + 0.20 * k;
+    pose.hip[1] += 7 * k;
+    pose.chest[1] += 9 * k;
+    pose.head[1] += 10 * k;
+    pose.armF[2][1] += 7 * k;
+    pose.armB[2][1] += 7 * k;
   };
 
   switch (state) {
     case 'run': {
-      const speedF = clampR(Math.abs(vx) / 330, 0.35, 1.35);
-      const ph = t * 11 * speedF;
+      const speedF = clampR(Math.abs(vx) / 330, 0.35, 1.5);
+      const ph = t * 12.5 * speedF + seed;
       const s = Math.sin(ph);
       const c = Math.cos(ph);
-      pose.bob = -Math.abs(Math.sin(ph)) * 3.5;
-      pose.hip = [3, -45];
-      pose.chest = [9, -69];
-      pose.head = [13, -82];
-      pose.legF = [[4, -45], [4 + s * 17 + 6, -24 - Math.max(0, c) * 7], [4 + s * 24, -Math.max(0, -c) * 13]];
-      pose.legB = [[2, -45], [2 - s * 17 + 4, -24 - Math.max(0, -c) * 7], [2 - s * 24, -Math.max(0, c) * 13]];
-      pose.armF = [[10, -67], [10 - s * 13, -53], [14 - s * 19, -60]];
-      pose.armB = [[8, -67], [8 + s * 13, -53], [12 + s * 19, -60]];
+      const stride = 26 + speedF * 7;
+      pose.bob = -Math.abs(Math.sin(ph)) * 4.6;
+      pose.squashY = 1 + Math.sin(ph * 2) * 0.045;
+      pose.squashX = 1 - Math.sin(ph * 2) * 0.035;
+      pose.lean = 0.10 + speedF * 0.13; // torse penché dans la course
+      pose.hip = [4, -44];
+      pose.chest = [11, -68];
+      pose.head = [16, -81];
+      // Jambes : grande amplitude, genou levé, pied qui griffe le sol.
+      pose.legF = [[5, -44], [5 + s * 20 + 8, -23 - Math.max(0, c) * 11], [5 + s * stride, -Math.max(0, -c) * 16]];
+      pose.legB = [[3, -44], [3 - s * 20 + 5, -23 - Math.max(0, -c) * 11], [3 - s * stride, -Math.max(0, c) * 16]];
+      // Bras strictement opposés aux jambes, coudes pliés façon sprinteur.
+      pose.armF = [[12, -66], [12 - s * 16 - 3, -52], [17 - s * 24, -58 - Math.max(0, s) * 5]];
+      pose.armB = [[10, -66], [10 + s * 16 - 3, -52], [15 + s * 24, -58 - Math.max(0, -s) * 5]];
+      applyLanding();
       break;
     }
     case 'jump': {
-      const stretch = clampR(-vy / 900, 0, 0.5);
-      pose.hip = [0, -48 - stretch * 6];
-      pose.chest = [3, -74 - stretch * 6];
-      pose.head = [5, -87 - stretch * 6];
-      pose.armF = [[4, -72], [14, -84], [18, -97]];
-      pose.armB = [[2, -72], [-12, -80], [-17, -90]];
-      pose.legF = [[1, -48], [13, -34], [7, -16]];
-      pose.legB = [[-1, -48], [-11, -36], [-16, -20]];
+      const stretch = clampR(-vy / 850, 0, 0.55);
+      pose.squashY = 1 + stretch * 0.34;
+      pose.squashX = 1 - stretch * 0.20;
+      pose.lean = clampR(localVx / 2600, -0.12, 0.2);
+      pose.hip = [0, -49 - stretch * 7];
+      pose.chest = [4, -76 - stretch * 7];
+      pose.head = [6, -90 - stretch * 7];
+      pose.armF = [[5, -74], [16, -88], [21, -103]];
+      pose.armB = [[3, -74], [-14, -84], [-20, -96]];
+      pose.legF = [[1, -49], [15, -35], [8, -15]];
+      pose.legB = [[-1, -49], [-13, -38], [-19, -21]];
       break;
     }
     case 'fall': {
-      const sway = Math.sin(time * 7) * 3;
+      const sway = Math.sin(time * 7.5 + seed) * 3.5;
+      const stretch = clampR(vy / 1100, 0, 0.4);
+      pose.squashY = 1 + stretch * 0.22;
+      pose.squashX = 1 - stretch * 0.13;
+      pose.lean = clampR(localVx / 2400, -0.16, 0.22);
       pose.hip = [0, -46];
-      pose.chest = [1, -71];
-      pose.head = [3, -84];
-      pose.armF = [[2, -69], [17, -76 + sway], [27, -70 + sway]];
-      pose.armB = [[0, -69], [-16, -74 - sway], [-26, -66 - sway]];
-      pose.legF = [[1, -46], [12, -28], [16, -9]];
-      pose.legB = [[-1, -46], [-12, -30], [-9, -13]];
+      pose.chest = [2, -72];
+      pose.head = [4, -85];
+      // Bras en balancier, jambes pédalent légèrement.
+      const pedal = Math.sin(time * 10 + seed) * 5;
+      pose.armF = [[3, -70], [19, -79 + sway], [30, -71 + sway]];
+      pose.armB = [[1, -70], [-18, -76 - sway], [-29, -67 - sway]];
+      pose.legF = [[1, -46], [13, -28 + pedal * 0.4], [17, -9 + pedal]];
+      pose.legB = [[-1, -46], [-13, -30 - pedal * 0.4], [-10, -13 - pedal]];
       break;
     }
     case 'attack': {
-      const s = strikeCurve(anim.progress);
+      const s = strikeCurve(anim);
       const kind = anim.kind;
       const airborne = Math.abs(vy) > 60 || kind.includes('air');
-      pose.aura = 0.35;
+      const swA = swooshAlpha(anim);
+      pose.aura = anim.phase === 'active' ? 0.55 : 0.3;
+      // Anticipation : le corps recule et s'écrase ; frappe : il se projette.
+      pose.lean = s * 0.16;
+      pose.squashY = 1 - Math.max(0, -s) * 0.10 + Math.max(0, s) * 0.03;
+      pose.squashX = 1 + Math.max(0, -s) * 0.07;
+      const mkSwoosh = (x, y, r, a0, a1, width) =>
+        swA > 0.02 ? { x, y, r, a0, a1, alpha: swA, width } : null;
       if (kind.includes('up')) {
-        // Uppercut / coup anti-aérien.
-        pose.bob = -s * 5;
-        pose.hip = [0, -47];
-        pose.chest = [2, -73];
-        pose.head = [3, -86];
-        pose.armF = [[3, -71], [12 + s * 4, -74 - s * 16], [13 + s * 5, -72 - s * 34]];
-        pose.armB = [[1, -71], [-9, -58], [-4, -46]];
-        pose.legF = airborne ? [[1, -47], [12, -32], [8, -14]] : [[1, -47], [11, -24], [14, 0]];
-        pose.legB = airborne ? [[-1, -47], [-11, -34], [-15, -18]] : [[-1, -47], [-9, -24], [-13, 0]];
-        if (s > 0.1) pose.swoosh = { x: 8, y: -78, r: 34, a0: -0.4, a1: -1.9 };
+        pose.bob = -Math.max(0, s) * 7 + Math.min(0, s) * 4;
+        pose.hip = [s * 2, -47];
+        pose.chest = [2 + s * 3, -73 - Math.max(0, s) * 3];
+        pose.head = [3 + s * 3, -86 - Math.max(0, s) * 3];
+        pose.armF = [[3, -71], [11 + s * 6, -72 - s * 20], [12 + s * 7, -68 - s * 42]];
+        pose.armB = [[1, -71], [-10 - s * 3, -57], [-5, -44]];
+        pose.legF = airborne ? [[1, -47], [13, -31], [8, -13]] : [[1, -47], [12, -24], [15, 0]];
+        pose.legB = airborne ? [[-1, -47], [-12, -33], [-16, -17]] : [[-1, -47], [-10, -24], [-14, 0]];
+        pose.swoosh = mkSwoosh(9, -80, 40, -0.25, -2.05, 9);
       } else if (kind.includes('down')) {
         if (airborne) {
-          // Plongeon : pied tendu vers le bas.
-          pose.hip = [0, -52];
-          pose.chest = [2, -76];
-          pose.head = [4, -89];
-          pose.legF = [[1, -52], [6, -30], [7, -4 + s * 12]];
-          pose.legB = [[-1, -52], [-10, -38], [-14, -24]];
-          pose.armF = [[3, -74], [15, -82], [22, -92]];
-          pose.armB = [[1, -74], [-13, -80], [-20, -88]];
-          if (s > 0.1) pose.swoosh = { x: 4, y: -30, r: 30, a0: 0.6, a1: 1.7 };
+          pose.hip = [0, -53];
+          pose.chest = [2, -77];
+          pose.head = [4, -90];
+          pose.squashY = 1 + Math.max(0, s) * 0.10;
+          pose.legF = [[1, -53], [6 + s * 3, -29], [7 + s * 4, -2 + s * 16]];
+          pose.legB = [[-1, -53], [-11, -39], [-15, -25]];
+          pose.armF = [[3, -75], [16, -84], [24, -95]];
+          pose.armB = [[1, -75], [-14, -82], [-22, -90]];
+          pose.swoosh = mkSwoosh(5, -28, 36, 0.45, 1.85, 9);
         } else {
-          // Balayage au sol, accroupi.
-          pose.hip = [-3, -36];
-          pose.chest = [3, -58];
-          pose.head = [6, -70];
-          pose.legF = [[-2, -36], [14 + s * 12, -20], [16 + s * 24, -3]];
-          pose.legB = [[-4, -36], [-13, -20], [-16, 0]];
-          pose.armF = [[4, -56], [14, -44], [20, -34]];
-          pose.armB = [[2, -56], [-10, -46], [-16, -38]];
-          if (s > 0.1) pose.swoosh = { x: 6, y: -22, r: 36, a0: 0.9, a1: 0.05 };
+          pose.hip = [-3 + s * 4, -35 - Math.max(0, -s) * 3];
+          pose.chest = [3 + s * 5, -57];
+          pose.head = [7 + s * 5, -69];
+          pose.legF = [[-2, -35], [13 + s * 15, -19], [15 + s * 30, -2]];
+          pose.legB = [[-4, -35], [-14, -19], [-17, 0]];
+          pose.armF = [[4, -55], [15 + s * 4, -43], [22 + s * 5, -32]];
+          pose.armB = [[2, -55], [-11 - s * 3, -45], [-18, -37]];
+          pose.swoosh = mkSwoosh(7, -20, 44, 1.0, -0.1, 10);
         }
       } else if (kind.includes('forward') || kind.includes('strong') || kind.includes('kick')) {
-        // Coup puissant avant : coup de pied tendu.
-        pose.hip = [-2, -46];
-        pose.chest = [-1, -71];
-        pose.head = [1, -84];
-        pose.legF = [[-1, -46], [8 + s * 16, -44 - s * 4], [12 + s * 30, -42 - s * 6]];
-        pose.legB = [[-3, -46], [-8, -24], [-11, 0]];
-        pose.armF = [[0, -69], [-8 - s * 6, -56], [-14 - s * 8, -64]];
-        pose.armB = [[-2, -69], [8, -57], [15, -50]];
-        if (s > 0.1) pose.swoosh = { x: 6, y: -46, r: 42, a0: -0.85, a1: 0.35 };
+        pose.hip = [-3 + s * 5, -46];
+        pose.chest = [-2 + s * 4, -71];
+        pose.head = [0 + s * 4, -84];
+        pose.legF = [[-2, -46], [7 + s * 20, -43 - s * 6], [11 + s * 38, -40 - s * 9]];
+        pose.legB = [[-4, -46], [-9, -24], [-12, 0]];
+        pose.armF = [[-1, -69], [-9 - s * 8, -55], [-16 - s * 10, -64]];
+        pose.armB = [[-3, -69], [8 + s * 3, -56], [16 + s * 4, -49]];
+        pose.swoosh = mkSwoosh(7, -46, 50, -0.95, 0.45, 11);
       } else {
-        // Jab / coup neutre : poing rapide, bras alterné selon le combo.
         const alt = kind.includes('2') || kind.includes('b');
-        pose.hip = [2, -46];
-        pose.chest = [6, -71];
-        pose.head = [9, -84];
-        const punch = [[7, -69], [16 + s * 10, -67], [20 + s * 20, -68]];
-        const guard = [[5, -69], [10, -55], [14, -60]];
+        pose.hip = [2 + s * 3, -46];
+        pose.chest = [6 + s * 5, -71];
+        pose.head = [9 + s * 5, -84];
+        const punch = [[7, -69], [15 + s * 13, -67], [19 + s * 27, -68]];
+        const guard = [[5, -69], [10, -54], [15, -59]];
         pose.armF = alt ? guard : punch;
         pose.armB = alt ? punch : guard;
-        pose.legF = airborne ? [[3, -46], [13, -30], [10, -13]] : [[3, -46], [12, -24], [15, 0]];
-        pose.legB = airborne ? [[1, -46], [-9, -32], [-14, -17]] : [[1, -46], [-8, -24], [-12, 0]];
-        if (s > 0.1) pose.swoosh = { x: 12, y: -68, r: 30, a0: -0.75, a1: 0.55 };
+        pose.legF = airborne ? [[3, -46], [14, -29], [10, -12]] : [[3, -46], [13, -24], [16, 0]];
+        pose.legB = airborne ? [[1, -46], [-10, -31], [-15, -16]] : [[1, -46], [-9, -24], [-13, 0]];
+        pose.swoosh = mkSwoosh(13, -68, 36, -0.85, 0.65, 8);
       }
+      applyLanding();
       break;
     }
     case 'special': {
-      const p = anim.progress;
-      const charge = p < 0.35 ? p / 0.35 : 1 - (p - 0.35) / 0.65 * 0.55;
-      pose.aura = 0.55 + 0.45 * charge;
+      const charge = anim.charge;
+      const released = anim.phase !== 'startup';
+      const thrust = released ? strikeCurve(anim) : -0.45 * easeInCubic(charge);
+      pose.aura = 0.5 + 0.5 * charge;
+      pose.lean = thrust * 0.13;
+      pose.squashY = 1 - charge * 0.07 + Math.max(0, thrust) * 0.04;
+      pose.squashX = 1 + charge * 0.05;
       let hand;
       if (anim.kind.includes('up')) {
         pose.hip = [0, -48];
-        pose.chest = [2, -74];
-        pose.head = [4, -87];
-        hand = [8, -100];
-        pose.armF = [[3, -72], [10, -88], hand];
-        pose.armB = [[1, -72], [-6, -88], [3, -98]];
-        pose.legF = [[1, -48], [11, -32], [8, -14]];
-        pose.legB = [[-1, -48], [-11, -34], [-15, -18]];
+        pose.chest = [2, -75];
+        pose.head = [4, -88];
+        hand = [8, -102 - charge * 4];
+        pose.armF = [[3, -73], [10, -90], hand];
+        pose.armB = [[1, -73], [-6, -90], [3, -100]];
+        pose.legF = [[1, -48], [12, -31], [8, -13]];
+        pose.legB = [[-1, -48], [-12, -33], [-16, -17]];
       } else if (anim.kind.includes('down')) {
-        pose.hip = [0, -40];
-        pose.chest = [4, -63];
-        pose.head = [7, -75];
-        hand = [16, -26];
-        pose.armF = [[5, -61], [14, -44], hand];
-        pose.armB = [[3, -61], [6, -42], [11, -27]];
-        pose.legF = [[1, -40], [13, -21], [16, 0]];
-        pose.legB = [[-1, -40], [-12, -21], [-16, 0]];
+        pose.hip = [0, -39 - charge * 3];
+        pose.chest = [4 + thrust * 4, -62];
+        pose.head = [7 + thrust * 4, -74];
+        hand = [17 + thrust * 5, -24];
+        pose.armF = [[5, -60], [15, -42], hand];
+        pose.armB = [[3, -60], [6, -40], [12, -25]];
+        pose.legF = [[1, -39], [14, -20], [17, 0]];
+        pose.legB = [[-1, -39], [-13, -20], [-17, 0]];
       } else {
-        // Neutre / avant : mains jointes devant, orbe qui charge puis part.
-        pose.hip = [1, -46];
-        pose.chest = [6, -71];
-        pose.head = [9, -84];
-        hand = [26, -66];
-        pose.armF = [[7, -69], [17, -60], hand];
-        pose.armB = [[5, -69], [14, -74], [24, -70]];
-        pose.legF = [[2, -46], [12, -24], [15, 0]];
-        pose.legB = [[0, -46], [-10, -24], [-15, 0]];
+        pose.hip = [1 + thrust * 3, -46];
+        pose.chest = [6 + thrust * 5, -71];
+        pose.head = [9 + thrust * 5, -84];
+        hand = [25 + thrust * 8, -66];
+        pose.armF = [[7, -69], [16 + thrust * 4, -59], hand];
+        pose.armB = [[5, -69], [13 + thrust * 4, -75], [23 + thrust * 8, -71]];
+        pose.legF = [[2, -46], [13, -24], [16, 0]];
+        pose.legB = [[0, -46], [-11, -24], [-16, 0]];
+        if (released && swooshAlpha(anim) > 0.02) {
+          pose.swoosh = { x: 16, y: -67, r: 34, a0: -0.8, a1: 0.6, alpha: swooshAlpha(anim), width: 8 };
+        }
       }
-      pose.orb = { x: hand[0] + 5, y: hand[1], r: 5 + 11 * charge };
+      // Orbe : grossit avec la charge, tremble à pleine charge, part au tir.
+      const orbR = released
+        ? Math.max(2.5, 15 * (1 - clampR((anim.progress - 0.3) / 0.3, 0, 1)))
+        : 4 + 13 * easeOutCubic(charge);
+      pose.orb = {
+        x: hand[0] + 6 + (charge > 0.92 && !released ? Math.sin(time * 47) * 1.4 : 0),
+        y: hand[1] + (charge > 0.92 && !released ? Math.cos(time * 53) * 1.4 : 0),
+        r: orbR,
+        charge,
+      };
+      applyLanding();
       break;
     }
     case 'hurt': {
-      const flail = Math.sin(t * 26) * 5;
-      pose.hip = [-2, -45];
-      pose.chest = [-9, -69];
-      pose.head = [-14, -81];
-      pose.armF = [[-8, -67], [2, -82 + flail], [12, -88 + flail]];
-      pose.armB = [[-10, -67], [-22, -78 - flail], [-28, -64 - flail]];
-      pose.legF = [[-1, -45], [9, -30], [4, -12]];
-      pose.legB = [[-3, -45], [-14, -32], [-19, -15]];
+      // Pose orientée par la vélocité d'éjection : le corps suit la trajectoire.
+      const speed = Math.hypot(vx, vy);
+      const flailAmp = clampR(speed / 130, 2, 11);
+      const flail = Math.sin(t * 27 + seed) * flailAmp;
+      const back = clampR(-localVx / 260, -1.4, 1.4); // éjecté en arrière : torse renversé
+      pose.lean = clampR(-localVx / 1500, -0.42, 0.42);
+      pose.roll = clampR(Math.atan2(vy, Math.abs(vx) + 160) * 0.35, -0.4, 0.4) * (localVx < 0 ? 1 : -1) * clampR(speed / 700, 0, 1);
+      pose.squashY = 1 + clampR(speed / 4200, 0, 0.16);
+      pose.squashX = 1 - clampR(speed / 5600, 0, 0.12);
+      pose.hip = [-2 - back * 3, -45];
+      pose.chest = [-9 - back * 7, -69 + clampR(vy / 90, -5, 7)];
+      pose.head = [-15 - back * 9, -80 + clampR(vy / 80, -6, 8)];
+      pose.armF = [[-8, -67], [3, -84 + flail], [14, -91 + flail * 1.3]];
+      pose.armB = [[-10, -67], [-24, -79 - flail], [-31, -63 - flail]];
+      pose.legF = [[-1, -45], [10, -29 + flail * 0.5], [4, -11 + flail * 0.7]];
+      pose.legB = [[-3, -45], [-15, -31 - flail * 0.5], [-21, -14 - flail * 0.7]];
       break;
     }
     case 'shield': {
-      pose.hip = [0, -39];
-      pose.chest = [4, -62];
-      pose.head = [7, -74];
-      pose.armF = [[5, -60], [15, -52], [17, -66]];
-      pose.armB = [[3, -60], [12, -70], [16, -56]];
-      pose.legF = [[1, -39], [13, -20], [16, 0]];
-      pose.legB = [[-1, -39], [-12, -20], [-16, 0]];
+      const breathe = Math.sin(time * 4.2 + seed) * 1.4;
+      pose.squashY = 0.94 + breathe * 0.008;
+      pose.squashX = 1.05;
+      pose.hip = [0, -38];
+      pose.chest = [5, -61 + breathe * 0.5];
+      pose.head = [8, -73 + breathe * 0.5];
+      pose.armF = [[6, -59], [17, -51], [19, -67]];
+      pose.armB = [[4, -59], [13, -71], [18, -55]];
+      pose.legF = [[1, -38], [14, -19], [17, 0]];
+      pose.legB = [[-1, -38], [-13, -19], [-17, 0]];
+      applyLanding();
       break;
     }
     case 'dodge': {
-      // Roulade : pose ramassée, rotation complète autour du centre du corps.
-      const p = clampR(t / 0.32, 0, 1);
-      pose.roll = p * TAU;
-      pose.hip = [0, -40];
-      pose.chest = [7, -60];
-      pose.head = [12, -68];
-      pose.armF = [[8, -58], [16, -46], [10, -34]];
-      pose.armB = [[6, -58], [-4, -48], [-8, -36]];
-      pose.legF = [[1, -40], [14, -28], [6, -14]];
-      pose.legB = [[-1, -40], [-10, -28], [-14, -13]];
-      pose.aura = 0.3;
+      const p = clampR(t / 0.36, 0, 1);
+      pose.roll = easeOutCubic(p) * TAU;
+      pose.squashY = 1 - Math.sin(p * Math.PI) * 0.14;
+      pose.squashX = 1 + Math.sin(p * Math.PI) * 0.10;
+      pose.hip = [0, -39];
+      pose.chest = [8, -59];
+      pose.head = [13, -67];
+      pose.armF = [[9, -57], [17, -45], [10, -32]];
+      pose.armB = [[7, -57], [-4, -47], [-9, -34]];
+      pose.legF = [[1, -39], [15, -27], [6, -13]];
+      pose.legB = [[-1, -39], [-11, -27], [-15, -12]];
+      pose.aura = 0.4;
       break;
     }
     case 'ult': {
       const p = anim.progress;
       const rise = Math.sin(clampR(p, 0, 1) * Math.PI);
-      pose.bob = -8 * rise + Math.sin(time * 9) * 1.6;
+      pose.bob = -10 * rise + Math.sin(time * 9) * 1.8;
+      pose.squashY = 1 + rise * 0.08;
       pose.hip = [0, -50];
-      pose.chest = [1, -76];
-      pose.head = [2, -90];
-      pose.armF = [[2, -74], [16, -90], [24, -108]];
-      pose.armB = [[0, -74], [-15, -90], [-23, -107]];
-      pose.legF = [[1, -50], [6, -28], [5, -6]];
-      pose.legB = [[-1, -50], [-6, -28], [-5, -7]];
+      pose.chest = [1, -77];
+      pose.head = [2, -91];
+      const tremble = Math.sin(time * 39) * 1.6 * rise;
+      pose.armF = [[2, -75], [17, -92], [25 + tremble, -110]];
+      pose.armB = [[0, -75], [-16, -92], [-24 - tremble, -109]];
+      pose.legF = [[1, -50], [7, -27], [6, -5]];
+      pose.legB = [[-1, -50], [-7, -27], [-6, -6]];
       pose.aura = 1;
-      pose.orb = { x: 0, y: -112, r: 9 + 15 * rise };
+      pose.orb = { x: 0, y: -114, r: 8 + 17 * easeOutCubic(rise), charge: rise };
       break;
     }
     case 'dead': {
-      pose.roll = -clampR(t / 0.5, 0, 1) * 1.35;
+      pose.roll = -easeOutCubic(clampR(t / 0.55, 0, 1)) * 1.4;
       pose.hip = [0, -44];
       pose.chest = [-4, -68];
       pose.head = [-8, -80];
@@ -1940,16 +2056,23 @@ function computePose(f, time) {
     }
     case 'idle':
     default: {
-      const breathe = Math.sin(time * 2.3 + (f.playerIndex ? 1.7 : 0));
-      pose.bob = breathe * 1.6;
-      pose.hip = [0, -46];
-      pose.chest = [3, -71 + breathe * 0.8];
-      pose.head = [5, -84 + breathe * 0.8];
-      const sway = Math.sin(time * 2.3 + 0.6) * 2;
-      pose.armF = [[4, -69], [13, -55 + sway * 0.4], [20, -62 + sway]];
-      pose.armB = [[2, -69], [-6, -55 - sway * 0.4], [3, -47 - sway]];
-      pose.legF = [[1, -46], [11, -24], [14, 0]];
-      pose.legB = [[-1, -46], [-10, -24], [-14, 0]];
+      // Respiration, transfert de poids lent, micro-mouvements de garde.
+      const breathe = Math.sin(time * 2.3 + seed);
+      const shift = Math.sin(time * 0.9 + seed) * 2.6;
+      const guard = Math.sin(time * 3.1 + seed * 2) * 2.2;
+      const headTilt = Math.sin(time * 1.4 + seed) * 1.6;
+      pose.bob = breathe * 1.7;
+      pose.squashY = 1 + breathe * 0.018;
+      pose.squashX = 1 - breathe * 0.012;
+      pose.lean = shift * 0.008;
+      pose.hip = [shift * 0.5, -46];
+      pose.chest = [3 + shift * 0.7, -71 + breathe * 0.9];
+      pose.head = [5 + shift * 0.8 + headTilt, -84 + breathe * 0.9];
+      pose.armF = [[4 + shift * 0.7, -69], [13, -54 + guard * 0.5], [20 + guard * 0.4, -61 + guard]];
+      pose.armB = [[2 + shift * 0.7, -69], [-6, -54 - guard * 0.5], [3 - guard * 0.4, -46 - guard]];
+      pose.legF = [[1 + shift * 0.4, -46], [11, -24], [14, 0]];
+      pose.legB = [[-1 + shift * 0.4, -46], [-10, -24], [-14, 0]];
+      applyLanding();
       break;
     }
   }
@@ -1974,6 +2097,8 @@ function drawLimb(ctx, pts, coreColor, width) {
   ctx.fill();
 }
 
+function seedPhase(f) { return f && f.playerIndex === 1 ? 1.7 : 0; }
+
 function drawStickman(ctx, f, time = 0) {
   if (!ctx || !f) return;
   const t = num(time, 0);
@@ -1992,8 +2117,9 @@ function drawStickman(ctx, f, time = 0) {
 
   // Transformation locale -> monde (miroir selon facing, roulade éventuelle).
   const toWorld = ([lx, ly]) => {
-    let px = lx;
-    let py = ly + pose.bob;
+    // Squash & stretch autour des pieds, lean = haut du corps décalé.
+    let px = lx * pose.squashX + (-ly) * pose.lean;
+    let py = ly * pose.squashY + pose.bob;
     if (pose.roll) {
       const cx = 0;
       const cy = -44;
@@ -2022,6 +2148,72 @@ function drawStickman(ctx, f, time = 0) {
   ctx.globalAlpha = alpha;
 
   const center = toWorld([0, -46]);
+
+  // Traînée de lancement : à haut % et forte vélocité, le corps laisse
+  // des silhouettes élémentaires derrière lui, d'autant plus longues
+  // que l'éjection est violente.
+  const speedNow = Math.hypot(num(f.vx, 0), num(f.vy, 0));
+  const trailK = clampR((percent - 55) / 110, 0, 1) * clampR(speedNow / 950, 0, 1);
+  if ((state === 'hurt' || trailK > 0.25) && speedNow > 420) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const ux = num(f.vx, 0) / speedNow;
+    const uy = num(f.vy, 0) / speedNow;
+    const ghosts = 3 + Math.floor(trailK * 4);
+    for (let i = ghosts; i >= 1; i--) {
+      const d = i * (13 + trailK * 15);
+      const gx = center[0] - ux * d;
+      const gy = center[1] - uy * d;
+      const ga = 0.30 * (1 - i / (ghosts + 1)) * (0.35 + trailK);
+      ctx.strokeStyle = rgba(cols.color, ga);
+      ctx.lineWidth = 7 - i * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(gx - uy * 26, gy + ux * 26);
+      ctx.lineTo(gx + uy * 30, gy - ux * 30);
+      ctx.stroke();
+      ctx.fillStyle = rgba(cols.color2, ga * 0.8);
+      ctx.beginPath();
+      ctx.arc(gx + uy * 34, gy - ux * 34, 8.5 - i * 0.7, 0, TAU);
+      ctx.fill();
+    }
+    // Lignes de vitesse.
+    ctx.strokeStyle = rgba(cols.color2, 0.35 * trailK + 0.12);
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 5; i++) {
+      const off = (hash(i * 163) - 0.5) * 74;
+      const len = 42 + trailK * 85;
+      const sx = center[0] - uy * off;
+      const sy = center[1] + ux * off;
+      line(ctx, sx, sy, sx - ux * len, sy - uy * len);
+    }
+    ctx.restore();
+  }
+
+  // Afterimages d'esquive : silhouettes translucides de la pose, décalées
+  // en arrière du déplacement, fondues selon l'avancement de la roulade.
+  if (state === 'dodge') {
+    const dp = clampR(stateTime / 0.36, 0, 1);
+    const dirX = Math.abs(num(f.vx, 0)) > 40 ? Math.sign(num(f.vx, 0)) : facing;
+    ctx.save();
+    for (let i = 3; i >= 1; i--) {
+      const off = -dirX * i * 21 * (0.5 + dp);
+      ctx.globalAlpha = alpha * 0.30 * (1 - i / 4);
+      const ghostColor = rgba(cols.color, 0.9);
+      const shift = (pts) => mapPts(pts).map(([px, py]) => [px + off, py + i * 1.5]);
+      drawLimb(ctx, shift(pose.legB), ghostColor, 4.6);
+      drawLimb(ctx, shift(pose.armB), ghostColor, 4.2);
+      drawLimb(ctx, shift(pose.legF), ghostColor, 5);
+      drawLimb(ctx, shift(pose.armF), ghostColor, 4.6);
+      const gh = shift([pose.head])[0];
+      ctx.strokeStyle = ghostColor;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(gh[0], gh[1], 11.5, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.globalAlpha = alpha;
+  }
 
   // Aura élémentaire (spécial, ultime, esquive, % élevé).
   const dangerAura = percent >= 100 ? clampR((percent - 100) / 120, 0, 0.55) : 0;
@@ -2202,32 +2394,63 @@ function drawStickman(ctx, f, time = 0) {
     line(ctx, eyeX - 3, eyeY - 3, eyeX + 3, eyeY + 3);
     line(ctx, eyeX + 3, eyeY - 3, eyeX - 3, eyeY + 3);
   } else {
+    const blink = state === 'idle' && ((t + seedPhase(f)) % 3.4) > 3.28;
     ctx.strokeStyle = cols.color2;
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = blink ? 1.4 : 2.8;
     ctx.shadowColor = cols.glow;
     ctx.shadowBlur = 6;
     line(ctx, eyeX - facing * 2.6, eyeY, eyeX + facing * 3.4, eyeY - 0.6);
     ctx.shadowBlur = 0;
   }
 
-  // Arc de frappe.
+  // Arc de frappe : croissant élémentaire rempli, bord vif + halo,
+  // étincelles le long de l'arc. Alpha piloté par la phase d'attaque.
   if (pose.swoosh) {
     const sw = pose.swoosh;
+    const swAlpha = clampR(num(sw.alpha, 0.8), 0, 1);
     const c = toWorld([sw.x, sw.y]);
     const a0 = facing > 0 ? sw.a0 : Math.PI - sw.a0;
     const a1 = facing > 0 ? sw.a1 : Math.PI - sw.a1;
+    const anti = facing < 0;
+    ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = rgba(cols.color2, 0.75);
-    ctx.lineWidth = 6;
+    // Corps du croissant : secteur annulaire dégradé.
+    const grad = ctx.createRadialGradient(c[0], c[1], sw.r * 0.45, c[0], c[1], sw.r * 1.12);
+    grad.addColorStop(0, rgba(cols.color, 0));
+    grad.addColorStop(0.72, rgba(cols.color, 0.42 * swAlpha));
+    grad.addColorStop(0.94, rgba(cols.color2, 0.78 * swAlpha));
+    grad.addColorStop(1, rgba(cols.color2, 0));
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(c[0], c[1], sw.r, a0, a1, facing < 0);
-    ctx.stroke();
-    ctx.strokeStyle = rgba(cols.color, 0.45);
-    ctx.lineWidth = 12;
+    ctx.arc(c[0], c[1], sw.r * 1.12, a0, a1, anti);
+    ctx.arc(c[0], c[1], sw.r * 0.45, a1, a0, !anti);
+    ctx.closePath();
+    ctx.fill();
+    // Bord d'attaque vif.
+    ctx.strokeStyle = rgba('#ffffff', 0.85 * swAlpha);
+    ctx.lineWidth = 2.6;
+    ctx.shadowColor = cols.glow;
+    ctx.shadowBlur = 12;
     ctx.beginPath();
-    ctx.arc(c[0], c[1], sw.r - 7, a0, a1, facing < 0);
+    ctx.arc(c[0], c[1], sw.r, a0, a1, anti);
     ctx.stroke();
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(cols.color2, 0.8 * swAlpha);
+    ctx.lineWidth = num(sw.width, 8);
+    ctx.beginPath();
+    ctx.arc(c[0], c[1], sw.r - 6, a0, a1, anti);
+    ctx.stroke();
+    // Étincelles déterministes le long de l'arc.
+    ctx.fillStyle = rgba(cols.color2, 0.9 * swAlpha);
+    for (let i = 0; i < 7; i++) {
+      const frac = hash(i * 167 + Math.floor(t * 24));
+      const a = a0 + (a1 - a0) * frac;
+      const rr2 = sw.r * (0.82 + hash(i * 173) * 0.3);
+      ctx.beginPath();
+      ctx.arc(c[0] + Math.cos(a) * rr2, c[1] + Math.sin(a) * rr2, 1.6 + hash(i * 179) * 2.4, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   // Orbe d'énergie (spécial / ultime).
@@ -2245,6 +2468,19 @@ function drawStickman(ctx, f, time = 0) {
     ctx.beginPath();
     ctx.arc(o[0], o[1], r * 2.1, 0, TAU);
     ctx.fill();
+    // Anneaux de charge qui se resserrent vers l'orbe.
+    const chargeK = clampR(num(pose.orb.charge, 0.6), 0, 1);
+    ctx.strokeStyle = rgba(cols.color2, 0.55 * chargeK);
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 2; i++) {
+      const ringR = r * (2.6 - chargeK * 0.9) + i * 7;
+      ctx.setLineDash([10, 9]);
+      ctx.lineDashOffset = (i ? 1 : -1) * t * 60;
+      ctx.beginPath();
+      ctx.arc(o[0], o[1], ringR, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     ctx.strokeStyle = rgba(cols.color2, 0.8);
     ctx.lineWidth = 2;
     for (let i = 0; i < 6; i++) {
@@ -2341,21 +2577,34 @@ function drawProjectile(ctx, p, time = 0) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Traînée derrière le projectile.
+  // Traînée derrière le projectile : longueur et densité selon la vitesse,
+  // gouttelettes/étincelles déterministes qui s'écartent du sillage.
   if (speed > 30) {
     ctx.globalCompositeOperation = 'lighter';
-    for (let i = 1; i <= 5; i++) {
-      const d = i * r * 0.85;
-      ctx.fillStyle = rgba(cols.color, 0.20 * (1 - i / 6));
+    const trailN = 5 + Math.floor(clampR(speed / 260, 0, 6));
+    const stretch = clampR(speed / 900, 0.4, 1.9);
+    for (let i = 1; i <= trailN; i++) {
+      const d = i * r * 0.8 * stretch;
+      const wob = Math.sin(t * 22 + i * 1.9) * r * 0.22 * (i / trailN);
+      ctx.fillStyle = rgba(cols.color, 0.22 * (1 - i / (trailN + 1)));
       ctx.beginPath();
-      ctx.arc(x - Math.cos(angle) * d, y - Math.sin(angle) * d, r * (1 - i * 0.13), 0, TAU);
+      ctx.arc(
+        x - Math.cos(angle) * d - Math.sin(angle) * wob,
+        y - Math.sin(angle) * d + Math.cos(angle) * wob,
+        Math.max(1, r * (1 - i * 0.09)), 0, TAU);
       ctx.fill();
     }
+    // Ligne de cœur du sillage.
+    ctx.strokeStyle = rgba(cols.color2, 0.4);
+    ctx.lineWidth = Math.max(1.6, r * 0.34);
+    line(ctx, x, y, x - Math.cos(angle) * r * 3.4 * stretch, y - Math.sin(angle) * r * 3.4 * stretch);
     ctx.globalCompositeOperation = 'source-over';
   }
 
   ctx.translate(x, y);
   ctx.rotate(angle);
+  const stretchK = clampR(speed / 2600, 0, 0.42);
+  ctx.scale(1 + stretchK, 1 - stretchK * 0.55);
   ctx.shadowColor = cols.glow;
   ctx.shadowBlur = 14;
 
@@ -2742,6 +2991,36 @@ function drawEffect(ctx, e, time = 0) {
     ctx.globalCompositeOperation = 'source-over';
   }
 
+  // Couche d'impact commune : anneau d'onde qui s'étend à l'apparition,
+  // braises/éclats élémentaires qui montent pendant la vie de l'effet.
+  if (progress !== null && progress < 0.4) {
+    const rp = progress / 0.4;
+    const baseR = num(e.radius, num(e.w, num(e.width, 150)) / 2);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = fade * (1 - rp) * 0.8;
+    ctx.strokeStyle = rgba(cols.color2, 0.9);
+    ctx.lineWidth = 5 * (1 - rp) + 1.2;
+    ctx.beginPath();
+    ctx.ellipse(x, y, baseR * (0.35 + rp * 1.15), baseR * (0.35 + rp * 1.15) * 0.42, 0, 0, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const emberBaseY = kind.includes('pillar') || kind.includes('wave') || kind.includes('trap') ? y : y + num(e.radius, 60) * 0.5;
+  const emberW = num(e.w, num(e.width, num(e.radius, 90) * 1.6));
+  for (let i = 0; i < 12; i++) {
+    const phase = (t * (0.55 + hash(i * 181) * 0.7) + hash(i * 191)) % 1;
+    const ex = x + (hash(i * 193) - 0.5) * emberW + Math.sin(t * 6 + i * 2.2) * 5;
+    const ey = emberBaseY - phase * (70 + hash(i * 197) * 80);
+    ctx.fillStyle = rgba(i % 3 ? cols.color : cols.color2, 0.75 * fade * (1 - phase));
+    ctx.beginPath();
+    ctx.arc(ex, ey, 1.7 + hash(i * 199) * 2.8, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+
   ctx.restore();
 }
 
@@ -2752,6 +3031,7 @@ function drawEffect(ctx, e, time = 0) {
 const SOUND_NAMES = new Set([
   'jump', 'hit', 'heavy', 'shield', 'dodge', 'ko', 'select', 'confirm',
   'ult', 'projectile', 'explosion', 'freeze', 'zap', 'splash', 'rock', 'wind',
+  'swing', 'swingHeavy', 'land', 'charge', 'combo',
 ]);
 
 // Anti-spam : intervalle minimal (ms) entre deux lectures du même son.
@@ -2759,6 +3039,7 @@ const MIN_INTERVAL = {
   jump: 70, hit: 45, heavy: 90, shield: 90, dodge: 90, ko: 300,
   select: 40, confirm: 60, ult: 300, projectile: 60, explosion: 120,
   freeze: 120, zap: 70, splash: 90, rock: 90, wind: 120,
+  swing: 60, swingHeavy: 90, land: 90, charge: 120, combo: 70,
 };
 
 // Progression d'accords de la musique : Am – F – C – G (fréquences en Hz).
@@ -3036,6 +3317,38 @@ class SoundEngine {
         this._noiseBurst({ at: t, filterType: 'bandpass', freq: 420, freqEnd: 1500, q: 1.8, dur: 0.5, vol: 0.2, attack: 0.14 });
         this._noiseBurst({ at: t, delay: 0.18, filterType: 'bandpass', freq: 1300, freqEnd: 520, q: 1.8, dur: 0.42, vol: 0.14, attack: 0.12 });
         break;
+      case 'swing': {
+        // Souffle d'attaque légère : balayage bandpass rapide, pitch
+        // légèrement aléatoire pour éviter la répétition mécanique.
+        const r = 0.9 + Math.random() * 0.25;
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 720 * r, freqEnd: 2600 * r, q: 2.2, dur: 0.13, vol: 0.14, attack: 0.035 });
+        break;
+      }
+      case 'swingHeavy': {
+        // Souffle ample et grave des coups puissants, avec assise basse.
+        const r = 0.92 + Math.random() * 0.16;
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 360 * r, freqEnd: 1150 * r, q: 1.4, dur: 0.27, vol: 0.27, attack: 0.07 });
+        this._tone({ at: t, type: 'sine', freq: 165 * r, freqEnd: 68, dur: 0.24, vol: 0.13 });
+        break;
+      }
+      case 'land':
+        // Atterrissage : impact sourd, bruit grave + chute de fondamentale.
+        this._noiseBurst({ at: t, filterType: 'lowpass', freq: 520, freqEnd: 95, dur: 0.16, vol: 0.32 });
+        this._tone({ at: t, type: 'sine', freq: 98, freqEnd: 45, dur: 0.19, vol: 0.34 });
+        break;
+      case 'charge':
+        // Montée brève avant un spécial : harmonique qui grimpe, souffle qui s'ouvre.
+        this._tone({ at: t, type: 'sawtooth', freq: 220, freqEnd: 880, dur: 0.28, vol: 0.065, attack: 0.1 });
+        this._tone({ at: t, type: 'sine', freq: 440, freqEnd: 1320, dur: 0.28, vol: 0.05, attack: 0.1 });
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 600, freqEnd: 2900, q: 3, dur: 0.28, vol: 0.085, attack: 0.13 });
+        break;
+      case 'combo':
+        // 3e coup du combo : impact accentué, plus dense et plus bas que 'hit'.
+        this._noiseBurst({ at: t, filterType: 'bandpass', freq: 1500, freqEnd: 580, dur: 0.13, vol: 0.4 });
+        this._tone({ at: t, type: 'triangle', freq: 265, freqEnd: 108, dur: 0.15, vol: 0.36 });
+        this._tone({ at: t, type: 'sine', freq: 150, freqEnd: 52, dur: 0.24, vol: 0.42 });
+        this._noiseBurst({ at: t, delay: 0.02, filterType: 'highpass', freq: 5200, dur: 0.07, vol: 0.1 });
+        break;
       default:
         break;
     }
@@ -3199,7 +3512,10 @@ function makeFighter(playerIndex, elementKey) {
     hitstun: 0, stun: 0, frozen: 0, freezeImmune: 0, slow: 0, slowFactor: 1,
     burn: 0, burnDps: 0, invuln: 0, shieldHp: 60, shielding: false, shieldStun: 0, shieldRegenDelay: 0,
     dodgeTime: 0, dodgeCooldown: 0, attack: null, cooldowns: { attack: 0, special: 0 },
-    ultGauge: 0, ulting: 0, coyote: 0, jumpBuffer: 0, dropThrough: 0, dead: false, respawn: 0,
+    // Ressenti : buffer d'entrées, combo jab, signaux pour le rendu.
+    inputBuffer: {}, bufferSeq: 0, nextComboStep: 0, comboWindow: 0, comboQueued: false,
+    attackProgress: 0, attackPhase: null, charge: 0, landing: 0, landingTime: 0, landingStrength: 0,
+    ultGauge: 0, ulting: 0, coyote: 0, jumpBuffer: 0, jumpAxisY: 0, dropThrough: 0, dead: false, respawn: 0,
     stats: { dealt: 0, taken: 0, kos: 0 },
   };
 }
@@ -3241,7 +3557,12 @@ function applyHit(attacker, target, hit) {
     target.shieldRegenDelay = 1;
     target.vx += (hit.dir || attacker.facing) * (120 + hit.knockback * 0.25);
     sound.play('shield');
-    particles.burst(target.x, target.y - 50, '#7dd3fc', 8, 220);
+    game.hitstop = Math.max(game.hitstop, hit.damage >= 10 ? 2 : 1);
+    particles.spawn(target.x, target.y - 52, {
+      count: 10, color: '#7dd3fc', color2: '#ffffff', shape: 'spark',
+      angle: (hit.dir || attacker.facing) > 0 ? 0 : Math.PI, spread: 1.1,
+      speed: 330 + hit.damage * 16, life: 0.28, size: 3.2,
+    });
     if (target.shieldHp <= 0) {
       target.shieldHp = 0; target.shielding = false; target.stun = 2.2;
       announce('BOUCLIER BRISÉ', 650); sound.play('heavy');
@@ -3269,6 +3590,7 @@ function applyHit(attacker, target, hit) {
   target.hitstun = clamp(5 + V / 30, 10, 50) / 60;
   target.onGround = false;
   target.state = 'hurt'; target.stateTime = 0;
+  target.nextComboStep = 0; target.comboWindow = 0; target.comboQueued = false; // un coup reçu casse le combo
   if (hit.burn) { target.burn = hit.burn.duration; target.burnDps = hit.burn.dps; }
   if (hit.slow) { target.slow = hit.slow.duration; target.slowFactor = hit.slow.factor; }
   if (hit.stun) target.stun = Math.max(target.stun, hit.stun);
@@ -3277,35 +3599,85 @@ function applyHit(attacker, target, hit) {
     target.freezeImmune = 3;
     sound.play('freeze');
   }
-  game.hitstop = hit.damage >= 14 ? 7 : hit.damage >= 9 ? 5 : hit.damage >= 5 ? 3 : 2;
+  // Hitstop calibré par force du coup : sec sur les jabs (le combo respire),
+  // marqué sur les gros coups, jamais assez long pour rendre le jeu mou.
+  const hitstopFrames = hit.damage >= 16 ? 7 : hit.damage >= 12 ? 6 : hit.damage >= 9 ? 4
+    : hit.damage >= 6 ? 3 : 2;
+  game.hitstop = Math.max(game.hitstop, hitstopFrames);
   game.shake = Math.min(4 + hit.damage * 0.55, 13);
   sound.play(hit.damage >= 11 ? 'heavy' : 'hit');
   input.rumble(target.playerIndex, 90 + hit.damage * 6, 0.55, 0.35);
-  particles.burst(target.x, target.y - 52, ELEMENTS[attacker.element].color, 10 + hit.damage, 300);
+  // Étincelles projetées dans la direction d'éjection + halo élémentaire.
+  const launchAngle = Math.atan2(target.vy, target.vx);
+  particles.spawn(target.x, target.y - 52, {
+    count: Math.round(9 + hit.damage * 1.4), color: ELEMENTS[attacker.element].color,
+    color2: '#ffffff', shape: 'spark', angle: launchAngle, spread: 0.85,
+    speed: 430 + hit.damage * 22, life: 0.34, size: 3.6,
+  });
+  particles.burst(target.x, target.y - 52, ELEMENTS[attacker.element].color, 6 + hit.damage * 0.6, 260);
   updateHud();
   return true;
 }
 
+// Combo jab en 3 coups : 3 / 3 / 6 dégâts, le troisième éjecte nettement plus.
+// Chaque coup avance d'un pas (lunge) pour rester au contact.
+const JABS = [
+  { damage: 3, knockback: 170, angle: 28, startup: 0.06, active: 0.08, recovery: 0.15, box: [26, -78, 54, 40], anim: 'jab', lunge: 205 },
+  { damage: 3, knockback: 190, angle: 30, startup: 0.06, active: 0.08, recovery: 0.16, box: [26, -80, 56, 42], anim: 'jab', lunge: 230 },
+  { damage: 6, knockback: 360, angle: 40, startup: 0.10, active: 0.10, recovery: 0.32, box: [24, -84, 64, 48], anim: 'forward', lunge: 300 },
+];
 const COMMON = {
-  jab:     { damage: 4,  knockback: 210, angle: 30, startup: 0.07, active: 0.09, recovery: 0.16, box: [26, -78, 52, 40], anim: 'jab' },
-  forward: { damage: 9,  knockback: 370, angle: 38, startup: 0.14, active: 0.11, recovery: 0.30, box: [24, -84, 66, 48], anim: 'forward' },
+  forward: { damage: 9,  knockback: 370, angle: 38, startup: 0.14, active: 0.11, recovery: 0.30, box: [24, -84, 66, 48], anim: 'forward', lunge: 340 },
   up:      { damage: 8,  knockback: 350, angle: 78, startup: 0.11, active: 0.12, recovery: 0.28, box: [-30, -150, 60, 66], anim: 'up' },
-  down:    { damage: 7,  knockback: 330, angle: 55, startup: 0.12, active: 0.11, recovery: 0.28, box: [18, -34, 62, 34], anim: 'down' },
-  air:     { damage: 6,  knockback: 300, angle: 35, startup: 0.09, active: 0.12, recovery: 0.24, box: [22, -80, 58, 46], anim: 'forward' },
+  down:    { damage: 7,  knockback: 330, angle: 55, startup: 0.12, active: 0.11, recovery: 0.28, box: [18, -34, 62, 34], anim: 'down', lunge: 150 },
+  air:     { damage: 6,  knockback: 300, angle: 35, startup: 0.09, active: 0.12, recovery: 0.24, box: [22, -80, 58, 46], anim: 'forward', lunge: 270 },
   airUp:   { damage: 7,  knockback: 330, angle: 80, startup: 0.10, active: 0.12, recovery: 0.26, box: [-28, -148, 56, 62], anim: 'up' },
   airDown: { damage: 9,  knockback: 390, angle: -62, startup: 0.13, active: 0.12, recovery: 0.34, box: [-24, -40, 56, 52], anim: 'down' },
 };
+// Buffer d'entrées 0,12 s : une pression pendant la recovery, le hitstop
+// ou un hitstun court n'est plus perdue, elle part dès que possible.
+// La direction au moment de la pression est conservée.
+const BUFFER_TIME = 0.12;
+function captureBuffers(f, inp) {
+  for (const action of ['attack', 'special', 'dodge']) {
+    if (inp.pressed[action]) {
+      f.inputBuffer[action] = { t: BUFFER_TIME, axisX: inp.axisX, axisY: inp.axisY, seq: ++f.bufferSeq };
+      // Presser pendant un jab met le coup suivant en file, même si la
+      // recovery dure plus que le buffer général de 0,12 s.
+      if (action === 'attack' && f.attack?.key === 'jab'
+          && Math.abs(inp.axisX) <= 0.4 && Math.abs(inp.axisY) <= 0.5) f.comboQueued = true;
+    }
+  }
+  if (inp.pressed.jump) { f.jumpBuffer = BUFFER_TIME; f.jumpAxisY = inp.axisY; }
+}
+function bufferedInp(f, action, inp) {
+  const b = f.inputBuffer[action];
+  return { axisX: b.axisX, axisY: b.axisY, held: inp.held, pressed: {} };
+}
 function startCommonAttack(f, inp) {
-  let key;
+  f.comboQueued = false;
+  let key = null, a = null, comboStep = -1;
   if (!f.onGround) key = inp.axisY < -0.5 ? 'airUp' : inp.axisY > 0.5 ? 'airDown' : 'air';
   else if (inp.axisY < -0.5) key = 'up';
   else if (inp.axisY > 0.5) key = 'down';
   else if (Math.abs(inp.axisX) > 0.4) { key = 'forward'; f.facing = Math.sign(inp.axisX); }
-  else key = 'jab';
-  const a = COMMON[key];
-  f.attack = { kind: 'common', def: a, t: 0, hitDone: false };
+  if (key) {
+    a = COMMON[key];
+    f.nextComboStep = 0; f.comboWindow = 0;
+  } else {
+    // Jab neutre au sol : enchaîne le combo si on est dans la fenêtre.
+    comboStep = f.comboWindow > 0 ? f.nextComboStep : 0;
+    a = JABS[comboStep];
+    f.nextComboStep = comboStep < 2 ? comboStep + 1 : 0;
+    f.comboWindow = a.startup + a.active + a.recovery + 0.24;
+  }
+  f.attack = { kind: 'common', def: a, key: key || 'jab', comboStep, t: 0, hitDone: false };
   f.state = 'attack'; f.stateTime = 0; f.attackAnim = a.anim;
-  f.cooldowns.attack = a.startup + a.active + a.recovery;
+  f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0;
+  f.cooldowns.attack = a.startup + a.active + a.recovery + (comboStep === 2 ? 0.12 : 0);
+  if (a.lunge) f.vx = f.facing * Math.max(f.vx * f.facing, a.lunge);
+  sound.play(a.damage >= 8 || comboStep === 2 ? 'swingHeavy' : 'swing');
+  return true;
 }
 function specialDirection(f, inp) {
   if (inp.axisY < -0.5) return 'up';
@@ -3318,17 +3690,22 @@ function startSpecial(f, inp) {
   const dirKey = specialDirection(f, inp);
   const def = ELEMENTS[f.element].specials[dirKey];
   if (dirKey === 'up') {
-    if (!f.onGround && f.recoveryLeft <= 0) return;
+    if (!f.onGround && f.recoveryLeft <= 0) return false;
     f.recoveryLeft = 0;
   }
-  if (def.groundOnly && !f.onGround) return;
+  if (def.groundOnly && !f.onGround) return false;
   f.cooldowns.special = def.cooldown;
+  f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
   f.attack = { kind: 'special', def, dirKey, t: 0, spawned: false, hitDone: false };
   f.state = 'special'; f.stateTime = 0;
   f.attackAnim = dirKey === 'up' ? 'up' : dirKey === 'down' ? 'down' : 'forward';
-  sound.play(ELEMENT_SOUND[f.element] || 'projectile');
+  f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0;
+  // Startup long : on entend la charge ; sinon le geste part tout de suite.
+  sound.play((def.startup ?? 0.1) >= 0.17 ? 'charge' : 'swingHeavy');
+  return true;
 }
 function spawnSpecial(f, def, dirKey) {
+  sound.play(ELEMENT_SOUND[f.element] || 'projectile');
   const foe = game.fighters[1 - f.playerIndex];
   const base = { owner: f.playerIndex, element: f.element, color: f.color, color2: f.color2, glow: f.glow, def, hitDone: false, age: 0 };
   switch (def.kind) {
@@ -3453,10 +3830,26 @@ function updateFighter(f, inp, dt) {
     f.respawn -= dt;
     if (f.respawn <= 0 && f.stocks > 0) {
       f.dead = false; f.x = 0; f.y = -340; f.vx = 0; f.vy = 0; f.percent = 0;
+      f.burn = 0; f.burnDps = 0; f.slow = 0; f.frozen = 0; f.stun = 0; f.hitstun = 0;
+      f.attack = null; f.attackAnim = null; f.comboStep = 0; f.inputBuffer = {};
       f.invuln = 2; f.shieldHp = 60; f.state = 'fall'; updateHud();
     }
     return;
   }
+  // Décroissance du buffer, de la fenêtre de combo et du signal d'atterrissage.
+  for (const action of Object.keys(f.inputBuffer)) {
+    f.inputBuffer[action].t -= dt;
+    if (f.inputBuffer[action].t <= 0) delete f.inputBuffer[action];
+  }
+  if (f.comboWindow > 0) {
+    f.comboWindow -= dt;
+    if (f.comboWindow <= 0 && !f.attack) f.nextComboStep = 0;
+  }
+  if (f.landingTime > 0) {
+    f.landingTime = Math.max(0, f.landingTime - dt);
+    f.landing = f.landingStrength * (f.landingTime / 0.18);
+  } else f.landing = 0;
+  captureBuffers(f, inp);
   const busy = f.hitstun > 0 || f.stun > 0 || f.frozen > 0 || f.shieldStun > 0;
   const slowMul = f.slow > 0 ? f.slowFactor : 1;
 
@@ -3465,6 +3858,22 @@ function updateFighter(f, inp, dt) {
     const at = f.attack; at.t += dt;
     const def = at.def;
     const startup = def.startup ?? 0.1, active = def.active ?? def.duration ?? 0.12;
+    const total = startup + active + (def.recovery ?? 0.25);
+    f.attackProgress = clamp(at.t / total, 0, 1);
+    f.attackPhase = at.t < startup ? 'startup' : at.t <= startup + active ? 'active' : 'recovery';
+    f.charge = at.kind === 'special' && at.t < startup ? clamp(at.t / startup, 0, 1) : 0;
+    // Le lunge est tenu pendant startup+active : le pas en avant ne s'écrase pas.
+    // Sur le jab, frein de contact : on reste face à l'adversaire au lieu de
+    // le traverser entre deux coups du combo.
+    if (def.lunge && at.t <= startup + active) {
+      let lungeSpeed = def.lunge * (at.t < startup ? 0.75 : 1);
+      if (at.key === 'jab') {
+        const gap = (foe.x - f.x) * f.facing;
+        if (gap > -12 && gap < 58) lungeSpeed = Math.min(lungeSpeed, Math.max(0, (gap - 36) * 9));
+      }
+      f.vx = f.facing * Math.max(f.vx * f.facing, lungeSpeed);
+      if (at.key === 'jab' && lungeSpeed < def.lunge * 0.5) f.vx = f.facing * lungeSpeed;
+    }
     if (at.kind === 'special' && !at.spawned && at.t >= startup) { at.spawned = true; spawnSpecial(f, def, at.dirKey); }
     const inActive = at.t >= startup && at.t <= startup + active;
     if (inActive && !at.hitDone) {
@@ -3479,7 +3888,10 @@ function updateFighter(f, inp, dt) {
         if (applyHit(f, foe, { damage: def.damage, knockback: def.knockback, angle: def.angle, dir: f.facing, burn: def.burn, slow: def.slow, stun: def.stun })) at.hitDone = true;
       }
     }
-    if (at.t >= startup + active + (def.recovery ?? 0.25)) { f.attack = null; f.attackAnim = null; }
+    if (at.t >= total) {
+      f.attack = null; f.attackAnim = null;
+      f.attackProgress = 0; f.attackPhase = null; f.charge = 0;
+    }
   }
 
   // Esquive
@@ -3490,29 +3902,48 @@ function updateFighter(f, inp, dt) {
   const canAct = !busy && !f.attack && f.dodgeTime === 0;
   f.shielding = false;
   if (canAct) {
-    if (inp.pressed.ult) startUlt(f);
-    else if (inp.pressed.special && f.cooldowns.special <= 0) {
-      f._tpX = inp.axisX; f._tpY = inp.axisY === 0 && inp.axisX === 0 ? -1 : inp.axisY;
-      startSpecial(f, inp);
-    } else if (inp.pressed.attack && f.cooldowns.attack <= 0) startCommonAttack(f, inp);
-    else if (inp.pressed.dodge && f.dodgeCooldown <= 0 && (f.onGround || f.airDodgeLeft > 0)) {
-      f.dodgeTime = 0.0001; f.dodgeCooldown = 0.75;
-      if (!f.onGround) f.airDodgeLeft--;
-      const dir = Math.abs(inp.axisX) > 0.3 ? Math.sign(inp.axisX) : f.facing;
-      f.vx = dir * 560; if (!f.onGround) f.vy = Math.min(f.vy, 60);
-      f.state = 'dodge'; f.stateTime = 0; sound.play('dodge');
-    } else if (inp.held.shield && f.onGround && f.shieldHp > 0) {
+    // Action bufferisée la plus récente d'abord ; si son cooldown court encore,
+    // elle reste en buffer jusqu'à expiration (0,12 s) au lieu d'être perdue.
+    const queued = ['attack', 'special', 'dodge']
+      .filter(a => f.inputBuffer[a])
+      .sort((a, b) => f.inputBuffer[b].seq - f.inputBuffer[a].seq);
+    let acted = false;
+    if (inp.pressed.ult) { startUlt(f); acted = true; }
+    else if (f.comboQueued && f.comboWindow > 0 && f.cooldowns.attack <= 0) {
+      startCommonAttack(f, { axisX: 0, axisY: 0, held: inp.held, pressed: {} });
+      delete f.inputBuffer.attack;
+      acted = true;
+    }
+    for (const action of acted ? [] : queued) {
+      const binp = bufferedInp(f, action, inp);
+      if (action === 'special' && f.cooldowns.special <= 0) {
+        f._tpX = binp.axisX; f._tpY = binp.axisY === 0 && binp.axisX === 0 ? -1 : binp.axisY;
+        if (startSpecial(f, binp)) { delete f.inputBuffer.special; acted = true; }
+      } else if (action === 'attack' && f.cooldowns.attack <= 0) {
+        startCommonAttack(f, binp);
+        delete f.inputBuffer.attack; acted = true;
+      } else if (action === 'dodge' && f.dodgeCooldown <= 0 && (f.onGround || f.airDodgeLeft > 0)) {
+        delete f.inputBuffer.dodge;
+        f.dodgeTime = 0.0001; f.dodgeCooldown = 0.75;
+        f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
+        if (!f.onGround) f.airDodgeLeft--;
+        const dir = Math.abs(binp.axisX) > 0.3 ? Math.sign(binp.axisX) : f.facing;
+        f.vx = dir * 560; if (!f.onGround) f.vy = Math.min(f.vy, 60);
+        f.state = 'dodge'; f.stateTime = 0; sound.play('dodge');
+        acted = true;
+      }
+      if (acted) break;
+    }
+    if (!acted && inp.held.shield && f.onGround && f.shieldHp > 0) {
       f.shielding = true; f.state = 'shield';
       f.shieldHp -= 11 * dt; f.shieldRegenDelay = 1;
       if (f.shieldHp <= 0) { f.shieldHp = 0; f.shielding = false; f.stun = 2.2; announce('BOUCLIER BRISÉ', 650); }
     }
   }
-  if (inp.pressed.jump) f.jumpBuffer = 0.1;
   if (canAct && !f.shielding && f.jumpBuffer > 0) {
     if (f.onGround || f.coyote > 0) {
-      if (inp.axisY > 0.6 && !PLATFORMS[0]) { /* jamais */ }
       const onMain = Math.abs(f.y) < 2 && Math.abs(f.x) <= 420;
-      if (inp.axisY > 0.6 && !onMain && f.onGround) { f.dropThrough = 0.22; f.onGround = false; f.y += 4; }
+      if (f.jumpAxisY > 0.6 && !onMain && f.onGround) { f.dropThrough = 0.22; f.onGround = false; f.y += 4; }
       else { f.vy = -el.physics.jumpVel; f.onGround = false; f.coyote = 0; sound.play('jump'); }
       f.jumpBuffer = 0;
     } else if (f.jumpsLeft > 0) {
@@ -3547,13 +3978,32 @@ function updateFighter(f, inp, dt) {
     f.vy = Math.min(f.vy, MAX_FALL * (fastFall ? 1.35 : 1));
   }
   const steps = Math.max(1, Math.ceil(Math.hypot(f.vx, f.vy) * dt / 26));
+  let landedSpeed = 0;
   for (let i = 0; i < steps; i++) {
     f.x += f.vx * dt / steps;
     f.y += f.vy * dt / steps;
     if (f.vy >= 0) {
       const p = platformUnder(f, prevY + (f.y - prevY) * i / steps);
-      if (p && f.y >= p.y - 1) { f.y = p.y; f.vy = 0; f.onGround = true; break; }
+      if (p && f.y >= p.y - 1) {
+        if (!wasGround) landedSpeed = f.vy;
+        f.y = p.y; f.vy = 0; f.onGround = true; break;
+      }
     }
+  }
+  if (landedSpeed > 120) {
+    // Signal d'écrasement pour le rendu, proportionnel à la chute, ~0,18 s.
+    f.landingStrength = clamp((landedSpeed - 180) / 620, 0.12, 1);
+    f.landingTime = 0.18;
+    f.landing = f.landingStrength;
+    const dust = Math.round(4 + f.landingStrength * 14);
+    for (const side of [-1, 1]) {
+      particles.spawn(f.x + side * 12, f.y - 3, {
+        count: Math.ceil(dust / 2), color: '#a8b6cc', shape: 'smoke',
+        angle: side > 0 ? -0.25 : Math.PI + 0.25, spread: 0.55,
+        speed: 90 + f.landingStrength * 190, life: 0.45, size: 6, gravity: -60, drag: 2.4,
+      });
+    }
+    if (landedSpeed > 520) sound.play('land');
   }
   if (f.onGround) {
     const supported = PLATFORMS.some(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8 && !(f.dropThrough > 0 && !p.main));
@@ -3562,6 +4012,24 @@ function updateFighter(f, inp, dt) {
   }
   if (wasGround && !f.onGround && f.vy >= 0) f.coyote = Math.max(f.coyote, 0.1);
 
+  // Poussière de course et traînée d'éjection.
+  f._dustTimer = (f._dustTimer || 0) - dt;
+  if (f.onGround && Math.abs(f.vx) > 235 && f._dustTimer <= 0) {
+    f._dustTimer = 0.09;
+    particles.spawn(f.x - Math.sign(f.vx) * 14, f.y - 3, {
+      count: 2, color: '#8fa3bf', shape: 'smoke',
+      angle: Math.sign(f.vx) > 0 ? Math.PI + 0.35 : -0.35, spread: 0.5,
+      speed: 70 + Math.abs(f.vx) * 0.22, life: 0.4, size: 5, gravity: -50, drag: 2.2,
+    });
+  }
+  const speed = Math.hypot(f.vx, f.vy);
+  if (!f.onGround && f.hitstun > 0 && speed > 600) {
+    particles.spawn(f.x, f.y - 48, {
+      count: speed > 950 ? 3 : 2, color: f.color, color2: f.color2, shape: 'spark',
+      angle: Math.atan2(-f.vy, -f.vx), spread: 0.35,
+      speed: 90, life: 0.34, size: 4, drag: 0.6,
+    });
+  }
   // État d'animation
   if (!f.attack && f.dodgeTime === 0 && !f.shielding) {
     if (f.frozen > 0 || f.stun > 0) f.state = 'hurt';
@@ -3579,6 +4047,8 @@ function updateFighter(f, inp, dt) {
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
     announce('K.O. !', 800);
     f.dead = true; f.respawn = 1.1; f.attack = null;
+    f.attackProgress = 0; f.attackPhase = null; f.charge = 0;
+    f.inputBuffer = {}; f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
     updateHud();
     if (f.stocks <= 0) endMatch(foe.playerIndex, 'élimination');
   }
@@ -3790,7 +4260,12 @@ function frame(now) {
     drawFight(); particles.update(dt);
     return;
   }
-  if (game.hitstop > 0) { game.hitstop--; drawFight(); return; }
+  if (game.hitstop > 0) {
+    game.hitstop--;
+    // Les pressions pendant le gel d'impact entrent dans le buffer.
+    game.fighters.forEach((f, i) => { if (!f.dead) captureBuffers(f, input.players[i]); });
+    drawFight(); return;
+  }
   const timeScale = game.slowmo > 0 ? 0.35 : 1;
   if (game.slowmo > 0) game.slowmo -= dt;
   acc += dt * timeScale;
