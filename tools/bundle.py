@@ -11,7 +11,8 @@ render = module('render.js')
 render = re.sub(r"\bBLAST\b", "BLAST_R", render)
 render = re.sub(r"\bclamp\b", "clampR", render)
 inp = re.sub(r"\bclamp\b", "clampI", module('input.js'))
-js = "\n".join([module('elements.js'), inp, render,
+js = "\n".join([module('elements.js'), inp, module('interactions.js'),
+                module('journal.js'), module('perf.js'), render,
                 module('audio.js'), module('game.js')])
 html = (root / 'index.html').read_text()
 css = (root / 'styles.css').read_text()
