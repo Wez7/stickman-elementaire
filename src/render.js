@@ -886,7 +886,7 @@ function computePose(f, time) {
       break;
     }
   }
-  return pose;
+  return applyElementPosture(pose, f, time);
 }
 
 function drawLimb(ctx, pts, coreColor, width) {
@@ -909,6 +909,586 @@ function drawLimb(ctx, pts, coreColor, width) {
 
 function seedPhase(f) { return f && f.playerIndex === 1 ? 1.7 : 0; }
 
+// ---------------------------------------------------------------------------
+// Animations v2 : transitions, silhouettes, statuts, bandeau, ombre, KO
+// ---------------------------------------------------------------------------
+
+// Cache de rendu par combattant (blend de poses + physique du bandeau).
+// WeakMap : aucun état de gameplay n'est touché, rien à nettoyer.
+const renderCache = new WeakMap();
+function cacheOf(f) {
+  let c = renderCache.get(f);
+  if (!c) {
+    c = {
+      state: null, fromPose: null, blendStart: 0, blendDur: 0.08,
+      lastPose: null, lastTime: null, tails: null,
+      prevVx: 0, prevVy: 0,
+    };
+    renderCache.set(f, c);
+  }
+  return c;
+}
+
+const lerpPt = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
+const lerpLimb = (a, b, k) => a.map((p, i) => lerpPt(p, b[i], k));
+// Mélange deux poses. Swoosh et orbe viennent toujours de la pose cible :
+// la frappe n'est jamais retardée par la transition du corps.
+function blendPose(a, b, k) {
+  if (!a || k >= 1) return b;
+  return {
+    bob: lerp(a.bob, b.bob, k),
+    roll: lerp(a.roll, b.roll, k),
+    squashX: lerp(a.squashX, b.squashX, k),
+    squashY: lerp(a.squashY, b.squashY, k),
+    lean: lerp(a.lean, b.lean, k),
+    hip: lerpPt(a.hip, b.hip, k),
+    chest: lerpPt(a.chest, b.chest, k),
+    head: lerpPt(a.head, b.head, k),
+    armF: lerpLimb(a.armF, b.armF, k),
+    armB: lerpLimb(a.armB, b.armB, k),
+    legF: lerpLimb(a.legF, b.legF, k),
+    legB: lerpLimb(a.legB, b.legB, k),
+    swoosh: b.swoosh,
+    orb: b.orb,
+    aura: lerp(a.aura, b.aura, k),
+  };
+}
+
+// Posture signature par élément : lisible même en miroir et sans la couleur.
+function applyElementPosture(pose, f, time) {
+  switch (f.element) {
+    case 'feu': // penché en avant, agressif
+      pose.lean += 0.035; pose.chest[0] += 2; pose.head[0] += 2;
+      break;
+    case 'eau': // souple, ondulation lente
+      pose.bob += Math.sin(time * 2.6 + seedPhase(f)) * 1.1;
+      pose.lean -= 0.012;
+      break;
+    case 'terre': // massif, bas sur les appuis
+      pose.squashX *= 1.055; pose.hip[1] += 2.5; pose.chest[1] += 1.5;
+      break;
+    case 'air': // léger, presque en lévitation
+      pose.squashX *= 0.95; pose.bob -= 1.6; pose.lean += 0.018;
+      break;
+    case 'foudre': // tendu, prêt à partir
+      pose.lean += 0.022; pose.head[0] += 1.5;
+      break;
+    case 'glace': // droit, haut, impassible
+      pose.lean -= 0.02; pose.head[1] -= 1.5; pose.chest[1] -= 1;
+      break;
+    default:
+      break;
+  }
+  return pose;
+}
+
+// Accessoire dorsal (derrière le corps) : aile d'air, nageoire d'eau,
+// crête de flammes, pics de glace, éclair, roche.
+function drawElementBack(ctx, element, chest, facing, cols, t) {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  const bx = chest[0] - facing * 5;
+  const by = chest[1] + 2;
+  if (element === 'air') {
+    ctx.fillStyle = rgba(cols.color2, 0.55);
+    for (let i = 0; i < 3; i++) {
+      const flap = Math.sin(t * 7 + i * 0.9) * 4;
+      ctx.beginPath();
+      ctx.moveTo(bx, by + i * 5);
+      ctx.quadraticCurveTo(bx - facing * (20 + i * 3), by - 12 + i * 8 + flap,
+        bx - facing * (34 - i * 5), by + 2 + i * 10 + flap);
+      ctx.quadraticCurveTo(bx - facing * 14, by + 8 + i * 6, bx, by + 7 + i * 5);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (element === 'eau') {
+    ctx.fillStyle = rgba(cols.color, 0.6);
+    ctx.beginPath();
+    ctx.moveTo(bx, by - 16);
+    ctx.quadraticCurveTo(bx - facing * 22, by - 6 + Math.sin(t * 5) * 3, bx - facing * 20, by + 14);
+    ctx.quadraticCurveTo(bx - facing * 8, by + 8, bx, by + 18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = rgba(cols.color2, 0.7);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx - facing * 4, by - 10);
+    ctx.quadraticCurveTo(bx - facing * 16, by, bx - facing * 13, by + 12);
+    ctx.stroke();
+  } else if (element === 'terre') {
+    ctx.fillStyle = mix(cols.color, '#241a10', 0.3);
+    ctx.strokeStyle = rgba(cols.color2, 0.8);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(bx + facing * 4, by - 14);
+    ctx.lineTo(bx - facing * 12, by - 20);
+    ctx.lineTo(bx - facing * 17, by - 2);
+    ctx.lineTo(bx - facing * 10, by + 16);
+    ctx.lineTo(bx + facing * 5, by + 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Crête de tête par élément (devant le disque de tête, sous le bandeau).
+function drawElementCrest(ctx, element, head, facing, cols, t) {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  const hx = head[0];
+  const hy = head[1] - 9;
+  if (element === 'feu') {
+    for (let i = -1; i <= 1; i++) {
+      const sway = Math.sin(t * 11 + i * 2.1) * 2.4;
+      const h = 17 - Math.abs(i) * 4.5;
+      ctx.fillStyle = rgba(i === 0 ? cols.color2 : cols.color, 0.92);
+      ctx.beginPath();
+      ctx.moveTo(hx + i * 6 - 4.4, hy + 2);
+      ctx.quadraticCurveTo(hx + i * 6 + sway - facing * 2, hy - h * 0.6,
+        hx + i * 6 + sway - facing * 5, hy - h);
+      ctx.quadraticCurveTo(hx + i * 6 + 4.4, hy - h * 0.35, hx + i * 6 + 4.4, hy + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (element === 'glace') {
+    ctx.fillStyle = rgba(cols.color, 0.9);
+    ctx.strokeStyle = rgba(cols.color2, 0.95);
+    ctx.lineWidth = 1.6;
+    for (const [dx, h, tilt] of [[-7, 13, -0.35], [0, 19, 0], [7, 14, 0.35]]) {
+      ctx.beginPath();
+      ctx.moveTo(hx + dx - 3.6, hy + 2);
+      ctx.lineTo(hx + dx + tilt * h, hy - h);
+      ctx.lineTo(hx + dx + 3.6, hy + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (element === 'foudre') {
+    ctx.fillStyle = cols.color;
+    ctx.strokeStyle = cols.color2;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(hx + facing * 3, hy - 21);
+    ctx.lineTo(hx - facing * 6, hy - 7);
+    ctx.lineTo(hx - facing * 1, hy - 7);
+    ctx.lineTo(hx - facing * 5, hy + 3);
+    ctx.lineTo(hx + facing * 7, hy - 10);
+    ctx.lineTo(hx + facing * 2, hy - 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (element === 'air') {
+    ctx.strokeStyle = rgba(cols.color2, 0.95);
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 2; i++) {
+      const sway = Math.sin(t * 6 + i * 1.7) * 2.6;
+      ctx.beginPath();
+      ctx.moveTo(hx - facing * 2, hy + 1);
+      ctx.quadraticCurveTo(hx - facing * (9 + i * 4), hy - 9 - i * 3 + sway,
+        hx - facing * (17 + i * 6), hy - 5 - i * 6 + sway);
+      ctx.stroke();
+    }
+  } else if (element === 'eau') {
+    const bobY = Math.sin(t * 4.4) * 1.8;
+    ctx.fillStyle = rgba(cols.color2, 0.92);
+    ctx.beginPath();
+    ctx.moveTo(hx, hy - 17 + bobY);
+    ctx.quadraticCurveTo(hx + 6.4, hy - 7 + bobY, hx + 5.4, hy - 2 + bobY);
+    ctx.quadraticCurveTo(hx + 4.4, hy + 3.4 + bobY, hx, hy + 3.4 + bobY);
+    ctx.quadraticCurveTo(hx - 4.4, hy + 3.4 + bobY, hx - 5.4, hy - 2 + bobY);
+    ctx.quadraticCurveTo(hx - 6.4, hy - 7 + bobY, hx, hy - 17 + bobY);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(hx - 1.8, hy - 4 + bobY, 1.7, 0, TAU);
+    ctx.fill();
+  } else if (element === 'terre') {
+    ctx.fillStyle = mix(cols.color, '#241a10', 0.22);
+    ctx.strokeStyle = rgba(cols.color2, 0.85);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(hx - 10, hy + 3);
+    ctx.lineTo(hx - 7, hy - 6);
+    ctx.lineTo(hx - 1, hy - 9.5);
+    ctx.lineTo(hx + 6, hy - 7);
+    ctx.lineTo(hx + 10, hy + 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Épaulières de terre (seul élément à porter une armure visible).
+function drawElementShoulders(ctx, element, chest, facing, cols) {
+  if (element !== 'terre') return;
+  ctx.save();
+  ctx.fillStyle = mix(cols.color, '#241a10', 0.25);
+  ctx.strokeStyle = rgba(cols.color2, 0.9);
+  ctx.lineWidth = 1.8;
+  for (const s of [1, -1]) {
+    const cx = chest[0] + facing * s * 8;
+    const cy = chest[1] - 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, cy + 5);
+    ctx.lineTo(cx - 5, cy - 5);
+    ctx.lineTo(cx + 3, cy - 8);
+    ctx.lineTo(cx + 9, cy - 1);
+    ctx.lineTo(cx + 6, cy + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Forme de traînée d'éjection par élément, au point (gx, gy).
+function drawTrailShape(ctx, element, gx, gy, ux, uy, size, cols, alpha, t, i) {
+  ctx.save();
+  ctx.translate(gx, gy);
+  ctx.rotate(Math.atan2(uy, ux));
+  if (element === 'feu') {
+    ctx.fillStyle = rgba(cols.color, alpha);
+    ctx.beginPath();
+    ctx.moveTo(size * 1.1, 0);
+    ctx.quadraticCurveTo(-size * 0.4, -size * 0.85, -size * 1.7, Math.sin(t * 17 + i * 2.3) * size * 0.3);
+    ctx.quadraticCurveTo(-size * 0.4, size * 0.85, size * 1.1, 0);
+    ctx.fill();
+  } else if (element === 'eau') {
+    ctx.strokeStyle = rgba(cols.color2, alpha + 0.15);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.72, 0, TAU);
+    ctx.stroke();
+    ctx.fillStyle = rgba(cols.color, alpha * 0.6);
+    ctx.beginPath();
+    ctx.arc(size * 0.2, -size * 0.2, size * 0.2, 0, TAU);
+    ctx.fill();
+  } else if (element === 'terre') {
+    ctx.rotate(i * 0.7 + t * 3);
+    ctx.fillStyle = rgba(cols.color, alpha + 0.1);
+    ctx.fillRect(-size * 0.62, -size * 0.62, size * 1.24, size * 1.24);
+  } else if (element === 'air') {
+    ctx.strokeStyle = rgba(cols.color2, alpha + 0.2);
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(-size * 0.3, 0, size * 1.05, -1.15, 1.15);
+    ctx.stroke();
+  } else if (element === 'foudre') {
+    ctx.strokeStyle = rgba(cols.color2, alpha + 0.25);
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-size * 1.5, size * 0.5);
+    ctx.lineTo(-size * 0.4, -size * 0.55);
+    ctx.lineTo(size * 0.25, size * 0.1);
+    ctx.lineTo(size * 1.5, -size * 0.5);
+    ctx.stroke();
+  } else if (element === 'glace') {
+    ctx.fillStyle = rgba(cols.color, alpha + 0.12);
+    ctx.beginPath();
+    ctx.moveTo(size * 1.25, 0);
+    ctx.lineTo(0, -size * 0.62);
+    ctx.lineTo(-size * 1.25, 0);
+    ctx.lineTo(0, size * 0.62);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Valeur de statut : nombre de secondes restantes ou booléen.
+function statusValue(f, ...keys) {
+  for (const k of keys) {
+    const v = f[k];
+    if (v === true) return 1;
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;
+  }
+  return 0;
+}
+
+// Traînée du ralenti : silhouettes bleutées en retard + gouttes qui tombent.
+function drawSlowTrail(ctx, f, hip, head, facing, t) {
+  const vx = num(f.vx, 0);
+  const dir = Math.abs(vx) > 30 ? Math.sign(vx) : facing;
+  ctx.save();
+  for (let i = 3; i >= 1; i--) {
+    const off = -dir * i * 13;
+    ctx.strokeStyle = `rgba(110,190,255,${0.30 - i * 0.07})`;
+    ctx.lineWidth = 6.5 - i * 1.1;
+    line(ctx, hip[0] + off, hip[1], head[0] + off, head[1]);
+    ctx.beginPath();
+    ctx.arc(head[0] + off, head[1], 11 - i * 1.4, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(160,220,255,0.85)';
+  for (let i = 0; i < 7; i++) {
+    const phase = (t * 0.9 + hash(i * 211)) % 1;
+    const dx = hip[0] + (hash(i * 223) - 0.5) * 46 - dir * phase * 16;
+    const dy = head[1] - 6 + phase * 82;
+    ctx.beginPath();
+    ctx.moveTo(dx, dy - 5);
+    ctx.quadraticCurveTo(dx + 3.2, dy + 2, dx, dy + 4.6);
+    ctx.quadraticCurveTo(dx - 3.2, dy + 2, dx, dy - 5);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Statuts sur le corps, dessinés après le personnage : brûlure, gel, étourdissement.
+function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
+  if (burn > 0) {
+    const k = clamp(burn / 1.6, 0.35, 1);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 8; i++) {
+      const fx = x + Math.sin(t * 13 + i * 2.4) * 16;
+      const fy = y - 6 - hash(i * 79) * 66;
+      const fh = (13 + 9 * Math.sin(t * 19 + i * 3.1)) * k;
+      ctx.fillStyle = rgba(i % 2 ? '#ffb347' : '#ff5a26', 0.78 * k);
+      ctx.beginPath();
+      ctx.moveTo(fx - 5.5, fy);
+      ctx.quadraticCurveTo(fx + Math.sin(t * 15 + i) * 3, fy - fh, fx + 5.5, fy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Braises qui montent.
+    ctx.fillStyle = 'rgba(255,180,90,0.9)';
+    for (let i = 0; i < 9; i++) {
+      const phase = (t * (0.8 + hash(i * 227) * 0.7) + hash(i * 229)) % 1;
+      const ex = x + (hash(i * 233) - 0.5) * 44 + Math.sin(t * 9 + i * 2.7) * 5;
+      const ey = y - 8 - phase * 104;
+      ctx.globalAlpha = (1 - phase) * k;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.6 + hash(i * 239) * 2.2, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (frozen > 0) {
+    ctx.save();
+    // Bloc de glace facetté autour du corps.
+    const pts = [
+      [x - 24, y + 2], [x - 29, y - 44], [x - 19, y - 92], [x - 6, y - 112],
+      [x + 10, y - 108], [x + 24, y - 84], [x + 29, y - 38], [x + 22, y + 2],
+    ];
+    const grad = ctx.createLinearGradient(x, y - 112, x, y);
+    grad.addColorStop(0, 'rgba(210,245,255,0.34)');
+    grad.addColorStop(0.6, 'rgba(140,220,255,0.20)');
+    grad.addColorStop(1, 'rgba(110,200,250,0.30)');
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = 'rgba(215,248,255,0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Facettes + fissures qui s'étendent avec le temps.
+    ctx.strokeStyle = 'rgba(235,253,255,0.6)';
+    ctx.lineWidth = 1.4;
+    line(ctx, x - 19, y - 92, x - 2, y - 52);
+    line(ctx, x - 2, y - 52, x - 14, y - 16);
+    line(ctx, x + 10, y - 108, x + 4, y - 60);
+    line(ctx, x + 4, y - 60, x + 17, y - 24);
+    line(ctx, x - 2, y - 52, x + 4, y - 60);
+    const crackK = clamp(1 - frozen / 1.2, 0.15, 1);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 1.6;
+    line(ctx, x - 8, y - 100, x - 8 + 20 * crackK, y - 100 + 34 * crackK);
+    line(ctx, x + 14, y - 78, x + 14 - 18 * crackK, y - 78 + 28 * crackK);
+    // Éclats de givre au sommet.
+    ctx.fillStyle = 'rgba(220,248,255,0.9)';
+    for (let i = 0; i < 5; i++) {
+      const sx = x - 16 + i * 8;
+      const sh = 7 + hash(i * 241) * 9;
+      ctx.beginPath();
+      ctx.moveTo(sx - 3.4, y - 104);
+      ctx.lineTo(sx, y - 104 - sh);
+      ctx.lineTo(sx + 3.4, y - 104);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (stun > 0) {
+    // Étoiles qui tournent autour de la tête.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 4; i++) {
+      const a = t * 4.6 + (i / 4) * TAU;
+      const sx = head[0] + Math.cos(a) * 21;
+      const sy = head[1] - 13 + Math.sin(a) * 6.5;
+      const s = 4.6 + Math.sin(t * 9 + i * 2.2) * 1.1;
+      ctx.fillStyle = 'rgba(255,236,160,0.95)';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - s);
+      ctx.lineTo(sx + s * 0.3, sy - s * 0.3);
+      ctx.lineTo(sx + s, sy);
+      ctx.lineTo(sx + s * 0.3, sy + s * 0.3);
+      ctx.lineTo(sx, sy + s);
+      ctx.lineTo(sx - s * 0.3, sy + s * 0.3);
+      ctx.lineTo(sx - s, sy);
+      ctx.lineTo(sx - s * 0.3, sy - s * 0.3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+// Plateforme la plus proche sous les pieds (pour l'ombre portée).
+function platformBelow(x, y) {
+  let best = null;
+  const consider = (left, right, top) => {
+    if (x < left - 6 || x > right + 6) return;
+    if (top < y - 4) return; // plateforme au-dessus des pieds : ignorée
+    if (!best || top < best.top) best = { top, height: Math.max(0, top - y) };
+  };
+  consider(MAIN.left, MAIN.right, MAIN.top);
+  for (const p of THIN_PLATFORMS) consider(p.x, p.x + p.w, p.y);
+  return best;
+}
+
+function drawDynamicShadow(ctx, x, y, alpha) {
+  const plat = platformBelow(x, y);
+  if (!plat) return;
+  const k = clamp(plat.height / 430, 0, 1);
+  const rx = lerp(31, 12, k);
+  const a = alpha * lerp(0.46, 0.07, k);
+  if (a < 0.015) return;
+  const sx = x + plat.height * 0.07; // lumière légèrement décalée
+  ctx.save();
+  for (const [scale, mul] of [[1.35, 0.45], [1, 0.75], [0.68, 1]]) {
+    ctx.fillStyle = `rgba(2,4,9,${a * mul})`;
+    ctx.beginPath();
+    ctx.ellipse(sx, plat.top + 6, rx * scale, rx * 0.24 * scale, 0, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Bandeau : deux pans simulés en verlet (gravité, vent relatif, inertie).
+const TAIL_SEG = 9.5;
+function resetTails(cache, head, facing) {
+  cache.tails = [-7, -1.5].map((dy) => {
+    const ax = head[0] - facing * 9;
+    const ay = head[1] + dy;
+    return [0, 1, 2, 3].map((i) => ({
+      x: ax - facing * i * TAIL_SEG * 0.92,
+      y: ay + i * 2.4,
+      px: ax - facing * i * TAIL_SEG * 0.92,
+      py: ay + i * 2.4,
+    }));
+  });
+}
+function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
+  const anchors = [-7, -1.5].map((dy) => [head[0] - facing * 9, head[1] + dy]);
+  if (!cache.tails) resetTails(cache, head, facing);
+  const anchorDist = Math.hypot(cache.tails[0][0].x - anchors[0][0], cache.tails[0][0].y - anchors[0][1]);
+  if (anchorDist > 150) resetTails(cache, head, facing); // téléportation / réapparition
+
+  const vx = num(f.vx, 0);
+  const vy = num(f.vy, 0);
+  if (dt > 0.0005) {
+    const h = clamp(dt, 0, 0.033);
+    const axFighter = clamp((vx - cache.prevVx) / h, -4200, 4200);
+    const ayFighter = clamp((vy - cache.prevVy) / h, -4200, 4200);
+    const steps = 2;
+    const sh = h / steps;
+    for (let s = 0; s < steps; s++) {
+      cache.tails.forEach((tail, ti) => {
+        tail[0].x = anchors[ti][0];
+        tail[0].y = anchors[ti][1];
+        tail[0].px = tail[0].x;
+        tail[0].py = tail[0].y;
+        for (let i = 1; i < tail.length; i++) {
+          const p = tail[i];
+          const velX = (p.x - p.px) * 0.86;
+          const velY = (p.y - p.py) * 0.86;
+          p.px = p.x;
+          p.py = p.y;
+          const accX = -axFighter * 0.42 - vx * 2.1 - facing * 55;
+          const accY = 1180 - ayFighter * 0.35 - vy * 0.55;
+          p.x += velX + accX * sh * sh;
+          p.y += velY + accY * sh * sh;
+        }
+        // Contraintes de longueur de segment.
+        for (let iter = 0; iter < 3; iter++) {
+          tail[0].x = anchors[ti][0];
+          tail[0].y = anchors[ti][1];
+          for (let i = 1; i < tail.length; i++) {
+            const a = tail[i - 1];
+            const b = tail[i];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            const d = Math.hypot(dx, dy) || 0.0001;
+            const diff = (d - TAIL_SEG) / d;
+            b.x -= dx * diff;
+            b.y -= dy * diff;
+          }
+        }
+      });
+    }
+  }
+  cache.prevVx = vx;
+  cache.prevVy = vy;
+
+  ctx.save();
+  ctx.strokeStyle = accent;
+  ctx.lineCap = 'round';
+  cache.tails.forEach((tail, ti) => {
+    ctx.lineWidth = ti === 0 ? 3.8 : 3.1;
+    ctx.beginPath();
+    ctx.moveTo(tail[0].x, tail[0].y);
+    for (let i = 1; i < tail.length - 1; i++) {
+      const mx = (tail[i].x + tail[i + 1].x) / 2;
+      const my = (tail[i].y + tail[i + 1].y) / 2;
+      ctx.quadraticCurveTo(tail[i].x, tail[i].y, mx, my);
+    }
+    const last = tail[tail.length - 1];
+    ctx.lineTo(last.x, last.y);
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+
+// Flash + anneau d'onde au KO.
+function drawKoFlash(ctx, center, stateTime, cols) {
+  const p = clamp(stateTime / 0.55, 0, 1);
+  if (p >= 1) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const flashA = (1 - p) * 0.85;
+  const grad = ctx.createRadialGradient(center[0], center[1], 2, center[0], center[1], 46 + p * 130);
+  grad.addColorStop(0, `rgba(255,255,255,${flashA})`);
+  grad.addColorStop(0.4, rgba(cols.color2, flashA * 0.7));
+  grad.addColorStop(1, rgba(cols.color, 0));
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(center[0], center[1], 46 + p * 130, 0, TAU);
+  ctx.fill();
+  for (const [rMul, w, aMul] of [[1, 6, 0.95], [0.68, 3.4, 0.7]]) {
+    ctx.strokeStyle = rgba(cols.color2, (1 - p) * aMul);
+    ctx.lineWidth = w * (1 - p) + 1;
+    ctx.beginPath();
+    ctx.ellipse(center[0], center[1], (24 + p * 168) * rMul, (24 + p * 168) * rMul * 0.72, 0, 0, TAU);
+    ctx.stroke();
+  }
+  // Éclats en croix.
+  ctx.strokeStyle = `rgba(255,255,255,${(1 - p) * 0.9})`;
+  ctx.lineWidth = 3.2 * (1 - p) + 0.8;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU + 0.39;
+    const r0 = 18 + p * 60;
+    const r1 = r0 + 44 * (1 - p * 0.5);
+    line(ctx,
+      center[0] + Math.cos(a) * r0, center[1] + Math.sin(a) * r0,
+      center[0] + Math.cos(a) * r1, center[1] + Math.sin(a) * r1);
+  }
+  ctx.restore();
+}
+
 export function drawStickman(ctx, f, time = 0) {
   if (!ctx || !f) return;
   const t = num(time, 0);
@@ -923,7 +1503,43 @@ export function drawStickman(ctx, f, time = 0) {
   const label = f.label || (isP2 ? 'J2' : 'J1');
   const percent = num(f.percent, 0);
 
-  const pose = computePose(f, t);
+  // Transition douce entre états (~0,08 s, 0,045 s vers une attaque pour
+  // ne pas retarder la frappe). Réactions immédiates sans blend : hurt,
+  // dead, dodge. Le temps qui recule (nouveau match) réinitialise le cache.
+  const cache = cacheOf(f);
+  const rawPose = computePose(f, t);
+  let dt = 0;
+  if (cache.lastTime !== null) dt = t - cache.lastTime;
+  if (dt < 0 || dt > 0.5) {
+    cache.state = null;
+    cache.fromPose = null;
+    cache.tails = null;
+    dt = 0;
+  }
+  const instant = (s) => s === 'hurt' || s === 'dead' || s === 'dodge';
+  if (cache.state !== state) {
+    if (cache.lastPose && !instant(state) && !instant(cache.state)) {
+      cache.fromPose = cache.lastPose;
+      cache.blendStart = t;
+      cache.blendDur = (state === 'attack' || state === 'special' || state === 'ult') ? 0.045 : 0.08;
+    } else {
+      cache.fromPose = null;
+    }
+    cache.state = state;
+  }
+  let pose = rawPose;
+  if (cache.fromPose) {
+    const k = clamp((t - cache.blendStart) / cache.blendDur, 0, 1);
+    pose = blendPose(cache.fromPose, rawPose, easeOutCubic(k));
+    if (k >= 1) cache.fromPose = null;
+  }
+  cache.lastPose = pose;
+  cache.lastTime = t;
+
+  const burn = statusValue(f, 'burn', 'burning');
+  const slow = statusValue(f, 'slow', 'slowed');
+  const frozen = statusValue(f, 'frozen');
+  const stun = statusValue(f, 'stun', 'shieldStun');
 
   // Transformation locale -> monde (miroir selon facing, roulade éventuelle).
   const toWorld = ([lx, ly]) => {
@@ -959,6 +1575,9 @@ export function drawStickman(ctx, f, time = 0) {
 
   const center = toWorld([0, -46]);
 
+  // Ombre portée dynamique sur la plateforme sous les pieds.
+  drawDynamicShadow(ctx, x, y, alpha);
+
   // Traînée de lancement : à haut % et forte vélocité, le corps laisse
   // des silhouettes élémentaires derrière lui, d'autant plus longues
   // que l'éjection est violente.
@@ -983,8 +1602,11 @@ export function drawStickman(ctx, f, time = 0) {
       ctx.stroke();
       ctx.fillStyle = rgba(cols.color2, ga * 0.8);
       ctx.beginPath();
-      ctx.arc(gx + uy * 34, gy - ux * 34, 8.5 - i * 0.7, 0, TAU);
+      ctx.arc(gx + uy * 34, gy - ux * 34, Math.max(1.6, 8.5 - i * 0.7), 0, TAU);
       ctx.fill();
+      // Forme signature de l'élément dans le sillage.
+      drawTrailShape(ctx, f.element, gx, gy, ux, uy,
+        Math.max(4, 13 - i * 1.3), cols, ga * 1.5, t, i);
     }
     // Lignes de vitesse.
     ctx.strokeStyle = rgba(cols.color2, 0.35 * trailK + 0.12);
@@ -1080,7 +1702,7 @@ export function drawStickman(ctx, f, time = 0) {
   let shieldR = 0;
   if (shielding) {
     let hp = num(f.shieldHp, 1);
-    if (hp > 1) hp /= 100;
+    if (hp > 1) hp /= 60; // shieldHp du moteur : 0..60
     hp = clamp(hp, 0.12, 1);
     shieldR = 34 + 24 * hp + Math.sin(t * 6) * 1.6;
     const grad = ctx.createRadialGradient(center[0], center[1], shieldR * 0.3, center[0], center[1], shieldR);
@@ -1136,12 +1758,15 @@ export function drawStickman(ctx, f, time = 0) {
   const flash = state === 'hurt' && stateTime < 0.09;
   const torsoColor = flash ? '#ffffff' : nearColor;
 
-  drawLimb(ctx, mapPts(pose.legB), farColor, 5.2);
-  drawLimb(ctx, mapPts(pose.armB), farColor, 4.8);
-
   const hip = toWorld(pose.hip);
   const chest = toWorld(pose.chest);
   const head = toWorld(pose.head);
+
+  if (slow > 0) drawSlowTrail(ctx, f, hip, head, facing, t);
+  drawElementBack(ctx, f.element, chest, facing, cols, t);
+
+  drawLimb(ctx, mapPts(pose.legB), farColor, 5.2);
+  drawLimb(ctx, mapPts(pose.armB), farColor, 4.8);
   ctx.shadowColor = cols.glow;
   ctx.shadowBlur = 11;
   drawLimb(ctx, [hip, [(hip[0] + chest[0]) / 2 + 2 * facing, (hip[1] + chest[1]) / 2], chest], torsoColor, 6.4);
@@ -1160,6 +1785,7 @@ export function drawStickman(ctx, f, time = 0) {
   ctx.fill();
   ctx.globalCompositeOperation = 'source-over';
 
+  drawElementShoulders(ctx, f.element, chest, facing, cols);
   drawLimb(ctx, mapPts(pose.legF), nearColor, 5.6);
   drawLimb(ctx, mapPts(pose.armF), nearColor, 5.2);
 
@@ -1176,29 +1802,20 @@ export function drawStickman(ctx, f, time = 0) {
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Bandeau aux couleurs du joueur + pans qui flottent en arrière.
+  // Crête élémentaire, puis bandeau joueur : anneau + pans en verlet
+  // (inertie selon vitesse et accélération du combattant).
+  drawElementCrest(ctx, f.element, head, facing, cols, t);
   ctx.strokeStyle = accent;
   ctx.lineWidth = 4.4;
   ctx.beginPath();
   ctx.arc(head[0], head[1], headR - 0.5, Math.PI * 1.08, Math.PI * 1.92);
   ctx.stroke();
-  const tailWave = Math.sin(t * 9 + x * 0.04) * 3;
-  const tailLen = 15 + clamp(Math.abs(num(f.vx, 0)) / 26, 0, 15);
-  ctx.lineWidth = 3.4;
-  for (const dy of [-3, 2]) {
-    ctx.beginPath();
-    ctx.moveTo(head[0] - facing * (headR - 2), head[1] + dy - 4);
-    ctx.quadraticCurveTo(
-      head[0] - facing * (headR + tailLen * 0.6), head[1] + dy - 1 + tailWave,
-      head[0] - facing * (headR + tailLen), head[1] + dy + 5 - tailWave,
-    );
-    ctx.stroke();
-  }
+  updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt);
 
   // Œil : fente lumineuse vers l'avant ; croix si mort/sonné.
   const eyeX = head[0] + facing * 4.6;
   const eyeY = head[1] + 0.5;
-  if (state === 'dead' || state === 'hurt') {
+  if (state === 'dead' || state === 'hurt' || stun > 0) {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2.2;
     line(ctx, eyeX - 3, eyeY - 3, eyeX + 3, eyeY + 3);
@@ -1221,7 +1838,9 @@ export function drawStickman(ctx, f, time = 0) {
     const c = toWorld([sw.x, sw.y]);
     const a0 = facing > 0 ? sw.a0 : Math.PI - sw.a0;
     const a1 = facing > 0 ? sw.a1 : Math.PI - sw.a1;
-    const anti = facing < 0;
+    // Sens de balayage : les coups haut/bas ont a1 < a0 ; sans ce calcul,
+    // l'arc faisait presque un tour complet au lieu du croissant voulu.
+    const anti = (sw.a1 < sw.a0) !== (facing < 0);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     // Corps du croissant : secteur annulaire dégradé.
@@ -1302,39 +1921,33 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  // Statuts optionnels si le moteur les fournit.
-  if (f.frozen) {
-    ctx.fillStyle = 'rgba(150,225,255,0.20)';
-    ctx.strokeStyle = 'rgba(200,245,255,0.8)';
-    ctx.lineWidth = 2.4;
-    rr(ctx, x - 27, y - 104, 54, 106, 9);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(230,252,255,0.55)';
-    ctx.lineWidth = 1.3;
-    line(ctx, x - 18, y - 96, x - 4, y - 62);
-    line(ctx, x - 4, y - 62, x - 16, y - 30);
-    line(ctx, x + 16, y - 100, x + 6, y - 58);
-    line(ctx, x + 6, y - 58, x + 18, y - 22);
-  }
-  if (f.burning) {
+  // Statuts sur le corps (burn/slow/frozen/stun du moteur, booléens acceptés).
+  drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun);
+
+  // KO : flash + anneau d'onde + éclats.
+  if (state === 'dead') drawKoFlash(ctx, center, stateTime, cols);
+
+  // Éjection à haut % : anneau de focus qui se resserre sur le combattant
+  // (zoom visuel sans toucher à la caméra du moteur).
+  if (state !== 'dead' && percent >= 110 && speedNow > 650) {
+    const focusK = clamp((percent - 110) / 90, 0, 1) * clamp(speedNow / 1150, 0, 1);
+    ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 6; i++) {
-      const fx = x + Math.sin(t * 13 + i * 2.4) * 15;
-      const fy = y - 8 - hash(i * 79) * 62;
-      const fh = 13 + 9 * Math.sin(t * 19 + i * 3.1);
-      ctx.fillStyle = rgba(i % 2 ? '#ffb347' : '#ff5a26', 0.75);
-      ctx.beginPath();
-      ctx.moveTo(fx - 5, fy);
-      ctx.quadraticCurveTo(fx, fy - fh, fx + 5, fy);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = rgba(cols.color2, 0.28 + 0.5 * focusK);
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([16, 11]);
+    ctx.lineDashOffset = -t * 90;
+    ctx.beginPath();
+    ctx.ellipse(center[0], center[1], 66 - focusK * 16, 78 - focusK * 18, 0, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 
   // Marqueur joueur au-dessus de la tête : triangle J1, losange J2 + libellé.
+  // Toujours opaque, même pendant le clignotement d'invulnérabilité.
   if (state !== 'dead') {
+    ctx.globalAlpha = 1;
     const my = y - 122 + Math.sin(t * 3.2 + (isP2 ? 1.6 : 0)) * 2.4;
     ctx.fillStyle = accent;
     ctx.strokeStyle = 'rgba(5,7,12,0.9)';
@@ -1738,7 +2351,7 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.strokeStyle = rgba(cols.color, 0.45);
     ctx.lineWidth = 15;
     ctx.beginPath();
-    ctx.arc(x, y, r - 10, facing > 0 ? a0 : Math.PI - a1, facing > 0 ? a1 : Math.PI - a0, facing < 0);
+    ctx.arc(x, y, r - 10, facing > 0 ? a0 : Math.PI - a1, facing > 0 ? a1 : Math.PI - a0);
     ctx.stroke();
     ctx.globalCompositeOperation = 'source-over';
   } else if (kind.includes('freeze') || kind.includes('gel') || kind.includes('blizzard')) {

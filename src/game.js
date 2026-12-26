@@ -32,6 +32,7 @@ const game = {
   cursors: [0, 3], locked: [false, false], choices: ['feu', 'glace'],
   fighters: [], projectiles: [], effects: [], timer: 300, countdown: 0,
   winner: null, stats: null, cam: { x: 0, y: -90, scale: 0.92 },
+  suddenDeath: false, matchOver: false,
 };
 
 function show(name) {
@@ -127,6 +128,9 @@ function startMatch() {
   game.fighters = [makeFighter(0, game.choices[0]), makeFighter(1, game.choices[1])];
   game.projectiles = []; game.effects = []; particles.clear();
   game.timer = 300; game.winner = null; game.countdown = 3.2; game.hitstop = 0; game.shake = 0;
+  game.slowmo = 0; game.suddenDeath = false; game.matchOver = false;
+  game.cam = { x: 0, y: -90, scale: 0.92 };
+  clearTimeout(announce._t); $('announce').classList.add('hidden');
   show('fight');
   sound.startMusic();
   updateHud();
@@ -193,8 +197,10 @@ function applyHit(attacker, target, hit) {
   if (hit.pushOnly) { target.vy = Math.min(target.vy, -60); }
   target.hitstun = clamp(5 + V / 30, 10, 50) / 60;
   target.onGround = false;
+  target.recoveryLeft = 1; // un coup reçu rend le spécial haut, sinon éjection = mort certaine
   target.state = 'hurt'; target.stateTime = 0;
   target.nextComboStep = 0; target.comboWindow = 0; target.comboQueued = false; // un coup reçu casse le combo
+  if (target._ultPending) { target._ultPending = null; target.ulting = 0; } // ultime interrompu pendant son startup
   if (hit.burn) { target.burn = hit.burn.duration; target.burnDps = hit.burn.dps; }
   if (hit.slow) { target.slow = hit.slow.duration; target.slowFactor = hit.slow.factor; }
   if (hit.stun) target.stun = Math.max(target.stun, hit.stun);
@@ -252,7 +258,12 @@ function captureBuffers(f, inp) {
           && Math.abs(inp.axisX) <= 0.4 && Math.abs(inp.axisY) <= 0.5) f.comboQueued = true;
     }
   }
-  if (inp.pressed.jump) { f.jumpBuffer = BUFFER_TIME; f.jumpAxisY = inp.axisY; }
+  if (inp.pressed.jump) {
+    f.jumpBuffer = BUFFER_TIME;
+    // Clavier : saut = haut, donc haut+bas s'annulent dans axisY. On retient
+    // un bas récent pour que la traversée de plateforme reste possible.
+    f.jumpAxisY = f._downTimer > 0 ? 1 : inp.axisY;
+  }
 }
 function bufferedInp(f, action, inp) {
   const b = f.inputBuffer[action];
@@ -293,11 +304,11 @@ const ELEMENT_SOUND = { feu: 'explosion', eau: 'splash', terre: 'rock', air: 'wi
 function startSpecial(f, inp) {
   const dirKey = specialDirection(f, inp);
   const def = ELEMENTS[f.element].specials[dirKey];
+  if (def.groundOnly && !f.onGround) return false;
   if (dirKey === 'up') {
     if (!f.onGround && f.recoveryLeft <= 0) return false;
     f.recoveryLeft = 0;
   }
-  if (def.groundOnly && !f.onGround) return false;
   f.cooldowns.special = def.cooldown;
   f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
   f.attack = { kind: 'special', def, dirKey, t: 0, spawned: false, hitDone: false };
@@ -332,8 +343,12 @@ function spawnSpecial(f, def, dirKey) {
       break;
     case 'recovery':
       f.vy = -def.riseVel; f.vx = clamp(f.vx, -def.driftSpeed, def.driftSpeed);
-      game.effects.push({ ...base, type: 'explosion', x: f.x, y: f.y - 20, radius: def.radius || 50,
-        life: 0.35, hitOnce: true, damage: def.damage, knockback: def.knockback, angle: def.angle });
+      // Air : damage 0 / radius 0 = récupération pure, aucune explosion.
+      // (def.radius || 50 créait un hitbox fantôme qui annulait la vitesse adverse.)
+      if ((def.damage ?? 0) > 0 && (def.radius ?? 0) > 0) {
+        game.effects.push({ ...base, type: 'explosion', x: f.x, y: f.y - 20, radius: def.radius,
+          life: 0.35, hitOnce: true, damage: def.damage, knockback: def.knockback, angle: def.angle });
+      }
       particles.burst(f.x, f.y - 10, f.color, 20, 320);
       break;
     case 'teleport': {
@@ -349,20 +364,21 @@ function spawnSpecial(f, def, dirKey) {
     case 'pillar': {
       const px = f.x + f.facing * (def.offsetX || 0);
       game.effects.push({ ...base, type: 'pillar', x: px, y: f.y, w: def.width || 54,
-        h: def.height || 150, life: def.duration || 0.5, hitOnce: true,
+        h: def.height || 150, life: def.duration || 0.5, hitOnce: true, riseTime: def.riseTime ?? 0,
         damage: def.damage, knockback: def.knockback, angle: def.angle });
       if (def.recovery) { f.vy = -def.riseVel; f.vx = clamp(f.vx, -def.driftSpeed, def.driftSpeed); }
       break;
     }
     case 'trap':
       game.effects.push({ ...base, type: 'trap', x: f.x, y: f.y, w: def.width || 260, h: 26,
-        life: def.trapDuration || 4, trap: true });
+        life: def.trapDuration || 4, trap: true, hitDone: false,
+        frictionScale: def.frictionScale ?? 0.18 });
       break;
     case 'zone':
     default:
       game.effects.push({ ...base, type: f.element === 'air' && dirKey === 'down' ? 'tornado' : 'zone',
         x: f.x, y: f.y - (def.height ? def.height / 2 : 40), radius: def.radius || 110,
-        h: def.height || 90, life: def.duration || 0.4, hitOnce: true,
+        h: def.height || 90, life: def.duration || 0.4, hitOnce: true, facing: f.facing,
         damage: def.damage, knockback: def.knockback, angle: def.angle, bothSides: def.bothSides });
       particles.burst(f.x, f.y - 30, f.color, 22, 340);
       break;
@@ -377,6 +393,12 @@ function startUlt(f) {
   announce(def.name.toUpperCase(), 800);
   sound.play('ult'); game.shake = Math.max(game.shake, 7);
   particles.burst(f.x, f.y - 60, f.color, 42, 460);
+  // Le startup retarde réellement le spawn ; un coup reçu pendant cette
+  // fenêtre annule l'ultime (jauge perdue, contre-jeu possible).
+  f._ultPending = { def, t: def.startup ?? 0 };
+  updateHud();
+}
+function spawnUlt(f, def) {
   const base = { owner: f.playerIndex, element: f.element, color: f.color, color2: f.color2, glow: f.glow, def, age: 0, hitDone: false };
   const foe = game.fighters[1 - f.playerIndex];
   switch (def.pattern) {
@@ -434,8 +456,12 @@ function updateFighter(f, inp, dt) {
     f.respawn -= dt;
     if (f.respawn <= 0 && f.stocks > 0) {
       f.dead = false; f.x = 0; f.y = -340; f.vx = 0; f.vy = 0; f.percent = 0;
-      f.burn = 0; f.burnDps = 0; f.slow = 0; f.frozen = 0; f.stun = 0; f.hitstun = 0;
-      f.attack = null; f.attackAnim = null; f.comboStep = 0; f.inputBuffer = {};
+      f.burn = 0; f.burnDps = 0; f.slow = 0; f.slowFactor = 1; f.frozen = 0; f.freezeImmune = 0;
+      f.stun = 0; f.hitstun = 0; f.shieldStun = 0; f.shielding = false; f.dodgeTime = 0;
+      f.ulting = 0; f.cooldowns = { attack: 0, special: 0 }; f.landing = 0; f.landingTime = 0;
+      f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; f.dropThrough = 0;
+      f.attack = null; f.attackAnim = null; f.attackProgress = 0; f.attackPhase = null; f.charge = 0;
+      f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false; f.inputBuffer = {}; f.jumpBuffer = 0;
       f.invuln = 2; f.shieldHp = 60; f.state = 'fall'; updateHud();
     }
     return;
@@ -453,7 +479,17 @@ function updateFighter(f, inp, dt) {
     f.landingTime = Math.max(0, f.landingTime - dt);
     f.landing = f.landingStrength * (f.landingTime / 0.18);
   } else f.landing = 0;
+  f._downTimer = inp.axisY > 0.6 ? 0.15 : Math.max(0, (f._downTimer || 0) - dt);
+  if (f._ultPending) {
+    f._ultPending.t -= dt;
+    if (f._ultPending.t <= 0) { const def = f._ultPending.def; f._ultPending = null; spawnUlt(f, def); }
+  }
   captureBuffers(f, inp);
+  // Un appui directionnel bref pendant une attaque ou un bouclier ne doit pas
+  // être perdu : l'intention de retournement s'applique dès que possible.
+  if ((f.attack || f.shielding) && (inp.pressed.left || inp.pressed.right)) {
+    f._faceIntent = inp.pressed.left ? -1 : 1;
+  }
   const busy = f.hitstun > 0 || f.stun > 0 || f.frozen > 0 || f.shieldStun > 0;
   const slowMul = f.slow > 0 ? f.slowFactor : 1;
 
@@ -489,7 +525,23 @@ function updateFighter(f, inp, dt) {
         box = { x: f.x - 30, y: f.y - 92, w: 60, h: 92 };
       }
       if (box && overlap(box, hurtbox(foe))) {
-        if (applyHit(f, foe, { damage: def.damage, knockback: def.knockback, angle: def.angle, dir: f.facing, burn: def.burn, slow: def.slow, stun: def.stun })) at.hitDone = true;
+        if (applyHit(f, foe, { damage: def.damage, knockback: def.knockback, angle: def.angle, dir: f.facing, burn: def.burn, slow: def.slow, stun: def.stun })) {
+          at.hitDone = true;
+          // pierce: false (Glissade gelée) : le dash s'arrête sur l'impact.
+          // pierce: true (Feu, Foudre) : il traverse.
+          if (at.dashHit && def.pierce === false) f.vx *= 0.2;
+        }
+      }
+      // Traînée gelée de la Glissade : segments de sol glissant derrière elle.
+      if (at.dashHit && def.trailDuration && f.onGround) {
+        at._trailTimer = (at._trailTimer || 0) - dt;
+        if (at._trailTimer <= 0) {
+          at._trailTimer = 0.07;
+          game.effects.push({ owner: f.playerIndex, element: f.element, color: f.color,
+            color2: f.color2, glow: f.glow, def, type: 'trap', x: f.x, y: f.y, w: 96, h: 20,
+            life: def.trailDuration, trap: true, hitDone: true, noDamage: true,
+            frictionScale: def.frictionScale ?? 0.18, age: 0 });
+        }
       }
     }
     if (at.t >= total) {
@@ -504,6 +556,7 @@ function updateFighter(f, inp, dt) {
     if (f.dodgeTime >= 0.36) f.dodgeTime = 0;
   }
   const canAct = !busy && !f.attack && f.dodgeTime === 0;
+  if (canAct && f._faceIntent) { f.facing = f._faceIntent; f._faceIntent = 0; }
   f.shielding = false;
   if (canAct) {
     // Action bufferisée la plus récente d'abord ; si son cooldown court encore,
@@ -544,10 +597,10 @@ function updateFighter(f, inp, dt) {
       if (f.shieldHp <= 0) { f.shieldHp = 0; f.shielding = false; f.stun = 2.2; announce('BOUCLIER BRISÉ', 650); }
     }
   }
-  if (canAct && !f.shielding && f.jumpBuffer > 0) {
+  if (canAct && !f.attack && !f.shielding && f.jumpBuffer > 0) {
     if (f.onGround || f.coyote > 0) {
-      const onMain = Math.abs(f.y) < 2 && Math.abs(f.x) <= 420;
-      if (f.jumpAxisY > 0.6 && !onMain && f.onGround) { f.dropThrough = 0.22; f.onGround = false; f.y += 4; }
+      const standing = PLATFORMS.find(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8);
+      if (f.jumpAxisY > 0.6 && standing && !standing.main && f.onGround) { f.dropThrough = 0.22; f.onGround = false; f.y += 4; }
       else { f.vy = -el.physics.jumpVel; f.onGround = false; f.coyote = 0; sound.play('jump'); }
       f.jumpBuffer = 0;
     } else if (f.jumpsLeft > 0) {
@@ -562,16 +615,30 @@ function updateFighter(f, inp, dt) {
   if (!busy && f.frozen <= 0 && !f.shielding && f.dodgeTime === 0) {
     if (Math.abs(inp.axisX) > 0.12) {
       const accel = f.onGround ? 3200 : 1900;
-      f.vx += inp.axisX * accel * dt;
-      f.vx = clamp(f.vx, -maxSpeed * 1.15, maxSpeed * 1.15);
-      if (!f.attack) f.facing = Math.sign(inp.axisX);
+      const cap = maxSpeed * 1.15;
+      if (Math.sign(f.vx) === Math.sign(inp.axisX) && Math.abs(f.vx) > cap) {
+        // Momentum d'éjection ou de dash : on le laisse retomber en douceur
+        // au lieu de le couper net à la vitesse de course dès qu'on tient
+        // la direction (ça tuait les récupérations après un gros coup).
+        const decay = f.onGround ? 1500 : 320;
+        f.vx = Math.sign(f.vx) * Math.max(cap, Math.abs(f.vx) - decay * dt);
+      } else {
+        f.vx += inp.axisX * accel * dt;
+        f.vx = clamp(f.vx, -cap, cap);
+      }
+      if (!f.attack) { f.facing = Math.sign(inp.axisX); f._faceIntent = 0; }
     } else if (f.onGround) {
-      const trap = game.effects.find(e => e.trap && Math.abs(f.x - e.x) < e.w / 2 && Math.abs(f.y - e.y) < 8);
-      const friction = trap ? 260 : 2600;
+      const trap = game.effects.find(e => e.trap && e.owner !== f.playerIndex
+        && Math.abs(f.x - e.x) < e.w / 2 && Math.abs(f.y - e.y) < 8);
+      const friction = trap ? 2600 * (trap.frictionScale ?? 0.18) : 2600;
       f.vx -= clamp(f.vx, -friction * dt, friction * dt);
     }
   } else if (f.hitstun > 0) {
     f.vx -= clamp(f.vx, -520 * dt, 520 * dt); // décélération d'éjection
+  } else if (f.onGround) {
+    // Bouclier poussé, stun, gel : friction au sol, sinon le combattant
+    // glisse indéfiniment à vitesse constante.
+    f.vx -= clamp(f.vx, -2200 * dt, 2200 * dt);
   }
 
   // Gravité et intégration (sous-pas anti-tunneling)
@@ -650,18 +717,67 @@ function updateFighter(f, inp, dt) {
     sound.play('ko'); game.shake = 16; game.slowmo = 0.35;
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
     announce('K.O. !', 800);
-    f.dead = true; f.respawn = 1.1; f.attack = null;
+    f.dead = true; f.respawn = 1.1; f.attack = null; f.ulting = 0; f._ultPending = null; f.shielding = false;
     f.attackProgress = 0; f.attackPhase = null; f.charge = 0;
     f.inputBuffer = {}; f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
+    // Les ultimes à génération continue ne doivent pas continuer à frapper
+    // après le KO de leur lanceur (les projectiles déjà tirés restent).
+    game.effects = game.effects.filter(e => e.owner !== f.playerIndex
+      || (e.type !== 'spawner' && e.type !== 'strikes' && !e.ultZone));
     updateHud();
-    if (f.stocks <= 0) endMatch(foe.playerIndex, 'élimination');
+    // Fin différée à la fin du pas de simulation : si les deux combattants
+    // sortent dans la même frame, c'est une mort subite, pas une victoire
+    // du premier mis à jour.
+    if (f.stocks <= 0) game.matchOver = true;
   }
+}
+
+// Poussée corporelle : les combattants ne se traversent plus en courant.
+// Désactivée pendant esquive, dash et éjection pour ne pas casser ces états.
+function separateFighters() {
+  const [a, b] = game.fighters;
+  if (!a || !b || a.dead || b.dead) return;
+  if (a.dodgeTime > 0 || b.dodgeTime > 0 || a.hitstun > 0 || b.hitstun > 0) return;
+  if (a.attack?.dashHit || b.attack?.dashHit) return;
+  const dx = b.x - a.x;
+  if (Math.abs(dx) < 34 && Math.abs(a.y - b.y) < 70) {
+    const push = (34 - Math.abs(dx)) / 2;
+    const dir = dx >= 0 ? 1 : -1;
+    a.x -= dir * push; b.x += dir * push;
+  }
+}
+function startSuddenDeath() {
+  game.suddenDeath = true; game.matchOver = false; game.timer = 30;
+  game.projectiles = []; game.effects = [];
+  game.fighters.forEach((f, i) => {
+    f.dead = false; f.stocks = 1; f.percent = 150;
+    f.x = i === 0 ? -190 : 190; f.y = -2; f.vx = 0; f.vy = 0;
+    f.facing = i === 0 ? 1 : -1; f.invuln = 1; f.hitstun = 0; f.stun = 0; f.frozen = 0;
+    f.burn = 0; f.slow = 0; f.attack = null; f.inputBuffer = {};
+  });
+  announce('MORT SUBITE', 1000);
+  updateHud();
+}
+function resolveMatchOver() {
+  const [a, b] = game.fighters;
+  if (a.stocks <= 0 && b.stocks <= 0 && !game.suddenDeath) { startSuddenDeath(); return; }
+  endMatch(a.stocks > 0 ? 0 : 1, 'élimination');
 }
 
 function updateEntities(dt) {
   for (const p of game.projectiles) {
-    p.age += dt; p.vy += (p.gravity || 0) * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    p.age += dt; p.vy += (p.gravity || 0) * dt;
+    const prevBottom = p.y + p.radius;
+    p.x += p.vx * dt; p.y += p.vy * dt;
     p.life -= dt;
+    // Collision avec le dessus des plateformes (fines comprises) : un
+    // projectile qui retombe ne traverse plus le décor.
+    if (p.vy >= 0) {
+      for (const plat of PLATFORMS) {
+        if (p.x >= plat.x && p.x <= plat.x + plat.w
+            && prevBottom <= plat.y + 2 && p.y + p.radius >= plat.y) { p.life = 0; break; }
+      }
+    }
     const foe = game.fighters[1 - p.owner], owner = game.fighters[p.owner];
     if (!p.hitDone && overlap({ x: p.x - p.radius, y: p.y - p.radius, w: p.radius * 2, h: p.radius * 2 }, hurtbox(foe))) {
       if (applyHit(owner, foe, { damage: p.def.damage, knockback: p.def.knockback, angle: p.def.angle,
@@ -703,20 +819,24 @@ function updateEntities(dt) {
       if (overlap(box, hurtbox(foe))) {
         if (e.ult || def.carry) {
           if (!e.hitDone && applyHit(owner, foe, { damage: def.damage, knockback: def.knockback, angle: def.angle, dir: e.facing })) e.hitDone = true;
-          foe.vx += e.facing * (def.pushForce || 300) * dt * 3;
+          // Pas de poussée si le coup a été esquivé ou si la cible est
+          // invulnérable/morte : la vague ne doit pas emporter un fantôme.
+          if (e.hitDone && !foe.dead) foe.vx += e.facing * (def.pushForce || 300) * dt * 3;
         } else if (e.tick <= 0) {
           e.tick = def.tickInterval || 0.14;
-          applyHit(owner, foe, { damage: def.damage, knockback: 60, angle: 12, dir: e.facing, pushOnly: true });
-          foe.vx += e.facing * (def.pushForce || 400) * 0.22;
-          if (Math.abs(foe.x) > 560) foe.vx = clamp(foe.vx, -420, 420);
+          if (applyHit(owner, foe, { damage: def.damage, knockback: 60, angle: 12, dir: e.facing, pushOnly: true })) {
+            foe.vx += e.facing * (def.pushForce || 400) * 0.22;
+            if (Math.abs(foe.x) > 560) foe.vx = clamp(foe.vx, -420, 420);
+          }
         }
       }
     } else if (e.ultZone) {
       e.tick -= dt;
       const dx = foe.x - e.x, dy = (foe.y - 46) - e.y;
       if (Math.hypot(dx, dy) < e.radius + 60) {
-        foe.vx += -Math.sign(dx) * (def.pullForce || 500) * dt;
-        foe.vy -= 260 * dt;
+        // pullForce: 0 (Blizzard) = aucune aspiration, ni horizontale ni verticale.
+        const pull = def.pullForce ?? 500;
+        if (pull > 0) { foe.vx += -Math.sign(dx) * pull * dt; foe.vy -= 260 * dt; }
         if (e.tick <= 0) {
           e.tick = def.tickInterval || 0.28;
           applyHit(owner, foe, { damage: def.damage, knockback: 90, angle: 70, dir: Math.sign(dx) || 1,
@@ -729,17 +849,37 @@ function updateEntities(dt) {
     } else if (e.trap) {
       if (Math.abs(foe.x - e.x) < e.w / 2 && Math.abs(foe.y - e.y) < 10 && foe.onGround) {
         foe.slow = Math.max(foe.slow, 0.25); foe.slowFactor = def.slow?.factor ?? 0.75;
+        // Sol gelé : les 4 % des données sont des dégâts directs, une fois,
+        // au premier contact au sol (la traînée de Glissade n'en inflige pas).
+        if (!e.hitDone && !e.noDamage && (def.damage ?? 0) > 0) {
+          if (applyHit(owner, foe, { damage: def.damage, knockback: def.knockback,
+            angle: def.angle, dir: foe.x >= e.x ? 1 : -1, slow: def.slow })) e.hitDone = true;
+        }
       }
-    } else if (e.hitOnce && !e.hitDone) {
+    } else if (e.hitOnce) {
       let box;
-      if (e.type === 'pillar') box = { x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h };
-      else box = { x: e.x - e.radius, y: e.y - e.radius, w: e.radius * 2, h: e.radius * 2 };
-      if (overlap(box, hurtbox(foe))) {
+      if (e.type === 'pillar') {
+        // riseTime : la hitbox grandit pendant la montée du pilier.
+        const grown = e.riseTime > 0 ? Math.min(1, e.age / e.riseTime) : 1;
+        box = { x: e.x - e.w / 2, y: e.y - e.h * grown, w: e.w, h: e.h * grown };
+      } else {
+        // Zone : largeur 2×radius, hauteur déclarée (Séisme 260×40, pas 260×260).
+        // bothSides: false = seulement devant ; absent/true = centrée.
+        const h = e.h ?? e.radius * 2;
+        const x0 = def.bothSides === false && e.facing < 0 ? e.x - e.radius * 2
+          : def.bothSides === false ? e.x : e.x - e.radius;
+        box = { x: x0, y: e.y - h / 2, w: e.radius * 2, h };
+      }
+      if (!e.hitDone && overlap(box, hurtbox(foe))) {
         const dir = foe.x >= e.x ? 1 : -1;
         if (applyHit(owner, foe, { damage: e.damage ?? def.damage, knockback: e.knockback ?? def.knockback,
           angle: e.angle ?? def.angle, dir, burn: def.burn, slow: def.slow, stun: def.stun })) e.hitDone = true;
       }
       if (def.pullForce && Math.abs(foe.x - e.x) < e.radius + 70) foe.vx += -Math.sign(foe.x - e.x) * def.pullForce * dt;
+      // Bourrasque Air : repoussée continue vers l'extérieur de la zone.
+      if (def.pushForce && !foe.dead && foe.invuln <= 0 && overlap(box, hurtbox(foe))) {
+        foe.vx += (foe.x >= e.x ? 1 : -1) * def.pushForce * 2.2 * dt;
+      }
     }
   }
   game.effects = game.effects.filter(e => e.life > 0);
@@ -851,6 +991,10 @@ function frame(now) {
     drawBackdrop(); particles.update(dt);
     return;
   }
+  if (game.screen === 'pause') {
+    if (input.players.some(p => p.pressed.pause)) { show('fight'); sound.startMusic(); }
+    drawFight(); return; // retour immédiat : le même appui ne re-pause pas
+  }
   if (game.screen !== 'fight') { drawBackdrop(); particles.update(dt); return; }
 
   // Pause
@@ -878,18 +1022,24 @@ function frame(now) {
     acc -= STEP; steps++;
     game.timer -= STEP;
     if (game.timer <= 0) {
-      game.timer = 0;
       const [a, b] = game.fighters;
-      const winner = a.stocks !== b.stocks ? (a.stocks > b.stocks ? 0 : 1)
-        : a.percent !== b.percent ? (a.percent < b.percent ? 0 : 1) : 0;
-      endMatch(winner, 'fin du temps');
+      if (a.stocks === b.stocks && a.percent === b.percent && !game.suddenDeath) {
+        startSuddenDeath(); // égalité parfaite : pas de vainqueur arbitraire
+      } else {
+        game.timer = 0;
+        const winner = a.stocks !== b.stocks ? (a.stocks > b.stocks ? 0 : 1)
+          : a.percent !== b.percent ? (a.percent < b.percent ? 0 : 1)
+          : (a.stats.dealt >= b.stats.dealt ? 0 : 1);
+        endMatch(winner, 'fin du temps');
+      }
       break;
     }
     const inputs = steps === 1 ? input.players
       : input.players.map(p => ({ ...p, pressed: Object.fromEntries(Object.keys(p.pressed).map(k => [k, false])) }));
     updateFighter(game.fighters[0], inputs[0], STEP);
     if (game.screen === 'fight') updateFighter(game.fighters[1], inputs[1], STEP);
-    if (game.screen === 'fight') updateEntities(STEP);
+    if (game.screen === 'fight') { separateFighters(); updateEntities(STEP); }
+    if (game.screen === 'fight' && game.matchOver) { resolveMatchOver(); break; }
     if (game.screen !== 'fight') break;
   }
   if (steps === 5) acc = 0;
@@ -913,6 +1063,9 @@ function refreshJoin() {
 }
 
 // ---------- Interface ----------
+// Un bouton focalisé + Entrée = double activation (clic + confirmation J1).
+document.querySelectorAll?.('button').forEach(b =>
+  b.addEventListener('click', () => b.blur()));
 $('btn-play').addEventListener('click', () => { unlockAudio(); sound.play('confirm'); input.resetJoin(); show('join'); refreshJoin(); });
 $('btn-controls').addEventListener('click', () => show('controls'));
 $('btn-controls-back').addEventListener('click', () => show('menu'));

@@ -39,17 +39,22 @@ const KEYBOARD1 = {
 // Clavier Joueur 2 — flèches + pavé numérique. Flèche haut = haut + saut.
 // Confirmer J2 = Entrée du pavé numérique (l'Entrée principale est à J1) ;
 // cette même touche déclenche aussi l'ultime, comme prévu au contrat.
+// Codes alternatifs : pavé numérique avec Verr. Num éteint sur certains
+// systèmes/pilotes (Numpad1 rapporté comme End, Numpad3 comme PageDown,
+// Numpad0 comme Insert, NumpadDecimal comme Delete). e.code reste
+// normalement Numpad* quel que soit Verr. Num, mais ces alias couvrent
+// les cas où ce n'est pas vrai, sans conflit avec le clavier J1.
 const KEYBOARD2 = {
   left: ['ArrowLeft'],
   right: ['ArrowRight'],
   up: ['ArrowUp'],
   down: ['ArrowDown'],
   jump: ['ArrowUp'],
-  attack: ['Numpad1'],
+  attack: ['Numpad1', 'End'],
   special: ['Numpad2'],
-  shield: ['Numpad3'],
-  dodge: ['Numpad0'],
-  ult: ['NumpadEnter', 'NumpadDecimal', 'Period'],
+  shield: ['Numpad3', 'PageDown'],
+  dodge: ['Numpad0', 'Insert'],
+  ult: ['NumpadEnter', 'NumpadDecimal', 'Period', 'Delete'],
   confirm: ['NumpadEnter'],
   back: [],
   pause: [],
@@ -96,6 +101,13 @@ function clamp(v, min, max) {
   return Math.min(max, Math.max(min, v));
 }
 
+// Nombre fini ou repli : un axe/bouton NaN de manette ne doit jamais
+// contaminer axisX/axisY (NaN se propagerait à toute la physique).
+function finite(v, fallback = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 // Nom lisible d'une manette : retire les parenthèses techniques de l'id.
 function gamepadLabel(gp) {
   const name = String(gp.id || '').replace(/\s*\(.*\)\s*$/, '').trim();
@@ -105,7 +117,7 @@ function gamepadLabel(gp) {
 export class InputManager {
   // options.deadzone : zone morte radiale du stick gauche (défaut 0.18).
   constructor(options = {}) {
-    this.deadzone = clamp(options.deadzone ?? 0.18, 0, 0.9);
+    this.deadzone = clamp(finite(options.deadzone, 0.18), 0, 0.9);
 
     this.players = [neutralInput(), neutralInput()];
     this.gamepads = []; // [{ index, id, connected, mapping, assignedTo, label }]
@@ -114,37 +126,64 @@ export class InputManager {
     this.onConnect = null;    // (gamepad) => {} — bonus hors contrat
 
     this._keys = new Set();       // e.code actuellement enfoncés
+    // Appuis survenus entre deux update() : un tap plus bref qu'une frame
+    // (keydown+keyup avant le prochain poll) serait sinon perdu. Chaque
+    // code mis en file est consommé exactement une fois par update().
+    this._queuedPresses = new Set();
     this._sources = new Map();    // id source -> entrée brute de la frame
     this._prev = new Map();       // id source -> { held, dirs } frame précédente
+    this._padSeen = new Set();    // indices de manettes présents au dernier update
+    this._triggerState = new Map(); // "index:bouton" -> bool (hystérésis gâchettes)
+    this._disconnectNotified = new Set(); // places déjà signalées déconnectées
     this._win = (typeof globalThis !== 'undefined' && globalThis.window
       && typeof globalThis.window.addEventListener === 'function')
       ? globalThis.window : null;
+    this._doc = (this._win && this._win.document
+      && typeof this._win.document.addEventListener === 'function')
+      ? this._win.document : null;
 
     this.resetJoin();
 
     this._onKeyDown = (e) => {
+      if (!e || typeof e.code !== 'string' || !e.code) return;
+      // Raccourcis navigateur/OS (Ctrl+F, Cmd+…) : ne pas les avaler ni
+      // les transformer en action de jeu.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (MAPPED_CODES.has(e.code)) e.preventDefault();
+      // Répétition automatique : jamais un nouvel appui. Le garde-fou
+      // _keys.has couvre les environnements qui ne posent pas e.repeat.
+      if (e.repeat || this._keys.has(e.code)) return;
       this._keys.add(e.code);
+      if (MAPPED_CODES.has(e.code)) this._queuedPresses.add(e.code);
     };
     this._onKeyUp = (e) => {
+      if (!e || typeof e.code !== 'string') return;
       if (MAPPED_CODES.has(e.code)) e.preventDefault();
       this._keys.delete(e.code);
+      // La file n'est pas purgée : un tap bref doit survivre jusqu'au poll.
     };
-    this._onBlur = () => this._keys.clear();
+    // Perte de focus / onglet masqué : les keyup peuvent ne jamais arriver.
+    // On purge touches tenues ET appuis en file, sinon touche coincée en
+    // revenant, ou confirmer fantôme consommé à la reprise.
+    this._onBlur = () => { this._keys.clear(); this._queuedPresses.clear(); };
+    this._onVisibility = () => { if (this._doc && this._doc.hidden) this._onBlur(); };
     this._onPadConnected = (e) => {
       this._refreshGamepadList();
       if (typeof this.onConnect === 'function') this.onConnect(e.gamepad);
     };
     this._onPadDisconnected = (e) => {
+      this._padSeen.delete(e.gamepad.index);
+      for (const k of [...this._triggerState.keys()]) {
+        if (k.startsWith(`${e.gamepad.index}:`)) this._triggerState.delete(k);
+      }
       this._refreshGamepadList();
       const playerIndex = this.joinState.findIndex(
         (j) => j.source === 'gamepad' && j.gamepadIndex === e.gamepad.index,
       );
-      // L'attribution est conservée : si la manette revient sur le même index,
-      // le joueur la récupère. Le moteur met le jeu en pause via ce callback.
-      if (playerIndex !== -1 && typeof this.onDisconnect === 'function') {
-        this.onDisconnect(playerIndex, e.gamepad);
-      }
+      // L'attribution est conservée (index + id) : si la manette revient,
+      // même sur un autre index, le joueur la récupère (voir update()).
+      // Le moteur met le jeu en pause via ce callback, une seule fois.
+      if (playerIndex !== -1) this._notifyDisconnect(playerIndex, e.gamepad);
     };
 
     if (this._win) {
@@ -154,40 +193,54 @@ export class InputManager {
       this._win.addEventListener('gamepadconnected', this._onPadConnected);
       this._win.addEventListener('gamepaddisconnected', this._onPadDisconnected);
     }
+    if (this._doc) this._doc.addEventListener('visibilitychange', this._onVisibility);
   }
 
   // Retire les écouteurs (bonus hors contrat, utile en test / rechargement).
   destroy() {
-    if (!this._win) return;
-    this._win.removeEventListener('keydown', this._onKeyDown);
-    this._win.removeEventListener('keyup', this._onKeyUp);
-    this._win.removeEventListener('blur', this._onBlur);
-    this._win.removeEventListener('gamepadconnected', this._onPadConnected);
-    this._win.removeEventListener('gamepaddisconnected', this._onPadDisconnected);
+    if (this._win) {
+      this._win.removeEventListener('keydown', this._onKeyDown);
+      this._win.removeEventListener('keyup', this._onKeyUp);
+      this._win.removeEventListener('blur', this._onBlur);
+      this._win.removeEventListener('gamepadconnected', this._onPadConnected);
+      this._win.removeEventListener('gamepaddisconnected', this._onPadDisconnected);
+    }
+    if (this._doc) this._doc.removeEventListener('visibilitychange', this._onVisibility);
     this._keys.clear();
+    this._queuedPresses.clear();
+  }
+
+  _notifyDisconnect(playerIndex, gamepad) {
+    if (this._disconnectNotified.has(playerIndex)) return;
+    this._disconnectNotified.add(playerIndex);
+    if (typeof this.onDisconnect === 'function') this.onDisconnect(playerIndex, gamepad);
   }
 
   // ---- Attribution des places -------------------------------------------
 
   resetJoin() {
     this.joinState = [
-      { source: null, gamepadIndex: null, label: 'En attente' },
-      { source: null, gamepadIndex: null, label: 'En attente' },
+      { source: null, gamepadIndex: null, gamepadId: null, label: 'En attente' },
+      { source: null, gamepadIndex: null, gamepadId: null, label: 'En attente' },
     ];
     // Un appui déjà consommé avant le reset ne doit pas rejoindre tout seul
-    // (ex. le confirmer qui a ouvert l'écran d'attribution).
+    // (ex. le confirmer qui a ouvert l'écran d'attribution) — y compris un
+    // tap bref encore en file, pas encore passé par update().
     for (const input of this._sources.values()) {
       for (const k of Object.keys(input.pressed)) input.pressed[k] = false;
     }
+    this._queuedPresses.clear();
+    this._disconnectNotified.clear();
     this.anyConfirmPressed = false;
     this._refreshGamepadList();
   }
 
   autoAssignKeyboard() {
     this.joinState = [
-      { source: 'keyboard1', gamepadIndex: null, label: 'Clavier J1' },
-      { source: 'keyboard2', gamepadIndex: null, label: 'Clavier J2' },
+      { source: 'keyboard1', gamepadIndex: null, gamepadId: null, label: 'Clavier J1' },
+      { source: 'keyboard2', gamepadIndex: null, gamepadId: null, label: 'Clavier J2' },
     ];
+    this._disconnectNotified.clear();
     this._refreshGamepadList();
   }
 
@@ -209,7 +262,7 @@ export class InputManager {
   // (confirmer ou attaque), Joueur 2 reste à l'IA.
   // Renvoie true dès que Joueur 1 est attribué.
   assignSolo() {
-    this.joinState[1] = { source: null, gamepadIndex: null, label: 'IA' };
+    this.joinState[1] = { source: null, gamepadIndex: null, gamepadId: null, label: 'IA' };
     if (this.joinState[0].source === null) {
       const candidate = this._joinCandidates()[0];
       if (!candidate) { this._refreshGamepadList(); return false; }
@@ -220,6 +273,9 @@ export class InputManager {
   }
 
   _isSourceTaken(candidate) {
+    // Par index uniquement : deux manettes du même modèle partagent le
+    // même id, l'index est le seul élément qui les distingue quand elles
+    // sont branchées en même temps.
     return this.joinState.some((j) => j.source === candidate.source
       && (candidate.source !== 'gamepad' || j.gamepadIndex === candidate.gamepadIndex));
   }
@@ -234,14 +290,17 @@ export class InputManager {
     };
     for (const gp of this._connectedGamepads()) {
       if (pressedJoin(`gamepad:${gp.index}`)) {
-        candidates.push({ source: 'gamepad', gamepadIndex: gp.index, label: gamepadLabel(gp) });
+        candidates.push({
+          source: 'gamepad', gamepadIndex: gp.index, gamepadId: gp.id || null,
+          label: gamepadLabel(gp),
+        });
       }
     }
     if (pressedJoin('keyboard1')) {
-      candidates.push({ source: 'keyboard1', gamepadIndex: null, label: 'Clavier J1' });
+      candidates.push({ source: 'keyboard1', gamepadIndex: null, gamepadId: null, label: 'Clavier J1' });
     }
     if (pressedJoin('keyboard2')) {
-      candidates.push({ source: 'keyboard2', gamepadIndex: null, label: 'Clavier J2' });
+      candidates.push({ source: 'keyboard2', gamepadIndex: null, gamepadId: null, label: 'Clavier J2' });
     }
     return candidates;
   }
@@ -252,17 +311,24 @@ export class InputManager {
   rumble(playerIndex, durationMs = 200, strong = 0.7, weak = 0.4) {
     const join = this.joinState[playerIndex];
     if (!join || join.source !== 'gamepad') return Promise.resolve(false);
-    const gp = this._connectedGamepads().find((g) => g.index === join.gamepadIndex);
+    const pads = this._connectedGamepads();
+    this._reconcileAssignments(pads);
+    const gp = pads.find((g) => g.index === join.gamepadIndex);
     if (!gp) return Promise.resolve(false);
-    const duration = clamp(durationMs || 0, 0, 5000);
-    const strongMagnitude = clamp(strong ?? 0, 0, 1);
-    const weakMagnitude = clamp(weak ?? 0, 0, 1);
+    const duration = clamp(finite(durationMs), 0, 5000);
+    const strongMagnitude = clamp(finite(strong), 0, 1);
+    const weakMagnitude = clamp(finite(weak), 0, 1);
     try {
       if (gp.vibrationActuator && typeof gp.vibrationActuator.playEffect === 'function') {
-        return gp.vibrationActuator
-          .playEffect('dual-rumble', { duration, strongMagnitude, weakMagnitude })
-          .then(() => true)
-          .catch(() => false);
+        // Promise.resolve : certains navigateurs renvoient undefined au
+        // lieu d'une promesse ; .then direct planterait alors que la
+        // vibration est partie. Rejet (effet non supporté, page cachée)
+        // et exception synchrone sont absorbés de la même façon.
+        return Promise.resolve(
+          gp.vibrationActuator.playEffect('dual-rumble', {
+            duration, strongMagnitude, weakMagnitude, startDelay: 0,
+          }),
+        ).then(() => true).catch(() => false);
       }
       const legacy = gp.hapticActuators && gp.hapticActuators[0];
       if (legacy && typeof legacy.pulse === 'function') {
@@ -278,29 +344,91 @@ export class InputManager {
 
   // ---- Mise à jour par frame ---------------------------------------------
 
+  // Réattribue chaque place manette à la manette physique d'origine.
+  // L'index Gamepad n'est pas stable : débranchée/rebranchée (ou dongle
+  // Bluetooth qui se réveille), la même manette peut revenir sur un autre
+  // index, et une autre manette peut prendre l'ancien. Sans réconciliation
+  // par id, le joueur perd sa manette ou hérite de celle de l'autre.
+  _reconcileAssignments(pads) {
+    this.joinState.forEach((join, slot) => {
+      if (join.source !== 'gamepad') return;
+      const atIndex = pads.find((g) => g.index === join.gamepadIndex);
+      if (atIndex && (!join.gamepadId || atIndex.id === join.gamepadId)) {
+        join.gamepadId = atIndex.id || join.gamepadId;
+        this._disconnectNotified.delete(slot);
+        return;
+      }
+      // Candidats : même id, pas déjà la place de l'autre joueur. Si deux
+      // manettes identiques (même id) sont candidates, impossible de
+      // trancher : on attend, l'index d'origine fera foi si elle y revient.
+      const other = this.joinState[1 - slot];
+      const candidates = join.gamepadId
+        ? pads.filter((g) => g.id === join.gamepadId
+          && !(other.source === 'gamepad' && other.gamepadIndex === g.index))
+        : [];
+      if (candidates.length === 1) {
+        join.gamepadIndex = candidates[0].index;
+        join.label = gamepadLabel(candidates[0]);
+        this._disconnectNotified.delete(slot);
+      } else if (atIndex && join.gamepadId && atIndex.id !== join.gamepadId) {
+        // Une autre manette occupe l'ancien index : ne pas la piloter à la
+        // place du joueur. -1 = en attente du retour de la sienne.
+        join.gamepadIndex = -1;
+      }
+    });
+  }
+
   update() {
-    const sources = new Map();
-    sources.set('keyboard1', this._keyboardInput(KEYBOARD1));
-    sources.set('keyboard2', this._keyboardInput(KEYBOARD2));
     const pads = this._connectedGamepads();
+    this._reconcileAssignments(pads);
+
+    // Déconnexion détectée par poll (événement manqué ou non émis) :
+    // signalée une fois, comme par l'événement gamepaddisconnected.
+    this.joinState.forEach((join, slot) => {
+      if (join.source !== 'gamepad') return;
+      if (!pads.some((g) => g.index === join.gamepadIndex)) {
+        this._notifyDisconnect(slot, null);
+      }
+    });
+
+    // Consomme la file d'appuis clavier : chaque tap entre deux frames
+    // produit exactement un pressed, jamais zéro, jamais deux.
+    const queued = this._queuedPresses;
+    this._queuedPresses = new Set();
+
+    const sources = new Map();
+    sources.set('keyboard1', this._keyboardInput(KEYBOARD1, queued));
+    sources.set('keyboard2', this._keyboardInput(KEYBOARD2, queued));
     for (const gp of pads) {
-      sources.set(`gamepad:${gp.index}`, this._gamepadInput(gp));
+      const input = this._gamepadInput(gp);
+      // Manette qui vient d'apparaître (branchement/reconnexion) : amorcer
+      // l'état précédent avec l'état courant, sinon un bouton déjà tenu
+      // (celui qui a réveillé la manette) déclenche attaque/pause fantôme.
+      input._isNewPad = !this._padSeen.has(gp.index);
+      sources.set(`gamepad:${gp.index}`, input);
     }
+    this._padSeen = new Set(pads.map((g) => g.index));
 
     // Fronts montants : pressed = vrai uniquement la frame de l'appui.
     for (const [id, input] of sources) {
       const prev = this._prev.get(id);
       for (const a of ACTIONS) {
-        input.pressed[a] = input.held[a] && !(prev && prev.held[a]);
+        input.pressed[a] = !input._isNewPad
+          && ((input.held[a] && !(prev && prev.held[a]))
+            || !!(input._forcePressed && input._forcePressed[a]));
       }
       for (const d of DIRECTIONS) {
-        input.pressed[d] = input._dirs[d] && !(prev && prev.dirs[d]);
+        input.pressed[d] = !input._isNewPad
+          && ((input._dirs[d] && !(prev && prev.dirs[d]))
+            || !!(input._forcePressed && input._forcePressed[d]));
       }
       this._prev.set(id, { held: { ...input.held }, dirs: { ...input._dirs } });
       delete input._dirs;
+      delete input._isNewPad;
+      delete input._forcePressed;
     }
-    // Oublie l'état des manettes déconnectées : à la reconnexion, un bouton
-    // déjà enfoncé comptera comme un nouvel appui.
+    // Oublie l'état des manettes déconnectées (le retour est traité comme
+    // une nouvelle manette ci-dessus, sans appui fantôme).
     for (const id of [...this._prev.keys()]) {
       if (!sources.has(id)) this._prev.delete(id);
     }
@@ -319,18 +447,26 @@ export class InputManager {
     return join.source === 'gamepad' ? `gamepad:${join.gamepadIndex}` : join.source;
   }
 
-  _keyboardInput(map) {
+  _keyboardInput(map, queued = new Set()) {
     const input = neutralInput();
+    // Tenu maintenant OU tapé entre deux frames : le tap bref vaut une
+    // frame de held+pressed, puis retombe à la frame suivante.
+    const active = (code) => this._keys.has(code) || queued.has(code);
     const dirs = {};
     for (const d of DIRECTIONS) {
-      dirs[d] = map[d].some((code) => this._keys.has(code));
+      dirs[d] = map[d].some(active);
     }
     input.axisX = (dirs.right ? 1 : 0) - (dirs.left ? 1 : 0);
     input.axisY = (dirs.down ? 1 : 0) - (dirs.up ? 1 : 0);
     for (const a of ACTIONS) {
-      input.held[a] = map[a].some((code) => this._keys.has(code));
+      input.held[a] = map[a].some(active);
     }
     input._dirs = dirs;
+    // Relâché puis retapé entre deux frames : prev.held est encore vrai,
+    // le front montant serait invisible sans ce forçage explicite.
+    input._forcePressed = {};
+    for (const a of ACTIONS) input._forcePressed[a] = map[a].some((c) => queued.has(c));
+    for (const d of DIRECTIONS) input._forcePressed[d] = map[d].some((c) => queued.has(c));
     return input;
   }
 
@@ -338,12 +474,25 @@ export class InputManager {
     const input = neutralInput();
     const buttonDown = (i) => {
       const b = gp.buttons && gp.buttons[i];
-      return !!b && (b.pressed || b.value > TRIGGER_THRESHOLD);
+      if (!b) return false;
+      const value = finite(b.value);
+      // Gâchettes analogiques : hystérésis, sinon une valeur qui oscille
+      // autour du seuil fait clignoter le bouclier et redéclenche pressed.
+      if (i === 6 || i === 7) {
+        const key = `${gp.index}:${i}`;
+        const was = this._triggerState.get(key) === true;
+        const down = was ? value > TRIGGER_THRESHOLD - 0.15 : value > TRIGGER_THRESHOLD;
+        this._triggerState.set(key, down);
+        return down || b.pressed === true;
+      }
+      return b.pressed === true || value > TRIGGER_THRESHOLD;
     };
 
     // Stick gauche avec zone morte radiale, amplitude rééchelonnée.
-    let ax = (gp.axes && gp.axes[0]) || 0;
-    let ay = (gp.axes && gp.axes[1]) || 0;
+    // finite() : un axe NaN (manette exotique, déconnexion en cours)
+    // donnerait axisX NaN et casserait la physique du combattant.
+    let ax = clamp(finite(gp.axes && gp.axes[0]), -1, 1);
+    let ay = clamp(finite(gp.axes && gp.axes[1]), -1, 1);
     const magnitude = Math.hypot(ax, ay);
     if (magnitude <= this.deadzone) {
       ax = 0;
@@ -369,11 +518,15 @@ export class InputManager {
     for (const a of ACTIONS) {
       input.held[a] = PAD_BUTTONS[a].some(buttonDown);
     }
+    // Directions du stick avec hystérésis : un stick tenu près du seuil
+    // (ou qui dérive) ne doit pas produire une rafale de pressed.
+    const prevDirs = (this._prev.get(`gamepad:${gp.index}`) || {}).dirs || {};
+    const dirOn = (value, was) => value > (was ? DIRECTION_THRESHOLD - 0.15 : DIRECTION_THRESHOLD);
     input._dirs = {
-      left: dpad.left || input.axisX < -DIRECTION_THRESHOLD,
-      right: dpad.right || input.axisX > DIRECTION_THRESHOLD,
-      up: dpad.up || input.axisY < -DIRECTION_THRESHOLD,
-      down: dpad.down || input.axisY > DIRECTION_THRESHOLD,
+      left: dpad.left || dirOn(-input.axisX, prevDirs.left),
+      right: dpad.right || dirOn(input.axisX, prevDirs.right),
+      up: dpad.up || dirOn(-input.axisY, prevDirs.up),
+      down: dpad.down || dirOn(input.axisY, prevDirs.down),
     };
     return input;
   }

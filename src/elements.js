@@ -5,10 +5,13 @@
 //   (le moteur applique le signe, y pointe vers le bas).
 // - angle : degrés, 0 = horizontal vers l'avant, 90 = vertical haut,
 //   négatif = vers le bas. Le moteur miroite selon la direction du combattant.
-// - knockback : impulsion de base en px/s à 0 %, avant mise à l'échelle par
-//   le pourcentage de la cible et division par son weightKg.
-// - Les spéciaux "up" ont oncePerAirtime: true (une fois jusqu'à l'atterrissage),
-//   leur cooldown ne sert qu'au sol / en secours.
+// - knockback : le moteur en tire V = (0,75*knockback
+//   + min(0,016*knockback, 8,5) * pourcentage cible) / weightKg cible.
+// - duration d'un spécial = phase active ; verrouillage total du combattant
+//   = startup + duration + 0,25 s de recovery (moteur). Le cooldown est
+//   PARTAGÉ entre les 4 spéciaux : utiliser un spécial bloque aussi le "up"
+//   pendant ce cooldown. oncePerAirtime: true = une récupération par
+//   temps d'air, réarmée à l'atterrissage.
 
 export const ELEMENT_ORDER = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
 
@@ -21,7 +24,7 @@ export const ELEMENTS = {
     glow: 'rgba(255, 90, 38, 0.55)',
     description:
       'Agressif : gros dégâts et éjections précoces, brûlure sur la boule de feu. Récupération moyenne.',
-    stats: { speed: 3, weight: 3, power: 5, jump: 3, range: 3 },
+    stats: { speed: 3, weight: 3, power: 5, jump: 3, range: 5 },
     physics: {
       runSpeed: 360,
       airSpeed: 340,
@@ -305,7 +308,7 @@ export const ELEMENTS = {
     glow: 'rgba(111, 227, 181, 0.5)',
     description:
       'Rapide et léger, meilleure récupération du jeu, déplace l\'adversaire. Dégâts faibles, éjecté tôt.',
-    stats: { speed: 4, weight: 2, power: 2, jump: 5, range: 3 },
+    stats: { speed: 4, weight: 2, power: 2, jump: 5, range: 5 },
     physics: {
       runSpeed: 415,
       airSpeed: 435,
@@ -335,7 +338,7 @@ export const ELEMENTS = {
         damage: 7,
         knockback: 300,
         angle: 40,
-        cooldown: 1.3,
+        cooldown: 1.35,
         startup: 0.16,
         duration: 0.9,
         speed: 340,
@@ -401,7 +404,7 @@ export const ELEMENTS = {
     glow: 'rgba(255, 217, 26, 0.55)',
     description:
       'Le plus rapide : dash traversant et téléportation. Fragile, portée courte, punit les erreurs.',
-    stats: { speed: 5, weight: 2, power: 3, jump: 4, range: 3 },
+    stats: { speed: 5, weight: 2, power: 3, jump: 4, range: 2 },
     physics: {
       runSpeed: 470,
       airSpeed: 450,
@@ -424,7 +427,7 @@ export const ELEMENTS = {
         radius: 14,
         life: 0.13,
         gravity: 0,
-        stun: 0.18,
+        stun: 0.3,
       },
       forward: {
         name: 'Dash électrique',
@@ -436,10 +439,10 @@ export const ELEMENTS = {
         startup: 0.08,
         duration: 0.22,
         speed: 1050,
-        distance: 235,
+        distance: 231,
         pierce: true,
         invuln: 0.18,
-        stun: 0.15,
+        stun: 0.36,
       },
       up: {
         name: 'Téléportation',
@@ -467,7 +470,7 @@ export const ELEMENTS = {
         radius: 110,
         height: 95,
         bothSides: true,
-        stun: 0.25,
+        stun: 0.38,
       },
     },
     ult: {
@@ -484,7 +487,7 @@ export const ELEMENTS = {
       radius: 62,
       strikeInterval: 0.28,
       targeted: true,
-      stun: 0.2,
+      stun: 0.4,
     },
   },
 
@@ -495,7 +498,7 @@ export const ELEMENTS = {
     color2: '#dff6ff',
     glow: 'rgba(127, 212, 255, 0.55)',
     description:
-      'Contrôle : ralentit, gèle brièvement et rend le sol glissant. Dégâts modérés, plutôt lourde.',
+      'Contrôle : ralentit et rend le sol glissant, son blizzard peut geler. Dégâts modérés, plutôt lourde.',
     stats: { speed: 3, weight: 4, power: 3, jump: 3, range: 4 },
     physics: {
       runSpeed: 345,
@@ -531,7 +534,7 @@ export const ELEMENTS = {
         startup: 0.12,
         duration: 0.38,
         speed: 720,
-        distance: 275,
+        distance: 274,
         pierce: false,
         slow: { factor: 0.6, duration: 1.2 },
         trailDuration: 1.6,
@@ -583,6 +586,7 @@ export const ELEMENTS = {
       radius: 300,
       height: 320,
       tickInterval: 0.3,
+      pullForce: 0,
       slow: { factor: 0.45, duration: 2.4 },
       freeze: { duration: 1.6 },
       finalEject: true,
