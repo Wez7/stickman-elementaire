@@ -301,8 +301,8 @@ button.primary{background:linear-gradient(180deg,#0ea5e9,#0369a1);border-color:#
 /* Faible hauteur : le padding haut des panneaux survit aux règles .screen
    de compacité, le titre n'est jamais coupé. */
 @media (max-height:940px){
-  .panel-screen{padding-top:28px}
+  .panel-screen{padding-top:56px}
 }
 @media (max-height:720px){
-  .panel-screen{padding-top:22px}
+  .panel-screen{padding-top:48px}
 }
