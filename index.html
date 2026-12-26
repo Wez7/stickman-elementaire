@@ -88,14 +88,14 @@ button.primary{background:linear-gradient(180deg,#0ea5e9,#0369a1);border-color:#
    manettes/remappage, réglages de match, tournoi ===== */
 .panel-screen{justify-content:flex-start;overflow-y:auto;padding:32px 20px 40px;gap:16px}
 .panel-card{background:var(--panel);border:1px solid var(--line);border-radius:16px;
-  padding:20px 22px;width:min(860px,94vw);text-align:left}
-.panel-card.wide{width:min(1080px,96vw)}
+  padding:20px 22px;width:min(860px,100%);text-align:left}
+.panel-card.wide{width:min(1080px,100%)}
 .panel-title{font-size:clamp(24px,3.6vw,38px);font-weight:900;margin:0;letter-spacing:.03em}
 .panel-subtitle{color:var(--muted);font-size:15px;margin:0;max-width:760px;line-height:1.55}
 .panel-note{color:var(--muted);font-size:13px;line-height:1.55;margin:8px 0 0}
 .panel-actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
 .panel-actions button{font-size:16px;padding:11px 22px}
-.panel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;width:min(1080px,96vw)}
+.panel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:14px;width:min(1080px,100%)}
 .panel-row{display:flex;align-items:center;justify-content:space-between;gap:14px;
   padding:10px 0;border-bottom:1px solid rgba(125,211,252,.14)}
 .panel-row:last-child{border-bottom:none}
@@ -110,7 +110,7 @@ button.primary{background:linear-gradient(180deg,#0ea5e9,#0369a1);border-color:#
 .panel-table td.num,.panel-table th.num{text-align:right;font-variant-numeric:tabular-nums}
 
 /* Réglages : lignes libellé / valeur, steppers +/-, bascules */
-.settings-list{display:flex;flex-direction:column;width:min(720px,94vw);
+.settings-list{display:flex;flex-direction:column;width:min(720px,100%);
   background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:8px 22px;text-align:left}
 .settings-row{display:flex;align-items:center;justify-content:space-between;gap:16px;
   padding:12px 0;border-bottom:1px solid rgba(125,211,252,.14)}
@@ -148,7 +148,7 @@ button.primary{background:linear-gradient(180deg,#0ea5e9,#0369a1);border-color:#
 
 /* Tournoi local : tableau des manches */
 .tournament-bracket{display:flex;gap:22px;align-items:stretch;overflow-x:auto;
-  max-width:96vw;padding:6px 2px 12px}
+  width:min(1080px,100%);padding:6px 2px 12px}
 .tournament-round{display:flex;flex-direction:column;justify-content:space-around;gap:14px;min-width:216px}
 .tournament-round-title{color:var(--accent);font-weight:900;font-size:13px;
   letter-spacing:.14em;text-transform:uppercase;text-align:center;margin:0}
@@ -248,6 +248,71 @@ button.primary{background:linear-gradient(180deg,#0ea5e9,#0369a1);border-color:#
   #screen-menu nav button{font-size:14px;padding:7px 12px}
   .join-card{min-height:84px}
   .screen h2{font-size:26px}
+}
+
+/* ===== Correctif écrans panneaux : bornes et débordements =====
+   Cause du débordement Manettes : .panel-card gardait width:min(860px,94vw)
+   même placée dans .panel-grid — deux cartes de 860 px dans une grille de
+   1080 px, la colonne J2 sortait de l'écran et les libellés étaient masqués
+   par le chevauchement. Cause du titre coupé : les media queries de faible
+   hauteur (.screen{padding:16px…}) écrasaient le padding haut des panneaux,
+   et les enfants flex pouvaient se comprimer au lieu de faire défiler.
+   Ce bloc, en fin de fichier, verrouille la mise en page de tous les
+   écrans .panel-screen (entraînement, statistiques, manettes, réglages,
+   tournoi) sans changer le style visuel. */
+/* Contenu borné par le padding de l'écran, jamais par le viewport brut :
+   défilement vertical seul, aucun débordement horizontal. */
+.panel-screen{justify-content:flex-start;overflow-x:hidden;overflow-y:auto;
+  padding:32px 20px 40px;scrollbar-gutter:stable}
+/* Enfants non compressibles : quand le contenu dépasse la hauteur, c'est
+   l'écran qui défile, le titre et les cartes gardent leur taille. */
+.panel-screen>*{flex:0 0 auto;min-width:0;max-width:100%}
+.panel-title{line-height:1.18;padding-top:2px}
+.panel-subtitle{width:min(760px,100%)}
+.panel-actions{max-width:100%}
+.panel-actions button{min-width:0;max-width:100%;white-space:normal}
+/* Cartes de grille : la colonne décide de la largeur, pas la carte. */
+.panel-grid>.panel-card{width:auto;min-width:0}
+.panel-grid>*{min-width:0}
+/* Manettes : deux colonnes J1/J2 qui se partagent l'espace à égalité. */
+#screen-gamepads .panel-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* Lignes de remappage : bouton d'action flexible et lisible, badge du
+   bouton assigné tronqué proprement (« Appuie sur un bouton… »). */
+.panel-row{min-width:0}
+.panel-row>button{flex:1 1 auto;min-width:0;text-align:left;
+  font-size:16px;padding:10px 16px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.panel-row>.panel-key{flex:0 1 auto;min-width:0;max-width:46%;
+  overflow:hidden;text-overflow:ellipsis}
+/* Lignes de réglages (zone morte, participants du tournoi, entraînement) :
+   libellé flexible, contrôles bornés, champ nom et sélecteur contenus. */
+.settings-row>*{min-width:0}
+.settings-label{flex:1 1 auto;min-width:0}
+.settings-stepper{min-width:0;max-width:100%}
+.settings-stepper input.panel-key{width:150px;max-width:100%;min-width:0;
+  text-align:left;font-family:inherit}
+.settings-select{max-width:100%;min-width:0}
+/* Statistiques : le défilement horizontal reste dans la carte. */
+.stats-scroll{max-width:100%;min-width:0}
+/* Tournoi : les manches se partagent la largeur bornée du tableau. */
+.tournament-bracket{min-width:0}
+.tournament-round{flex:1 1 0;min-width:180px}
+.tournament-player>span:first-child{min-width:0;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.tournament-score{flex:0 0 auto}
+
+@media (max-width:760px){
+  /* Une seule colonne J1 puis J2, toujours sans débordement. */
+  #screen-gamepads .panel-grid{grid-template-columns:minmax(0,1fr)}
+  .panel-screen{padding:24px 12px 32px}
+}
+/* Faible hauteur : le padding haut des panneaux survit aux règles .screen
+   de compacité, le titre n'est jamais coupé. */
+@media (max-height:940px){
+  .panel-screen{padding-top:28px}
+}
+@media (max-height:720px){
+  .panel-screen{padding-top:22px}
 }
 
 </style>
