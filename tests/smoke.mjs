@@ -97,7 +97,7 @@ assert(p1.ultGauge === 0, 'ultime consommé');
 assert(stick.game.projectiles.length + stick.game.effects.length > 0, 'ultime produit des entités');
 // KO par éjection
 const stocks = p2.stocks;
-p2.x = 900; p2.y = -100; frames(5);
+p2.x = 1100; p2.y = -100; frames(5); // au-delà de la limite élargie (+1020)
 assert(p2.stocks === stocks - 1, `éjection = perte de vie (${stocks} -> ${p2.stocks})`);
 frames(90);
 assert(!p2.dead && p2.percent === 0, 'réapparition à 0%');
@@ -340,7 +340,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
 {
   const [, b] = reset();
   b.burn = 5; b.burnDps = 3; b.slow = 5; b.ulting = 5; b.cooldowns.special = 9;
-  b.x = 900; b.y = -100; frames(5); frames(95);
+  b.x = 1100; b.y = -100; frames(5); frames(95);
   assert(!b.dead && b.percent === 0 && b.burn === 0 && b.slow === 0 && b.ulting === 0
     && b.cooldowns.special === 0, 'réapparition sans statuts résiduels');
 }
@@ -350,7 +350,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   a.ultGauge = 260;
   tap('KeyT', 3); frames(40);
   assert(stick.game.effects.some(e => e.type === 'spawner'), 'ultime feu génère des météorites');
-  a.x = 900; a.y = -100; frames(6);
+  a.x = 1100; a.y = -100; frames(6);
   assert(!stick.game.effects.some(e => e.type === 'spawner'), 'générateur d\'ultime annulé au KO');
 }
 // Pause/reprise au clavier, hitstop préservé
@@ -382,7 +382,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   assert(stick.game.suddenDeath && a.stocks === 1 && a.percent === 150 && b.percent === 150,
     'égalité parfaite au timer = mort subite');
   const [c, d] = reset();
-  c.stocks = 1; d.stocks = 1; c.x = 900; d.x = -900; c.y = -100; d.y = -100;
+  c.stocks = 1; d.stocks = 1; c.x = 1100; d.x = -1100; c.y = -100; d.y = -100;
   frames(6);
   assert(stick.game.screen === 'fight' && stick.game.suddenDeath && c.stocks === 1 && d.stocks === 1,
     'double KO simultané = mort subite, pas de victoire arbitraire');
@@ -583,7 +583,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   stick.resetTraining(); frames(3);
   assert(b.percent === 80 && Math.abs(b.x - 190) < 2, 'entraînement : reset positions et %');
   const stocksBefore = b.stocks;
-  b.x = 900; b.y = -100; frames(100);
+  b.x = 1100; b.y = -100; frames(100);
   assert(stick.game.screen === 'fight' && b.stocks === stocksBefore && !b.dead && b.percent === 80,
     'entraînement : éjection sans perte de vie ni fin de match');
   stick.game.training.dummyMode = 'idle';
@@ -647,7 +647,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   assert(b.percent > 0 && b.diTime > 0 && Number.isFinite(b.diAngle),
     `DI exposée pendant le hitstun (angle ${b.diAngle.toFixed(2)})`);
   frames(20);
-  b.stocks = 1; b.x = 900; b.y = -100; frames(8);
+  b.stocks = 1; b.x = 1100; b.y = -100; frames(8);
   assert(stick.game.screen === 'result', 'journal : fin de match atteinte');
   const matches = stick.journal.listMatches();
   assert(matches.length === 1 && matches[0].winner === 0
@@ -1584,7 +1584,7 @@ reset();
     const stocks = a.stocks;
     key('KeyD'); key('KeyW'); tap('KeyG', 2); key('KeyD', false); key('KeyW', false);
     frames(12);
-    assert(!a.dead && a.stocks === stocks && a.x < 860 && a.y >= -665,
+    assert(!a.dead && a.stocks === stocks && a.x < 1020 && a.y >= -805,
       `D12 téléportation clampée (x=${a.x.toFixed(0)}, y=${a.y.toFixed(0)})`);
   }
   // D12 : bout portant jab/forward/grab/pilier, aucun trou mort.
@@ -2333,7 +2333,7 @@ reset();
       assert(land && land.pan < -0.05, `audio-hooks : atterrissage pan gauche (${land?.pan.toFixed(2)})`);
       // KO à droite : pan fort, clampé.
       [a, b] = reset('feu', 'glace');
-      a.x = -300; b.x = 900; b.y = -100;
+      a.x = -300; b.x = 1100; b.y = -100;
       calls.length = 0;
       frames(3);
       const ko = find('ko');
@@ -2395,6 +2395,212 @@ reset();
     delete globalThis.localStorage;
     reset('feu', 'glace');
   }
+}
+
+// ---------- Playtest 2026-12-26 : limites élargies, knockback +10 %,
+// accroupissement ----------
+// Seuils KO d'éjection directe mesurés dans le moteur réel : victime
+// Feu (poids de référence 1,0) lancée par la légère avant/haut de
+// chaque élément, aucune entrée (pas de DI, pas de récupération) ; KO
+// direct = franchissement de la limite avant redescente à hauteur de
+// départ. Avant (±860/-700, knockback ×1) mesuré par la même méthode :
+// avant centre moy 197,7 · avant bord moy 128,8 · haut centre moy
+// 246,5 · haut plateforme haute moy 175,7.
+const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.js');
+{
+  assert(stick.BLAST.left === -1020 && stick.BLAST.right === 1020
+    && stick.BLAST.top === -840 && stick.BLAST.bottom === 680
+    && stick.KNOCKBACK_MUL === 1.10,
+    'blast élargies ±1020/-840/680, knockback global ×1,10');
+  // Anciennes limites franchies sans KO, nouvelles limites = KO.
+  for (const [x, y, alive, label] of [
+    [1000, -100, true, 'x=1000 (ancienne limite 860) : vivant'],
+    [1030, -100, false, 'x=1030 : KO'],
+    [-1000, -100, true, 'x=-1000 : vivant'],
+    [0, -820, true, 'y=-820 (ancienne limite -700) : vivant'],
+    [0, -860, false, 'y=-860 : KO'],
+    [0, 660, true, 'y=660 (ancienne limite 560) : vivant'],
+    [0, 700, false, 'y=700 : KO'],
+  ]) {
+    const [, b] = reset();
+    const stocks = b.stocks;
+    b.x = x; b.y = y; b.vx = 0; b.vy = 0; b.onGround = false;
+    frames(3);
+    assert(alive ? (!b.dead && b.stocks === stocks) : (b.dead && b.stocks === stocks - 1),
+      `blast : ${label}`);
+  }
+  // Knockback +10 % exact dans applyHit (victime Feu, poids 1,0) :
+  // (0,75·400 + 6,4·100) × 1,10 = 1034 px/s ; push Eau ×1,10 aussi.
+  {
+    const [a, b] = reset('feu', 'feu');
+    a.x = -100; b.x = 0; b.percent = 90;
+    stick.applyHit(a, b, { damage: 10, knockback: 400, angle: 0, dir: 1 });
+    assert(Math.abs(b.vx - 1034) < 1,
+      `knockback +10 % : vx=${b.vx.toFixed(0)} px/s (avant : 940)`);
+    const [c, d] = reset('eau', 'feu');
+    c.x = -100; d.x = 0; d.percent = 0;
+    stick.applyHit(c, d, { damage: 0, knockback: 0, angle: 0, dir: 1, push: 100 });
+    assert(Math.abs(d.vx - 110) < 1, `push +10 % : vx=${d.vx.toFixed(0)} px/s`);
+  }
+  // Matrice des seuils KO directs, avant/après.
+  const directKO = (atk, move, start, p) => {
+    const [a, b] = reset(atk, 'feu');
+    const def = EL[atk].lights[move];
+    a.x = start.x > 0 ? -350 : 320; a.y = 0; a.facing = 1;
+    b.x = start.x; b.y = start.y; b.vx = 0; b.vy = 0; b.onGround = true;
+    b.percent = p - def.damage; b.invuln = 0; b.shielding = false;
+    stick.applyHit(a, b, { damage: def.damage, dir: 1, push: def.push,
+      knockback: def.finalKnockback ?? def.knockback,
+      angle: def.finalAngle ?? def.angle, move: def.name });
+    for (let i = 0; i < 240; i++) {
+      frames(1);
+      if (b.dead) return true;
+      if (i > 10 && b.vy > 0 && b.y >= start.y) return false;
+      if (b.onGround && b.hitstun <= 0) return false;
+    }
+    return false;
+  };
+  const threshold = (atk, move, start) => {
+    let lo = 0, hi = 320; // directKO(lo) faux, directKO(hi) vrai
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (directKO(atk, move, start, mid)) hi = mid; else lo = mid;
+    }
+    return hi;
+  };
+  for (const [move, start, label, beforeMean, minRatio] of [
+    ['forward', { x: 0, y: 0 }, 'avant centre', 197.7, 0.97],
+    ['forward', { x: 420, y: 0 }, 'avant bord', 128.8, 1.05],
+    ['up', { x: 0, y: 0 }, 'haut centre', 246.5, 0.97],
+    ['up', { x: 0, y: -300 }, 'haut plateforme haute', 175.7, 1.05],
+  ]) {
+    const ps = EL_ORDER.map(atk => threshold(atk, move, start));
+    const mean = ps.reduce((s, v) => s + v, 0) / ps.length;
+    const table = EL_ORDER.map((atk, i) => `${atk}:${ps[i]}`).join(' ');
+    assert(mean >= beforeMean * minRatio,
+      `seuils KO ${label} : ${table} moy=${mean.toFixed(1)} (avant ${beforeMean})`);
+    assert(Math.min(...ps) >= mean * 0.85,
+      `seuils KO ${label} : aucun élément >15 % plus tôt que la moyenne (min ${Math.min(...ps)}, moy ${mean.toFixed(1)})`);
+  }
+  // Caméra adaptée : zoom arrière 0,40, centre autorisé jusqu'à ±760,
+  // extrêmes du nouveau cadre tenus à l'écran.
+  {
+    const mkF = (x, y) => ({ x, y, vx: 0, vy: 0, dead: false, stocks: 3, respawn: 0 });
+    const wide = stick.cameraTarget([mkF(-1000, -800), mkF(1000, 600)]);
+    assert(wide.scale <= 0.40 + 1e-9 && stick.CAM.minScale === 0.40,
+      `caméra : zoom arrière élargi (scale ${wide.scale.toFixed(2)})`);
+    const side = stick.cameraTarget([mkF(1000, 0), mkF(1000, 0)]);
+    assert(side.x > 640 && side.x <= 760,
+      `caméra : centre suit la récupération lointaine (x=${side.x.toFixed(0)})`);
+    const fighters = [mkF(-1000, -800), mkF(1000, 600)];
+    stick.resetCamera(fighters);
+    for (let i = 0; i < 180; i++) stick.updateCamera(1 / 60, fighters);
+    const cam = stick.game.cam;
+    const inFrame = fighters.every(f => {
+      const sx = (f.x - cam.x) * cam.scale + 640;
+      const sy = (f.y - cam.y) * cam.scale + 360;
+      return sx >= 0 && sx <= 1280 && sy >= 0 && sy <= 720;
+    });
+    assert(inFrame, 'caméra : extrêmes ±1000/-800/600 tenus dans le cadre');
+  }
+  // Indicateur hors champ : direction + danger blast.
+  {
+    const cam = { x: 0, y: 0, scale: 1 };
+    assert(stick.offscreenIndicator({ x: 0, y: 0, percent: 0 }, cam) === null,
+      'indicateur : rien quand le combattant est dans le cadre');
+    const right = stick.offscreenIndicator({ x: 1000, y: 0, percent: 120 }, cam);
+    assert(right && right.x === 1240 && Math.abs(right.angle) < 0.2 && right.danger > 0.95,
+      `indicateur : bord droit, direction et danger (danger ${right?.danger.toFixed(2)})`);
+    const top = stick.offscreenIndicator({ x: 0, y: -800, percent: 90 }, cam);
+    assert(top && top.y === 40 && Math.abs(top.angle + Math.PI / 2) < 0.2 && top.danger > 0.9,
+      'indicateur : bord haut, direction et danger');
+  }
+}
+// Accroupissement moteur.
+{
+  // Entrée, hurtbox mesurée, ramper, relevé rapide, course reprise.
+  const [a, b] = reset();
+  a.x = 0; b.x = 320;
+  const standH = stick.hurtbox(a).h;
+  key('KeyS'); frames(10);
+  const crouchBox = stick.hurtbox(a);
+  assert(a.crouching && a.state === 'crouch' && a.crouchAmount > 0.95,
+    'accroupi : bas maintenu sur la principale = état crouch exposé');
+  assert(standH === 92 && Math.abs(crouchBox.h - 54) < 1
+    && Math.abs(crouchBox.y - (a.y - 54)) < 1 && Math.abs(a.hurtH - 54) < 1,
+    `accroupi : hurtbox 92 -> ${crouchBox.h.toFixed(0)} px de haut, sommet à y-54`);
+  const x0 = a.x;
+  key('KeyD'); frames(30);
+  assert(a.crouching && Math.abs(a.vx) <= 60 && a.x - x0 > 10 && a.x - x0 < 45
+    && a.dashTime === 0,
+    `accroupi : ramper plafonné (vx=${a.vx.toFixed(0)}, +${(a.x - x0).toFixed(0)} px en 0,5 s, pas de dash)`);
+  key('KeyD', false); key('KeyS', false); frames(4);
+  assert(!a.crouching && a.crouchAmount === 0 && a.state !== 'crouch',
+    'accroupi : relâcher bas = relevé complet en 4 frames');
+  key('KeyD'); frames(20); key('KeyD', false);
+  assert(a.vx > 250, `accroupi : course reprise sans lag après relevé (vx=${a.vx.toFixed(0)})`);
+  // Attaque bas depuis l'accroupi.
+  const [c, d] = reset();
+  c.x = 0; d.x = 55; c.facing = 1;
+  key('KeyS'); frames(8);
+  assert(c.crouching, 'accroupi : posture avant attaque bas');
+  tap('KeyF', 2);
+  assert(c.attack?.key === 'down', 'accroupi : bas+attaque = attaque bas');
+  frames(25); key('KeyS', false);
+  assert(d.percent > 0, `accroupi : attaque bas touche (${d.percent.toFixed(0)}%)`);
+  // Plateforme fine : descente prioritaire, bas maintenu sans
+  // enchaînement ni accroupissement sur la fine, accroupi une fois
+  // posé sur la principale.
+  const [e, f] = reset();
+  f.x = 320; e.x = 20; e.y = -300; e.vx = 0; e.vy = 0; e.onGround = true; frames(3);
+  key('KeyS'); key('KeyD'); frames(5);
+  assert(!e.onGround && !e.crouching, 'accroupi : bas franc sur fine = descente, pas accroupi');
+  for (let i = 0; i < 90 && !e.onGround; i++) frames(1);
+  key('KeyD', false); frames(35);
+  assert(e.onGround && e.y === -150 && !e.crouching && !e.attack,
+    'accroupi : bas maintenu sur fine = ni enchaînement ni accroupi');
+  key('KeyS', false); frames(3);
+  key('KeyS'); frames(2);
+  assert(!e.onGround, 'accroupi : ré-appui bas sur fine redescend');
+  for (let i = 0; i < 90 && !e.onGround; i++) frames(1);
+  frames(15);
+  assert(e.onGround && e.y === 0 && e.crouching,
+    'accroupi : bas maintenu après descente = accroupi sur la principale');
+  key('KeyS', false); frames(5);
+  // Pas en l'air, pas en hitstun, bouclier prioritaire.
+  const [g, h] = reset();
+  h.x = 320; g.x = 0; g.y = -220; g.vy = 0; g.onGround = false;
+  key('KeyS'); frames(5);
+  assert(!g.onGround && !g.crouching, 'accroupi : jamais en l\'air');
+  key('KeyS', false); frames(60);
+  g.x = 0; g.y = 0; g.vx = 0; g.onGround = true; frames(3);
+  key('KeyS'); frames(8);
+  assert(g.crouching, 'accroupi : posture avant coup reçu');
+  stick.applyHit(h, g, { damage: 5, knockback: 300, angle: 40, dir: -1 });
+  assert(!g.crouching && g.crouchAmount === 0 && g.hitstun > 0,
+    'accroupi : coup reçu déplie net, pas d\'accroupi en hitstun');
+  frames(5);
+  assert(!g.crouching, 'accroupi : bas maintenu en hitstun/chute = pas accroupi');
+  key('KeyS', false);
+  const [i, j] = reset();
+  j.x = 320; i.x = 0;
+  key('KeyS'); key('KeyH'); frames(10);
+  assert(i.shielding && !i.crouching, 'accroupi : bouclier prioritaire sur bas maintenu');
+  key('KeyH', false); frames(6);
+  assert(i.crouching, 'accroupi : bouclier relâché, bas maintenu = accroupi');
+  key('KeyS', false); frames(5);
+  // La hurtbox réduite passe sous l'attaque haut adverse (debout : touché).
+  const [k, l] = reset('feu', 'glace');
+  k.x = -17; l.x = 17; k.facing = 1;
+  key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(25);
+  assert(l.percent > 0, `accroupi : debout, l'attaque haut touche (${l.percent.toFixed(0)}%)`);
+  const [m, n] = reset('feu', 'glace');
+  m.x = -17; n.x = 17; m.facing = 1;
+  key('ArrowDown'); frames(10);
+  assert(n.crouching, 'accroupi : J2 flèche bas maintenue = accroupi');
+  key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(25);
+  assert(n.percent === 0, 'accroupi : hurtbox 54 px passe sous l\'attaque haut');
+  key('ArrowDown', false); frames(5);
 }
 
 // 600 frames de combat chaotique sans plantage
