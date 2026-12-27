@@ -2,7 +2,8 @@
 class El {
   constructor(tag = 'div') {
     this.tag = tag; this.children = []; this.style = {}; this._qs = {};
-    this.textContent = ''; this._innerHTML = ''; this._listeners = {};
+    this._textContent = ''; this._innerHTML = ''; this._listeners = {};
+    this._htmlWrites = 0; this._textWrites = 0;
     this.classList = {
       _s: new Set(),
       add: (c) => this.classList._s.add(c),
@@ -14,8 +15,15 @@ class El {
   // innerHTML remplace les enfants, comme le vrai DOM (les écrans injectés
   // se reconstruisent via panelHeader : sans ça, les anciens boutons
   // s'accumuleraient dans le harnais).
-  set innerHTML(v) { this._innerHTML = v; this.children = []; }
+  set innerHTML(v) { this._htmlWrites++; this._innerHTML = v; this.children = []; }
   get innerHTML() { return this._innerHTML; }
+  set textContent(v) {
+    this._textWrites++; this._textContent = v; this.children = [];
+  }
+  get textContent() {
+    return this._textContent
+      + this.children.map((c) => c.textContent || '').join('');
+  }
   set className(v) { this.classList._s = new Set(v.split(' ').filter(Boolean)); }
   get className() { return [...this.classList._s].join(' '); }
   querySelector(sel) { return this._qs[sel] ??= new El(); }
@@ -47,6 +55,7 @@ globalThis.window = globalThis;
 globalThis.document = {
   getElementById: (id) => byId[id] ??= new El(id === 'game' ? 'canvas' : 'div'),
   createElement: (tag) => new El(tag),
+  createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
   addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); },
   documentElement: { requestFullscreen() {} },
   hidden: false,
@@ -436,14 +445,14 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   assert(b.percent === 0 && mur && mur.spec.solidWall && mur.platform && mur.hp === 22,
     `Rempart jaillissant : mur solide+plateforme posé (PV ${mur?.hp}), adversaire en hauteur intact`);
 }
-// Plaque gelée (adapté vague 2, remplace Sol gelé) : aucun dégât,
-// adversaire sans adhérence sur la plaque, plafond 1
+// Plaque gelée (adapté vague 2, remplace Sol gelé) : pas de dégât
+// direct au lancer, tics de zone ensuite, adversaire sans adhérence
 {
   const [a, b] = reset('glace', 'feu');
   a.x = -60; b.x = 40;
   key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(35);
-  assert(b.percent === 0 && stick.game.surfaces.some(su => su.type === 'glace'),
-    'Plaque gelée posée, aucun dégât direct');
+  assert(b.percent <= 1.1 && stick.game.surfaces.some(su => su.type === 'glace'),
+    `Plaque gelée posée, aucun dégât direct (tics de zone seuls : ${b.percent.toFixed(1)}%)`);
   const eff = stick.surfaceEffectFor(b);
   assert(eff.frictionMul <= 0.15 && eff.accelMul <= 0.45,
     `Plaque gelée : adversaire sans adhérence (friction x${eff.frictionMul}, accel x${eff.accelMul})`);
@@ -1929,12 +1938,12 @@ reset();
   assert(stick.game.screen === 'controls' && focused('btn-controls-back'),
     'nav manette : A ouvre l\'écran visé, focus sur Retour');
   tapBtn(1);
-  assert(stick.game.screen === 'menu' && focused('btn-play'),
-    'nav manette : B revient au menu principal');
+  assert(stick.game.screen === 'menu' && focused('btn-controls'),
+    'nav manette : B revient au menu, focus restauré sur Contrôles');
   // Réglages de match : gauche/droite ajuste vies et temps, focus conservé
   // malgré la reconstruction de l'écran à chaque ajustement.
   stick.settings.stocks = 3; stick.settings.time = 300;
-  for (let i = 0; i < 7; i++) tapBtn(13); // play -> ... -> Réglages de match
+  for (let i = 0; i < 6; i++) tapBtn(13); // Contrôles (focus restauré) -> ... -> Réglages
   tapBtn(0);
   assert(stick.game.screen === 'settings' && stick.navFocus()?.index === 0,
     'nav manette : réglages ouverts, focus initial sur Vies');
@@ -1950,7 +1959,10 @@ reset();
   tapBtn(14);
   assert(stick.settings.time === 300, 'nav manette : gauche réajuste le temps');
   tapBtn(1);
-  assert(stick.game.screen === 'menu', 'nav manette : B quitte les réglages');
+  assert(stick.game.screen === 'menu'
+    && stick.navFocus()?.text === 'Réglages',
+    'nav manette : B quitte les réglages, focus restauré sur Réglages');
+  tapBtn(12); tapBtn(12); tapBtn(12); tapBtn(12); tapBtn(12); tapBtn(12); tapBtn(12);
   // Attribution : A sur Jouer ouvre l'attribution, B retourne sans attribuer.
   frames(2);
   assert(focused('btn-play'), 'nav manette : menu, focus Jouer avant attribution');
@@ -3229,6 +3241,82 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(h.wet > 0 && g.wet === 0, 'surface applyWet mouille l\'adversaire seul');
 }
 
+
+// 4b. Surfaces posées au sol : dégâts en tics, statuts, limites, immunité
+{
+  // Glace : grâce 0,35 s, tic 1,1 % toutes les 0,5 s, jauge + slow,
+  // propriétaire immunisé sur sa propre plaque.
+  const [a, b] = reset('glace', 'feu');
+  stick.spawnSurface(a, { type: 'glace', x: 0, y: 0, w: 500, duration: 9 });
+  a.x = -100; a.y = 0; a.onGround = true;
+  b.x = 100; b.y = 0; b.onGround = true; b.vx = 0;
+  frames(15);
+  assert(b.percent === 0, 'surface glace : aucun dégât pendant la grâce 0,35 s');
+  frames(15);
+  assert(Math.abs(b.percent - 1.1) < 0.01 && b.freezeGauge >= 5 && b.slow > 0,
+    `surface glace : 1er tic ${b.percent.toFixed(1)}%, jauge ${b.freezeGauge}, slow actif`);
+  assert(a.percent === 0 && a.freezeGauge === 0,
+    'surface glace : propriétaire immunisé (dégâts et statut)');
+  frames(60);
+  assert(Math.abs(b.percent - 3.3) < 0.01,
+    `surface glace : cadence 0,5 s, 3 tics en 1,5 s (${b.percent.toFixed(1)}%)`);
+  // Plafond par surface : 8 % maximum, même en restant planté dessus.
+  frames(300);
+  assert(Math.abs(b.percent - 8) < 0.01,
+    `surface glace : plafond 8% par surface atteint et tenu (${b.percent.toFixed(1)}%)`);
+  // Bouclier : tics absorbés en PV de bouclier, aucun % ni statut.
+  const [c, d] = reset('glace', 'feu');
+  stick.spawnSurface(c, { type: 'glace', x: 0, y: 0, w: 500, duration: 9 });
+  c.x = -320; d.x = 0; d.y = 0; d.onGround = true; d.vx = 0;
+  key('Numpad3'); frames(40); key('Numpad3', false);
+  assert(d.percent === 0 && d.freezeGauge === 0 && d.shieldHp < 60,
+    `surface glace : bouclier absorbe les tics (PV ${d.shieldHp.toFixed(1)}/60, 0%)`);
+  // Invulnérabilité : compteur en pause, reprise après expiration.
+  d.invuln = 5; frames(40);
+  assert(d.percent === 0, 'surface glace : invulnérable, aucun tic');
+  d.invuln = 0; frames(40);
+  assert(d.percent > 0, `surface glace : tics reprennent après invulnérabilité (${d.percent.toFixed(1)}%)`);
+  // Pas d'empilement : plaque + segments de traînée superposés = 1 cadence.
+  const [e, f] = reset('glace', 'feu');
+  stick.spawnSurface(e, { type: 'glace', x: 0, y: 0, w: 500, duration: 9, maxPerType: 5 });
+  stick.spawnSurface(e, { type: 'glace-patin', x: 0, y: 0, w: 500, duration: 9, maxPerType: 5 });
+  stick.spawnSurface(e, { type: 'glace-ult', x: 0, y: 0, w: 500, duration: 9, maxPerType: 5 });
+  e.x = -320; f.x = 0; f.y = 0; f.onGround = true; f.vx = 0;
+  frames(90);
+  assert(Math.abs(f.percent - 3.3) < 0.01,
+    `surfaces superposées : une seule cadence, pas d'empilement (${f.percent.toFixed(1)}% en 1,5 s)`);
+  // Sortir de la zone arrête les tics.
+  f.x = 420; frames(60);
+  assert(Math.abs(f.percent - 3.3) < 0.01,
+    'surface glace : hors zone, plus aucun tic');
+  // Autres éléments posés : eau mouille, boue ralentit, feu brûle,
+  // foudre marque, tick:false = friction seule.
+  const cases = [
+    ['eau', 'eau', (t) => t.wet > 0, 'mouillé'],
+    ['terre', 'boue', (t) => t.slow > 0, 'slow'],
+    ['feu', 'braises', (t) => t.burn > 0, 'brûlure'],
+    ['foudre', 'ligne', (t) => t.marked > 0, 'marque'],
+  ];
+  for (const [el, type, check, label] of cases) {
+    const [o, t] = reset(el, 'glace');
+    stick.spawnSurface(o, { type, x: 0, y: 0, w: 500, duration: 9 });
+    o.x = -320; t.x = 0; t.y = 0; t.onGround = true; t.vx = 0;
+    frames(40);
+    assert(t.percent > 0 && check(t) && o.percent === 0,
+      `surface ${type} : dégâts ${t.percent.toFixed(1)}% + ${label}, propriétaire immunisé`);
+  }
+  const [o2, t2] = reset('glace', 'feu');
+  stick.spawnSurface(o2, { type: 'glace', x: 0, y: 0, w: 500, duration: 9, tick: false });
+  o2.x = -320; t2.x = 0; t2.y = 0; t2.onGround = true;
+  frames(90);
+  assert(t2.percent === 0 && t2.freezeGauge === 0,
+    'surface tick:false : friction seule, aucun dégât');
+  assert(stick.SURFACE_TICKS.glace.damage === 1.1
+    && stick.surfaceTickProfile('glace-patin', 'glace').cap === 8
+    && stick.surfaceTickProfile('inconnu', 'air').damage === 0.7,
+    'surfaces : profils de tics par type (glace-*) et par élément');
+}
+
 // 5. Grappin pendulaire
 {
   const [a, b] = reset('eau', 'glace');
@@ -3423,13 +3511,19 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     'plateforme temporaire : tap bas, traversée comme une fine');
   frames(60);
   assert(a.onGround && a.y === 0, 'après traversée, atterrissage principale');
-  // Spawn sur un combattant : éjection douce vers le haut
+  // Spawn sur l'adversaire au sol : jamais soulevé par le spawn adverse
   const [c, d] = reset('terre', 'glace');
   c.x = -340; d.x = 200; d.y = 0; d.onGround = true;
   stick.spawnObject(c, { type: 'plaque', x: 200, y: -30, w: 140, h: 60,
     duration: 9, platform: true });
-  assert(d.y === -60 && d.onGround,
-    'plateforme spawn sur combattant : éjecté sur le dessus, pas piégé');
+  assert(d.y === 0 && d.onGround,
+    'plateforme spawn sur adversaire au sol : pas soulevé, reste sur son sol');
+  // Spawn sous le propriétaire : éjection douce sur le dessus
+  c.x = -200; c.y = 0; c.onGround = true;
+  stick.spawnObject(c, { type: 'plaque-proprio', x: -200, y: -30, w: 140, h: 60,
+    duration: 9, platform: true });
+  assert(c.y === -60 && c.onGround,
+    'plateforme spawn sous propriétaire : posé sur le dessus, pas piégé');
   // Expiration sous les pieds
   const [e, f] = reset('glace', 'feu');
   f.x = 340;
@@ -5817,14 +5911,22 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(stick.navFocus()?.text === 'Retour', 'manette entraînement spatiale : bas étiquettes -> Retour');
     tapBtn(1);
     assert(stick.game.screen === 'menu', 'manette entraînement spatiale : B retour au menu');
-    // Lancer à la manette, pause entraînement complète, reset, B reprend.
-    stick.input.joinState[0] = { source: 'gamepad', gamepadIndex: 0, gamepadId: pad.id, label: 'test' };
-    stick.input.joinState[1] = { source: 'keyboard2', gamepadIndex: null, gamepadId: null, label: 'Clavier J2' };
+    // Lancer à la manette SANS attribution préalable (flux réel : la
+    // manette a navigué les menus, elle devient J1), pause entraînement
+    // complète, reset, B reprend.
+    stick.input.resetJoin();
     stick.openTraining(); frames(3);
     tapBtn(0);
     assert(stick.game.screen === 'fight' && stick.game.mode === 'training'
-      && stick.game.fighters[1].percent === 10,
-      'manette entraînement : A lance, % mannequin appliqué');
+      && stick.game.fighters[1].percent === 10
+      && stick.input.joinState[0].source === 'gamepad'
+      && stick.input.joinState[0].gamepadIndex === 0,
+      'manette entraînement : A lance sans attribution préalable, manette = J1, % mannequin appliqué');
+    // La manette pilote le combattant tout de suite (stick droite).
+    const xBeforePad = stick.game.fighters[0].x;
+    pad.axes = [1, 0, 0, 0]; frames(20); pad.axes = [0, 0, 0, 0]; frames(3);
+    assert(stick.game.fighters[0].x > xBeforePad + 40,
+      `manette entraînement : stick déplace J1 (${xBeforePad.toFixed(0)} -> ${stick.game.fighters[0].x.toFixed(0)})`);
     stick.game.fighters[0].x = 0; stick.game.fighters[1].x = 60;
     tapBtn(9); // Start : pause
     assert(stick.game.screen === 'pause', 'manette entraînement : Start ouvre la pause');
@@ -5864,6 +5966,23 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(stick.game.screen === 'pause', 'manette pause entraînement : pause rouverte');
     tapBtn(1);
     assert(stick.game.screen === 'fight', 'manette pause entraînement : B reprend le combat');
+    // Entraînement repassé au clavier : le premier appui manette reprend
+    // la main en J1 et agit (X = attaque), sans repasser par les menus.
+    stick.input.autoAssignKeyboard(); frames(3);
+    stick.game.fighters[0].attack = null;
+    setBtn(2, true); frames(4); setBtn(2, false); frames(3);
+    assert(stick.input.joinState[0].source === 'gamepad'
+      && stick.game.fighters[0].attack !== null,
+      'manette entraînement : appui en plein combat attribue J1 et attaque');
+    frames(40);
+    // Start d'une manette non attribuée : attribution + pause le même appui.
+    stick.input.autoAssignKeyboard(); frames(3);
+    tapBtn(9);
+    assert(stick.input.joinState[0].source === 'gamepad'
+      && stick.game.screen === 'pause',
+      'manette entraînement : Start non attribué attribue J1 et ouvre la pause');
+    tapBtn(1);
+    assert(stick.game.screen === 'fight', 'manette entraînement : B reprend après prise de main');
     Object.defineProperty(globalThis, 'navigator', {
       value: { getGamepads: () => [] }, configurable: true,
     });
@@ -6380,10 +6499,28 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       'vague4 : début de match, apparition lancée, compte à rebours 3,2 s et positions inchangés');
     frames(10);
     assert(a.spawnT !== null && stick.game.countdown > 2.9,
-      'vague4 : apparition terre (24f) en cours pendant le compte à rebours');
+      'vague4 : apparition terre en cours pendant le compte à rebours');
     frames(25);
-    assert(a.spawnT === null && b.spawnT === null && stick.game.countdown > 2.4,
-      'vague4 : apparitions terminées et nettoyées avant le GO, aucun retard ajouté');
+    assert(a.spawnT !== null && stick.game.countdown > 2.4,
+      'spawn long : terre (1,20 s) toujours en cours à ~0,58 s, compte à rebours inchangé');
+    frames(45);
+    assert(a.spawnT === null && b.spawnT === null && stick.game.countdown > 1.7
+      && a.invuln === 0 && b.invuln === 0,
+      'spawn long : apparitions terminées avant le GO, aucune invulnérabilité au GO, aucun retard ajouté');
+    // Durées étirées x3, identiques début de match et réapparition.
+    const durs = {};
+    for (const el of els) {
+      const f = { element: el };
+      durs[el] = stick.spawnDuration(f);
+    }
+    assert(stick.SPAWN_TIME_SCALE === 3
+      && Math.abs(durs.foudre - 0.4) < 1e-9 && Math.abs(durs.feu - 0.6) < 1e-9
+      && Math.abs(durs.air - 0.7) < 1e-9 && Math.abs(durs.glace - 0.8) < 1e-9
+      && Math.abs(durs.eau - 1.0) < 1e-9 && Math.abs(durs.terre - 1.2) < 1e-9,
+      `spawn long : durées foudre ${durs.foudre.toFixed(2)} feu ${durs.feu.toFixed(2)} air ${durs.air.toFixed(2)} glace ${durs.glace.toFixed(2)} eau ${durs.eau.toFixed(2)} terre ${durs.terre.toFixed(2)} s`);
+    assert(els.every((el) => stick.spawnInvuln({ element: el })
+      >= stick.spawnDuration({ element: el }) + 0.5),
+      'spawn long : invulnérabilité réapparition couvre animation + chute, chaque élément');
   }
   // Réapparition après KO : position (0,-340), invuln 2 s, contrôle immédiat
   // pendant l'animation, puis nettoyage au KO suivant.
@@ -6395,11 +6532,18 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     let guard = 0;
     while (b.dead && guard++ < 140) frames(1);
     assert(!b.dead && Math.abs(b.x) < 1 && b.y > -341 && b.y < -330
-      && b.invuln > 1.9 && b.invuln <= 2 && b.spawnT !== null && b.spawnKind === 'respawn',
-      `vague4 : réapparition (0,${b.y.toFixed(0)}), invuln ${b.invuln.toFixed(2)} s inchangée, apparition lancée`);
+      && b.invuln > 1.65 && b.invuln <= 1.76 && b.spawnT !== null && b.spawnKind === 'respawn',
+      `spawn long : réapparition (0,${b.y.toFixed(0)}), invuln ${b.invuln.toFixed(2)} s = animation terre 1,20 + chute 0,55`);
     key('ArrowLeft'); frames(8); key('ArrowLeft', false);
-    assert(b.x < -5 && b.spawnT !== null,
-      `vague4 : contrôle immédiat pendant l'apparition terre (x=${b.x.toFixed(0)}, animation en cours)`);
+    assert(b.x < -5 && b.spawnT !== null && b.invuln > 1.4,
+      `spawn long : contrôle immédiat pendant l'apparition terre (x=${b.x.toFixed(0)}, animation et invulnérabilité en cours)`);
+    // Attaquer pendant l'apparition : matérialisation immédiate, attaque
+    // au timing normal, invulnérabilité d'apparition tombée (pas de coup
+    // gratuit depuis un corps invulnérable).
+    tap('Numpad1', 2); frames(2);
+    assert(b.spawnT === null && b.invuln === 0 && b.attack !== null,
+      'spawn long : attaque pendant apparition = matérialisé, vulnérable, attaque partie sans latence');
+    frames(40);
     // Expiration naturelle exacte par le hook moteur.
     stick.advanceSpawn(b, 1);
     assert(b.spawnT === null && b.spawnKind === null,
@@ -7143,25 +7287,28 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   };
 
   // Bras profilé : fractions du diamètre de tête D=28 px
-  // (épaule/biceps/coude pincé/avant-bras/poignet/poing), liseré
+  // (épaule/biceps/coude pincé/avant-bras/poignet/main), liseré
   // crème de séparation quand le bras avant croise le torse.
+  // Main 0,26 D (avis Gemini) : plus fine que l'épaule 0,28, le
+  // poignet pincé à 0,16 fait ressortir le poing sans le gonfler.
   const armMatch = renderSrc.match(/const ARM_PROFILE = \[([^\]]+)\]/);
   const armProfile = armMatch ? armMatch[1].split(',').map((s) => parseFloat(s)) : [];
-  assert(JSON.stringify(armProfile) === JSON.stringify([0.28, 0.25, 0.19, 0.21, 0.17, 0.29])
+  assert(JSON.stringify(armProfile) === JSON.stringify([0.28, 0.25, 0.19, 0.21, 0.16, 0.26])
     && renderSrc.includes('const HEAD_D = 28')
     && armProfile[2] < armProfile[1] && armProfile[2] < armProfile[3]
-    && armProfile[5] === Math.max(...armProfile),
-    `bras profil : fractions D ${armProfile.join('/')} (D=28 px, coude pincé 0,19, poignet 0,17, main 0,29)`);
+    && armProfile[4] < armProfile[3] && armProfile[4] < armProfile[5]
+    && armProfile[5] < armProfile[0],
+    `bras profil : fractions D ${armProfile.join('/')} (D=28 px, coude pincé 0,19, poignet 0,16, main 0,26)`);
   const drawArmSrc = renderSrc.slice(renderSrc.indexOf('function drawArm'),
     renderSrc.indexOf('function drawLimb'));
   const idle = recCtx();
   render.drawStickman(idle.ctx, { element: 'feu', playerIndex: 0, label: 'J1',
     x: 0, y: 0, vx: 0, vy: 0, facing: 1, percent: 0, state: 'idle',
     stateTime: 0.4, onGround: true, shieldHp: 60 }, 1.3);
-  assert(drawArmSrc.includes('opts.separation') && drawArmSrc.includes('w + 3.4')
+  assert(drawArmSrc.includes('opts.separation') && drawArmSrc.includes('w + 3.2')
     && drawArmSrc.includes('ctx.fillStyle = PAPER_HI')
     && (idle.rec.fills['#faf5ea'] || 0) >= 2,
-    `bras profil : liseré crème présent (séparation +3,4 px en #faf5ea, ${idle.rec.fills['#faf5ea']} aplats crème en idle : liseré + œil)`);
+    `bras profil : liseré crème présent (séparation +3,2 px en #faf5ea, ${idle.rec.fills['#faf5ea']} aplats crème en idle : liseré + œil)`);
 
   // Décor arène chargé (Image factice) : lavis dessiné à
   // decorAlpha, ligne d'eau de l'image (68 % de sa hauteur) posée
@@ -7270,6 +7417,274 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     && gameSrc.includes('DECOR_MENU') && gameSrc.includes("$('menu-duel')")
     && gameSrc.includes('drawMenuDuel') && gameSrc.includes('menuDuelStats'),
     'menu décor JS : décor posé par game.js depuis DECOR_MENU, canvas menu-duel branché sur drawMenuDuel');
+  reset();
+}
+
+
+// ---------- Audit intégration finale 2026-12-27 ----------
+// Pressed conservés à 120/144 Hz en slowmo : un appui né sur un rAF
+// sans pas de simulation ne doit pas être écrasé par le rAF suivant.
+{
+  const framesDt = (n, dtMs) => {
+    for (let i = 0; i < n; i++) {
+      now += dtMs; const cb = rafCb; rafCb = null; cb(now);
+    }
+  };
+  for (const hz of [120, 144]) {
+    const [a, b] = reset('feu', 'glace');
+    a.x = -60; b.x = 0; a.facing = 1; a.vx = 0;
+    stick.game.slowmo = 5;
+    key('KeyF');
+    framesDt(1, 1000 / hz);
+    key('KeyF', false);
+    let attacked = !!a.attack;
+    for (let i = 0; i < 40 && !attacked; i++) {
+      framesDt(1, 1000 / hz);
+      attacked = !!a.attack;
+    }
+    stick.game.slowmo = 0;
+    assert(attacked,
+      `pressed ${hz} Hz slowmo : appui bref conservé jusqu'au pas (attaque partie)`);
+    frames(40);
+  }
+}
+// Champs éditables : touches de jeu ignorées, pas de preventDefault.
+{
+  reset();
+  let prevented = 0;
+  const targets = [
+    { tagName: 'INPUT' }, { tagName: 'TEXTAREA' }, { tagName: 'SELECT' },
+    { tagName: 'DIV', isContentEditable: true },
+  ];
+  for (const target of targets) {
+    for (const fn of listeners.keydown || []) {
+      fn({ code: 'KeyF', repeat: false, target,
+        preventDefault() { prevented++; } });
+    }
+    for (const fn of listeners.keyup || []) {
+      fn({ code: 'KeyF', target, preventDefault() { prevented++; } });
+    }
+  }
+  frames(5);
+  assert(prevented === 0 && !stick.game.fighters[0].attack
+    && !stick.input.players[0].held.attack,
+    'tournoi noms : INPUT/TEXTAREA/SELECT/contentEditable ignorés, aucun preventDefault');
+}
+// lockChoice : timer 450 annulé au déverrouillage et revérifié.
+{
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  let scheduled = null; let cleared = 0;
+  globalThis.setTimeout = (fn, ms) => { scheduled = { fn, ms }; return 4242; };
+  globalThis.clearTimeout = (id) => { if (id === 4242) cleared++; };
+  try {
+    stick.input.autoAssignKeyboard();
+    stick.openSelect();
+    stick.lockChoice(0);
+    stick.lockChoice(1);
+    assert(scheduled && scheduled.ms === 450,
+      'lockChoice : lancement différé 450 ms programmé');
+    // Déverrouillage simulé puis échéance : pas de lancement.
+    stick.game.locked[1] = false;
+    scheduled.fn();
+    assert(stick.game.screen === 'select',
+      'lockChoice : échéance revérifiée, déverrouillé = pas de match');
+    stick.lockChoice(1);
+    stick.cancelLockTimer();
+    assert(cleared >= 1, 'lockChoice : timer annulable explicitement');
+  } finally {
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  }
+  reset();
+}
+// Audio : retard de planification clampé, pas de rattrapage en rafale.
+{
+  const snd = stick.sound;
+  const saved = { ctx: snd.ctx, playing: snd.musicPlaying,
+    next: snd._nextStepTime, step: snd._musicStep };
+  let steps = 0;
+  snd.ctx = { currentTime: 100 };
+  snd.musicPlaying = true;
+  snd._nextStepTime = 0; // 100 s de retard (onglet caché)
+  snd._musicStep = 0;
+  snd._scheduleStep = () => { steps++; };
+  snd._scheduleMusic();
+  const ok = steps > 0 && steps <= 4 && snd._nextStepTime >= 100;
+  delete snd._scheduleStep;
+  snd.ctx = saved.ctx; snd.musicPlaying = saved.playing;
+  snd._nextStepTime = saved.next; snd._musicStep = saved.step;
+  assert(ok, `audio schedule : retard clampé, ${steps} pas planifiés (pas de rafale)`);
+}
+// Tournoi : nom hostile reste du texte (tableau + résultat).
+{
+  const evil = '<img src=x onerror=alert(1)>';
+  stick.startTournament([
+    { name: evil, element: 'feu' }, { name: 'Bob', element: 'glace' },
+    { name: 'Cid', element: 'eau' }, { name: 'Dee', element: 'air' },
+  ]);
+  const bracketText = byId['screen-tournament'].textContent;
+  const [a, b] = reset('feu', 'glace');
+  stick.game.mode = 'tournament';
+  stick.game.names = [evil, 'Bob'];
+  stick.game.timer = 0.01;
+  a.percent = 0; b.percent = 50;
+  frames(5);
+  const detail = byId['result-detail'];
+  assert(bracketText.includes(evil) && detail.textContent.includes(evil)
+    && detail.innerHTML === '' && stick.game.screen === 'result',
+    'tournoi noms : échappement textContent, aucun innerHTML injecté');
+  stick.game.mode = 'match';
+  stick.game.names = ['Joueur 1', 'Joueur 2'];
+  reset();
+}
+// Surfaces : plafond propriétaire famille glace cohérent.
+{
+  const [a, b] = reset('glace', 'feu');
+  b.x = 340;
+  for (let i = 0; i < 6; i++) {
+    stick.spawnSurface(a, { type: 'glace-patin', x: -300 + i * 60, y: 0,
+      w: 100, duration: 9, maxPerType: 6, maxPerOwner: 10 });
+  }
+  stick.spawnSurface(a, { type: 'glace', x: 0, y: 0, w: 300, duration: 9,
+    maxPerType: 1 });
+  assert(stick.game.surfaces.length === 7,
+    `surfaces famille glace : plaque après traînée, plafond propriétaire 10 (${stick.game.surfaces.length}/7)`);
+  for (let i = 0; i < 5; i++) {
+    stick.spawnSurface(a, { type: 'glace-ult', x: -200 + i * 80, y: 0,
+      w: 100, duration: 9, maxPerType: 5, maxPerOwner: 10 });
+  }
+  assert(stick.game.surfaces.length === 10,
+    `surfaces famille glace : plafond propriétaire tenu (${stick.game.surfaces.length}/10)`);
+}
+// Surfaces : grâce + plafond partagés sur traînée, sélection alignée.
+{
+  const tick = { damage: 4, interval: 0.2, grace: 0.1, cap: 8 };
+  const [a, b] = reset('glace', 'feu');
+  a.x = -340;
+  stick.spawnSurface(a, { type: 'glace-patin', x: -100, y: 0, w: 160,
+    duration: 9, maxPerType: 6, tick });
+  stick.spawnSurface(a, { type: 'glace-patin', x: 150, y: 0, w: 160,
+    duration: 9, maxPerType: 6, tick });
+  b.x = -100; b.y = 0; b.onGround = true; b.vx = 0;
+  frames(25);
+  const afterFirst = b.percent;
+  b.x = 150; // segment suivant, même famille : pas de nouvelle grâce
+  frames(15);
+  assert(afterFirst >= 4 && b.percent >= 8,
+    `traînée glace : grâce famille non réarmée entre segments (${afterFirst}% -> ${b.percent}%)`);
+  frames(60);
+  assert(Math.abs(b.percent - 8) < 0.01,
+    `traînée glace : plafond partagé 8% tenu entre segments (${b.percent}%)`);
+  // Sélection alignée : surface propre plus récente couvre les tics.
+  const [c, d] = reset('glace', 'eau');
+  c.x = -340;
+  stick.spawnSurface(c, { type: 'glace', x: 0, y: 0, w: 400, duration: 9 });
+  stick.spawnSurface(d, { type: 'eau', x: 0, y: 0, w: 400, duration: 9 });
+  d.x = 0; d.y = 0; d.onGround = true; d.vx = 0;
+  frames(70);
+  assert(d.percent === 0 && stick.surfaceEffectFor(d).surface.owner === 1,
+    'surfaces alignées : friction propre = pas de tic adverse dessous');
+}
+// Friction de surface : bouclier / stun / gel glissent sur glace.
+{
+  const slide = (state) => {
+    const [a, b] = reset('glace', 'feu');
+    a.x = -340;
+    stick.spawnSurface(a, { type: 'glace', x: 0, y: 0, w: 600, duration: 9,
+      tick: false });
+    b.x = -150; b.y = 0; b.onGround = true; b.vx = 320;
+    if (state === 'stun') b.stun = 2;
+    if (state === 'frozen') b.frozen = 2;
+    if (state === 'shield') key('Numpad3');
+    frames(12);
+    if (state === 'shield') key('Numpad3', false);
+    return b.vx;
+  };
+  const stunVx = slide('stun');
+  const frozenVx = slide('frozen');
+  const shieldVx = slide('shield');
+  assert(stunVx > 200 && frozenVx > 200 && shieldVx > 200,
+    `friction surface : stun/gel/bouclier glissent sur glace (vx ${stunVx.toFixed(0)}/${frozenVx.toFixed(0)}/${shieldVx.toFixed(0)})`);
+}
+// Plateforme temporaire : expiration = perte de support immédiate.
+{
+  const [a, b] = reset('glace', 'feu');
+  b.x = 340;
+  stick.spawnObject(a, { type: 'disque', x: 0, y: -180, w: 160, h: 24,
+    duration: 0.35, platform: true });
+  a.x = 0; a.y = -192; a.vx = 0; a.vy = 0; a.onGround = true;
+  let fellAtExpiry = false;
+  for (let i = 0; i < 60; i++) {
+    frames(1);
+    if (stick.game.objects.length === 0) { fellAtExpiry = !a.onGround; break; }
+  }
+  assert(fellAtExpiry,
+    'plateforme temporaire expirée : support retiré immédiatement, chute + coyote');
+  frames(60);
+}
+// Interactions surfaces : fonte et conduction par projectile rasant.
+{
+  const [a, b] = reset('feu', 'glace');
+  a.x = -340; b.x = 300; b.y = 0; b.onGround = true;
+  const surf = stick.spawnSurface(b, { type: 'glace', x: 0, y: 0, w: 500,
+    duration: 9 });
+  const proj = { owner: 0, element: 'feu', x: -120, y: -12, vx: 320, vy: 0,
+    radius: 14, life: 2, hitDone: false, age: 0,
+    def: { damage: 8, knockback: 300, angle: 40 } };
+  stick.game.projectiles.push(proj);
+  frames(3);
+  assert(surf.life <= 0.4 && proj.damageMul === 0.7
+    && stick.game.effects.some((e) => e.trap && e.frictionScale === 0.18),
+    `fonte surface : glace fondue 0,4 s, flaque 1 s, projectile x${proj.damageMul}`);
+  const [c, d] = reset('foudre', 'eau');
+  c.x = -340; d.x = 120; d.y = 0; d.onGround = true; d.vx = 0;
+  const puddle = stick.spawnSurface(d, { type: 'eau', x: 0, y: 0, w: 500,
+    duration: 9, tick: false });
+  const bolt = { owner: 0, element: 'foudre', x: -160, y: -12, vx: 420, vy: 0,
+    radius: 12, life: 2, hitDone: false, age: 0,
+    def: { damage: 7, knockback: 280, angle: 45 } };
+  stick.game.projectiles.push(bolt);
+  frames(2);
+  const electrified = puddle.electrified > 0 && bolt.life <= 0;
+  frames(20);
+  assert(electrified && d.percent >= 4,
+    `conduction surface : flaque électrifiée, projectile consommé, propriétaire touché (${d.percent.toFixed(1)}%)`);
+}
+// Optimisations : backdrop invisible, cache perf, élagage particules,
+// écritures DOM seulement si changement.
+{
+  stick.show('menu');
+  frames(15); // fondu d'entrée terminé : backdrop invisible ensuite
+  const draws0 = stick.backdropStats.draws;
+  const skipped0 = stick.backdropStats.skipped;
+  frames(30);
+  assert(stick.backdropStats.draws - draws0 <= 2
+    && stick.backdropStats.skipped > skipped0,
+    `backdrop invisible limité : ${stick.backdropStats.draws - draws0} dessins / 30 rAF menu`);
+  const s1 = stick.perf.stats();
+  assert(s1 === stick.perf.stats(), 'perf : stats en cache entre frames');
+  stick.particles.clear();
+  stick.particles.setQuality(1);
+  stick.particles.spawn(0, 0, { count: 300 });
+  const beforePrune = stick.particles.count;
+  stick.particles.setQuality(0.3);
+  const afterPrune = stick.particles.count;
+  stick.particles.setQuality(1);
+  stick.particles.clear();
+  assert(beforePrune === 300 && afterPrune <= 210,
+    `particules élagage qualité : ${beforePrune} -> ${afterPrune} à qualité 0,3`);
+  stick.input.autoAssignKeyboard();
+  stick.openSelect();
+  frames(3);
+  const lockWrites = stick.cardPreviews.length
+    ? null : null;
+  const writes0 = byId['select-p1'].querySelector('.select-choice')._textWrites;
+  frames(20);
+  const writes1 = byId['select-p1'].querySelector('.select-choice')._textWrites;
+  assert(writes1 === writes0,
+    `DOM refresh : aucune réécriture identique en sélection (${writes0} -> ${writes1})`);
+  void lockWrites;
   reset();
 }
 
