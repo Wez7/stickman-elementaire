@@ -106,7 +106,7 @@ assert(p1.ultGauge === 0, 'ultime consommé');
 assert(stick.game.projectiles.length + stick.game.effects.length > 0, 'ultime produit des entités');
 // KO par éjection
 const stocks = p2.stocks;
-p2.x = 1250; p2.y = -100; frames(5); // au-delà de la limite élargie (+1180)
+p2.x = 1330; p2.y = -100; frames(5); // au-delà de la limite vague 3 (+1260)
 assert(p2.stocks === stocks - 1, `éjection = perte de vie (${stocks} -> ${p2.stocks})`);
 frames(90);
 assert(!p2.dead && p2.percent === 0, 'réapparition à 0%');
@@ -353,7 +353,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
 {
   const [, b] = reset();
   b.burn = 5; b.burnDps = 3; b.slow = 5; b.ulting = 5; b.cooldowns.special = 9;
-  b.x = 1250; b.y = -100; frames(5); frames(95);
+  b.x = 1330; b.y = -100; frames(5); frames(95);
   assert(!b.dead && b.percent === 0 && b.burn === 0 && b.slow === 0 && b.ulting === 0
     && b.cooldowns.special === 0, 'réapparition sans statuts résiduels');
 }
@@ -363,7 +363,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   a.ultGauge = 260;
   tap('KeyT', 3); frames(40);
   assert(stick.game.effects.some(e => e.type === 'phenix'), 'ultime feu Phénix : comète en vol');
-  a.x = 1250; a.y = -100; frames(6);
+  a.x = 1330; a.y = -100; frames(6);
   assert(!stick.game.effects.some(e => e.type === 'phenix'), 'comète Phénix annulée au KO du lanceur');
 }
 // Pause/reprise au clavier, hitstop préservé
@@ -387,18 +387,54 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   assert(stick.game.slowmo === 0 && stick.game.projectiles.length === 0
     && stick.game.countdown > 3, 'revanche sans slowmo ni projectiles résiduels');
 }
-// Égalité parfaite au timer et double KO simultané : mort subite
+// Fin du temps (playtest frère 2026-12-27) : vainqueur au nombre
+// d'éliminations (stats.kos) seuls ; égalité d'éliminations = mort
+// subite 1 vie 500 % sans timer ; double KO en mort subite =
+// relance à 500 %.
 {
+  // Éliminations départagent, même contre vies/%/dégâts inverses.
   const [a, b] = reset();
-  a.percent = 40; b.percent = 40; stick.game.timer = 0.01;
+  a.stats.kos = 2; b.stats.kos = 1;
+  a.stocks = 1; b.stocks = 3; a.percent = 180; b.percent = 10;
+  a.stats.dealt = 50; b.stats.dealt = 400;
+  stick.game.timer = 0.01;
   frames(5);
-  assert(stick.game.suddenDeath && a.stocks === 1 && a.percent === 150 && b.percent === 150,
-    'égalité parfaite au timer = mort subite');
+  assert(stick.game.screen === 'result' && stick.game.winner === 0
+    && !stick.game.suddenDeath,
+    'fin du temps : vainqueur aux éliminations (2-1), vies/%/dégâts ignorés');
+  // Égalité d'éliminations : mort subite 500 %, pas de fin au timer.
   const [c, d] = reset();
-  c.stocks = 1; d.stocks = 1; c.x = 1250; d.x = -1250; c.y = -100; d.y = -100;
+  c.stats.kos = 1; d.stats.kos = 1; c.percent = 40; d.percent = 90;
+  stick.game.timer = 0.01;
+  frames(5);
+  assert(stick.game.suddenDeath && c.stocks === 1 && d.stocks === 1
+    && c.percent === 500 && d.percent === 500
+    && stick.game.screen === 'fight',
+    'fin du temps égalité éliminations = mort subite 1 vie 500%');
+  stick.game.timer = 0.01;
+  frames(120); // 2 s : aucun timer ne termine la mort subite
+  assert(stick.game.suddenDeath && stick.game.screen === 'fight',
+    'mort subite : pas de fin au timer');
+  // Double KO en mort subite : relance à 500 %.
+  c.x = 1330; d.x = -1330; c.y = -100; d.y = -100;
+  c.vx = 0; d.vx = 0; c.vy = 0; d.vy = 0; c.onGround = false; d.onGround = false;
   frames(6);
-  assert(stick.game.screen === 'fight' && stick.game.suddenDeath && c.stocks === 1 && d.stocks === 1,
-    'double KO simultané = mort subite, pas de victoire arbitraire');
+  assert(stick.game.screen === 'fight' && stick.game.suddenDeath
+    && c.stocks === 1 && d.stocks === 1
+    && c.percent === 500 && d.percent === 500,
+    'double KO mort subite = relance 500%, pas de victoire arbitraire');
+  // Double KO simultané hors mort subite : mort subite aussi.
+  const [e, f] = reset();
+  e.stocks = 1; f.stocks = 1; e.x = 1330; f.x = -1330; e.y = -100; f.y = -100;
+  frames(6);
+  assert(stick.game.screen === 'fight' && stick.game.suddenDeath
+    && e.stocks === 1 && f.stocks === 1 && e.percent === 500,
+    'double KO simultané = mort subite 500%');
+  // KO simple en mort subite : l'autre gagne.
+  e.x = 1330; e.y = -100; e.vx = 0; e.vy = 0; e.onGround = false;
+  frames(6);
+  assert(stick.game.screen === 'result' && stick.game.winner === 1,
+    'mort subite : élimination simple = victoire du survivant');
 }
 // ---------- Audit croisé données/moteur ----------
 // Air up (Sphère rebondissante, vague 2) : récupération pure, pas d'explosion fantôme
@@ -800,7 +836,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   stick.resetTraining(); frames(3);
   assert(b.percent === 80 && Math.abs(b.x - 190) < 2, 'entraînement : reset positions et %');
   const stocksBefore = b.stocks;
-  b.x = 1250; b.y = -100; frames(100);
+  b.x = 1330; b.y = -100; frames(100);
   assert(stick.game.screen === 'fight' && b.stocks === stocksBefore && !b.dead && b.percent === 80,
     'entraînement : éjection sans perte de vie ni fin de match');
   stick.game.training.dummyMode = 'idle';
@@ -864,7 +900,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   assert(b.percent > 0 && b.diTime > 0 && Number.isFinite(b.diAngle),
     `DI exposée pendant le hitstun (angle ${b.diAngle.toFixed(2)})`);
   frames(20);
-  b.stocks = 1; b.x = 1250; b.y = -100; frames(8);
+  b.stocks = 1; b.x = 1330; b.y = -100; frames(8);
   assert(stick.game.screen === 'result', 'journal : fin de match atteinte');
   const matches = stick.journal.listMatches();
   assert(matches.length === 1 && matches[0].winner === 0
@@ -1825,11 +1861,11 @@ reset();
   // D12 : téléportation diagonale clampée dans la blast zone.
   {
     const [a, b] = reset('foudre', 'glace'); place(a, b, 700, -320);
-    a.y = -1600; a.onGround = false; a.vy = 0; // brut y=-1989, clamp haut vague 2
+    a.y = -1600; a.onGround = false; a.vy = 0; // brut y=-1989, clamp haut vague 3 (-1960)
     const stocks = a.stocks;
     key('KeyD'); key('KeyW'); tap('KeyG', 2); key('KeyD', false); key('KeyW', false);
     frames(12);
-    assert(!a.dead && a.stocks === stocks && a.x < 1180 && a.y >= -1815,
+    assert(!a.dead && a.stocks === stocks && a.x < 1260 && a.y >= -1965,
       `D12 téléportation clampée (x=${a.x.toFixed(0)}, y=${a.y.toFixed(0)})`);
   }
   // D12 : bout portant jab/forward/grab/pilier, aucun trou mort.
@@ -2046,37 +2082,37 @@ reset();
     assert(ELEMENT_ORDER.every(k => th[k] >= 0.85 * mean && th[k] <= 1.2 * mean),
       `D-moveset : seuils KO forward vs Feu dans la fourchette (moy ${mean.toFixed(0)}% ; `
       + ELEMENT_ORDER.map(k => `${k} ${th[k].toFixed(0)}`).join(', ') + ')');
-    assert(th.terre < th.feu && th.air > th.glace,
-      'D-moveset : Terre kill le plus tôt au centre, Air le plus tard');
-    // Refonte : frame data des avant retouchée, moyenne mesurée
-    // 88,5 % (+1,6 % vs 87,1 %) ; fenêtre recentrée sur la mesure,
-    // plancher inchangé.
-    assert(mean >= 86 && mean <= 88.8,
-      `refonte : seuils KO forward centre vs Feu (moy ${mean.toFixed(1)}%, avant 87,1%, +1,6%)`);
+    assert(th.feu < th.terre && th.air > th.glace,
+      'playtest frère : Feu kill le plus tôt au centre, Air le plus tard');
+    // Playtest frère : scaling haut % (nul sous 70 %, ×1,05 vers
+    // 88 %) ramène la moyenne mesurée 88,5 -> ~82 % ; pas de KO
+    // centre absurdement tôt (plancher 78 %).
+    assert(mean >= 78 && mean <= 86,
+      `playtest frère : seuils KO forward centre vs Feu (moy ${mean.toFixed(1)}%, avant 88,5%)`);
   }
-  // Plafond d'ultime : deux impacts de 20 % même activation = 32 % max
+  // Plafond d'ultime : deux impacts de 25 % même activation = 40 % max
   {
     const [a, b] = reset('feu', 'glace'); placeD(a, b, -320, 0);
     const mkUlt = () => ({ owner: 0, element: 'feu', color: '#fff', color2: '#fff', glow: '#fff',
-      def: { name: 'Impact ult', damage: 20, knockback: 120, angle: 45 },
+      def: { name: 'Impact ult', damage: 25, knockback: 120, angle: 45 },
       x: b.x - 40, y: -58, vx: 500, vy: 0, gravity: 0, radius: 16, life: 1,
       hitDone: false, age: 0, damageMul: 1, damageBonus: 0, ult: true, ultUid: 777001, clashPower: 3 });
     stick.game.projectiles.push(mkUlt()); frames(20);
     placeD(a, b, -320, 0); b.hitstun = 0; b.vx = 0; b.vy = 0;
     stick.game.projectiles.push(mkUlt()); frames(20);
-    assert(b.percent === 32, `D-moveset : plafond ultime 32% par activation (${b.percent.toFixed(0)}%)`);
+    assert(b.percent === 40, `playtest frère : plafond ultime 40% par activation (${b.percent.toFixed(0)}%)`);
   }
-  // Ultimes resserrés : Foudre cible immobile <= 25 %, Eau 24 % sans KO
-  // à 0 % (adapté vague 2 : Raz-de-marée 11 + 13, plafond 32 %).
+  // Ultimes renforcés (playtest frère) : Foudre cible immobile 26 %,
+  // Eau 28 % sans KO à 0 % (Raz-de-marée 13 + 15, plafond 40 %).
   {
     const [a, b] = reset('foudre', 'feu'); placeD(a, b, -120, 60);
     a.ultGauge = 260; tap('KeyT', 2); frames(240);
-    assert(b.percent >= 20 && b.percent <= 25,
-      `D-moveset : ultime Foudre cible immobile ${b.percent.toFixed(0)}% (avant 54%)`);
+    assert(b.percent >= 24 && b.percent <= 28,
+      `playtest frère : ultime Foudre cible immobile ${b.percent.toFixed(0)}% (avant 22%)`);
     const [c, d] = reset('eau', 'feu'); placeD(c, d, -120, 60);
     const stocks = d.stocks; c.ultGauge = 260; tap('KeyT', 2); frames(240);
-    assert(d.percent === 24 && d.stocks === stocks,
-      `D-moveset : ultime Eau 24% sans KO à 0% au centre (${d.percent.toFixed(0)}%)`);
+    assert(d.percent === 28 && d.stocks === stocks,
+      `playtest frère : ultime Eau 28% sans KO à 0% au centre (${d.percent.toFixed(0)}%)`);
   }
   reset();
 }
@@ -2618,7 +2654,7 @@ reset();
       assert(land && land.pan < -0.05, `audio-hooks : atterrissage pan gauche (${land?.pan.toFixed(2)})`);
       // KO à droite : pan fort, clampé.
       [a, b] = reset('feu', 'glace');
-      a.x = -300; b.x = 1250; b.y = -100;
+      a.x = -300; b.x = 1330; b.y = -100;
       calls.length = 0;
       frames(3);
       const ko = find('ko');
@@ -2682,9 +2718,11 @@ reset();
   }
 }
 
-// ---------- Playtest 2026-12-26 : limites élargies, knockback +10 %,
-// accroupissement ; vague 1 limites : ±1180/-960/780, vague 2 haut
-// -1850 (auto-éjection saut + spécial haut, voir plus bas) ----------
+// ---------- Playtest frère 2026-12-27 : limites vague 3
+// ±1260/-2000/860 compensées par le scaling haut % quadratique
+// (KB_HIGH_*), Tesla nerfée, ultimes renforcés plafond 40 %,
+// timer aux éliminations + mort subite 500 % (voir plus haut).
+// Historique : vague 1 ±1180/-960/780, vague 2 haut -1850. ----------
 // Seuils KO d'éjection directe mesurés dans le moteur réel : victime
 // Feu (poids de référence 1,0) lancée par la légère avant/haut de
 // chaque élément, aucune entrée (pas de DI, pas de récupération) ; KO
@@ -2696,21 +2734,25 @@ reset();
 // moyennes reculent de +8 à +16 % selon la position.
 const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.js');
 {
-  assert(stick.BLAST.left === -1180 && stick.BLAST.right === 1180
-    && stick.BLAST.top === -1850 && stick.BLAST.bottom === 780
-    && stick.KNOCKBACK_MUL === 1.10,
-    'blast vague 2 ±1180/-1850/780, knockback global ×1,10 inchangé');
+  assert(stick.BLAST.left === -1260 && stick.BLAST.right === 1260
+    && stick.BLAST.top === -2000 && stick.BLAST.bottom === 860
+    && stick.KNOCKBACK_MUL === 1.10 && stick.ULT_DAMAGE_CAP === 40
+    && stick.KB_HIGH_START === 70 && stick.KB_HIGH_COEF === 1.6
+    && stick.KB_HIGH_CAP === 4,
+    'blast vague 3 ±1260/-2000/860, knockback ×1,10, scaling haut % 70/1,6/×4, plafond ult 40');
+  assert(stick.kbHighMul(70) === 1 && Math.abs(stick.kbHighMul(100) - 1.144) < 1e-9
+    && Math.abs(stick.kbHighMul(150) - 2.024) < 1e-9 && stick.kbHighMul(500) === 4,
+    'scaling haut % : ×1 à 70%, ×1,144 à 100%, ×2,024 à 150%, plafond ×4 à 500%');
   // Anciennes limites franchies sans KO, nouvelles limites = KO.
   for (const [x, y, alive, label] of [
-    [1160, -100, true, 'x=1160 (ancienne limite 1020) : vivant'],
-    [1190, -100, false, 'x=1190 : KO'],
-    [-1160, -100, true, 'x=-1160 : vivant'],
-    [-1190, -100, false, 'x=-1190 : KO'],
-    [0, -940, true, 'y=-940 (ancienne limite vague 1 -960) : vivant'],
-    [0, -1830, true, 'y=-1830 : vivant'],
-    [0, -1880, false, 'y=-1880 : KO'],
-    [0, 760, true, 'y=760 (ancienne limite 680) : vivant'],
-    [0, 800, false, 'y=800 : KO'],
+    [1240, -100, true, 'x=1240 (ancienne limite 1180) : vivant'],
+    [1280, -100, false, 'x=1280 : KO'],
+    [-1240, -100, true, 'x=-1240 : vivant'],
+    [-1280, -100, false, 'x=-1280 : KO'],
+    [0, -1980, true, 'y=-1980 (ancienne limite -1850) : vivant'],
+    [0, -2030, false, 'y=-2030 : KO'],
+    [0, 840, true, 'y=840 (ancienne limite 780) : vivant'],
+    [0, 890, false, 'y=890 : KO'],
   ]) {
     const [, b] = reset();
     const stocks = b.stocks;
@@ -2719,14 +2761,15 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     assert(alive ? (!b.dead && b.stocks === stocks) : (b.dead && b.stocks === stocks - 1),
       `blast : ${label}`);
   }
-  // Knockback +10 % exact dans applyHit (victime Feu, poids 1,0) :
-  // (0,75·400 + 6,4·100) × 1,10 = 1034 px/s ; push Eau ×1,10 aussi.
+  // Knockback exact dans applyHit (victime Feu, poids 1,0) à 100 % :
+  // (0,75·400 + 6,4·100) × 1,10 × kbHighMul(100)=1,144 -> 1183 px/s
+  // (1034 avant le scaling haut %) ; push Eau ×1,10 inchangé.
   {
     const [a, b] = reset('feu', 'feu');
     a.x = -100; b.x = 0; b.percent = 90;
     stick.applyHit(a, b, { damage: 10, knockback: 400, angle: 0, dir: 1 });
-    assert(Math.abs(b.vx - 1034) < 1,
-      `knockback +10 % : vx=${b.vx.toFixed(0)} px/s (avant : 940)`);
+    assert(Math.abs(b.vx - 1183) < 2,
+      `knockback scaling haut % : vx=${b.vx.toFixed(0)} px/s à 100% (avant : 1034)`);
     const [c, d] = reset('eau', 'feu');
     c.x = -100; d.x = 0; d.percent = 0;
     stick.applyHit(c, d, { damage: 0, knockback: 0, angle: 0, dir: 1, push: 100 });
@@ -2759,50 +2802,167 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     }
     return hi;
   };
-  // Avant = ±1020/-840/680 mesuré même méthode ; ratios plancher =
-  // recul mesuré vague 1 moins marge (centre +8,9 %, bord +16,1 %,
-  // haut centre +8,2 %, haut plateforme haute +12,9 %). Vague 2
-  // (haut -1850) : avant/haut avant = seuils vague 1 mesurés
-  // (218,0/167,8/264,2/211,3), seuils haut mesurés 383,5 (+45 %)
-  // et 347,7 (+65 %), avant inchangés (sortie latérale).
-  for (const [move, start, label, beforeMean, minRatio] of [
-    ['forward', { x: 0, y: 0 }, 'avant centre', 218.0, 0.99],
-    // Refonte : avant bord mesuré 165,8 (-1,2 % vs 167,8, frame
-    // data des avant retouchée) ; plancher 0,988 = recul mesuré
-    // sans marge supplémentaire.
-    ['forward', { x: 420, y: 0 }, 'avant bord', 167.8, 0.988],
-    ['up', { x: 0, y: 0 }, 'haut centre', 264.2, 1.40],
-    ['up', { x: 0, y: -300 }, 'haut plateforme haute', 211.3, 1.58],
+  // Playtest frère : avant = vague 2 mesuré même méthode
+  // (216,2/166,0/383,3/353,0) ; après = limites élargies +
+  // scaling haut % (128,8/117,7/157,8/154,0). Fenêtres autour des
+  // mesures, plafond dur 200 % par élément (bien avant 290 %).
+  for (const [move, start, label, beforeMean, lo, hi] of [
+    ['forward', { x: 0, y: 0 }, 'avant centre', 216.2, 115, 142],
+    ['forward', { x: 420, y: 0 }, 'avant bord', 166.0, 105, 130],
+    ['up', { x: 0, y: 0 }, 'haut centre', 383.3, 145, 172],
+    ['up', { x: 0, y: -300 }, 'haut plateforme haute', 353.0, 142, 168],
   ]) {
     const ps = EL_ORDER.map(atk => threshold(atk, move, start));
     const mean = ps.reduce((s, v) => s + v, 0) / ps.length;
     const table = EL_ORDER.map((atk, i) => `${atk}:${ps[i]}`).join(' ');
-    assert(mean >= beforeMean * minRatio,
+    assert(mean >= lo && mean <= hi && Math.max(...ps) <= 200,
       `seuils KO ${label} : ${table} moy=${mean.toFixed(1)} (avant ${beforeMean})`);
     assert(Math.min(...ps) >= mean * 0.85,
       `seuils KO ${label} : aucun élément >15 % plus tôt que la moyenne (min ${Math.min(...ps)}, moy ${mean.toFixed(1)})`);
   }
-  // Équilibrage 2026-12-26 (vague équilibrage+docs) : ultimes mesurés
-  // cible Feu immobile au centre, lanceur à -160, aucune entrée. Tous
-  // dans la fourchette 18-32 % (brûlure du Phénix incluse, plafond
-  // direct 32 % moteur) ; Rupture tectonique remontée de 8 à 18 % par
-  // plaque (une seule touche en pratique), Glacier ramené de 29 à
-  // 27 % (cristaux 4, brisure 520).
+  // Finisseur faible (jab) au centre et bas hors-scène : le jab tue
+  // au centre bien avant 290 % pour tous (mesuré moy 155, max 190) ;
+  // l'aérienne bas hors-scène (x=520) tue dès ~0 % sans recovery.
   {
-    const ultTotals = {};
-    for (const el of EL_ORDER) {
+    const jabTh = EL_ORDER.map(atk => {
+      const d = EL[atk].lights.jabs[0];
+      let lo = 0, hi = 400;
+      const ko = (p) => {
+        const [a, b] = reset(atk, 'feu');
+        a.x = 320; a.facing = 1; b.x = 0; b.y = 0; b.vx = 0; b.vy = 0;
+        b.onGround = true; b.percent = p - d.damage; b.invuln = 0;
+        stick.applyHit(a, b, { damage: d.damage, dir: 1, push: d.push,
+          knockback: d.finalKnockback ?? d.knockback,
+          angle: d.finalAngle ?? d.angle, move: d.name });
+        for (let i = 0; i < 240; i++) {
+          frames(1);
+          if (b.dead) return true;
+          if (i > 10 && b.vy > 0 && b.y >= 0) return false;
+          if (b.onGround && b.hitstun <= 0) return false;
+        }
+        return false;
+      };
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; ko(m) ? hi = m : lo = m; }
+      return hi;
+    });
+    assert(Math.max(...jabTh) <= 210,
+      'seuils KO jab centre : ' + EL_ORDER.map((k, i) => `${k}:${jabTh[i]}`).join(' ')
+      + ' (avant : 177 à >700, eau jamais)');
+  }
+  // Tesla nerf isolé : anciennes stats (7 %/350) dans le nouveau
+  // système = seuil haut centre 157 % ; nouvelles stats (5 %/310)
+  // = 164 % (table haut centre ci-dessus, foudre). Frame data :
+  // startup 0,085, recovery 0,26, boîte 45×52, stun 0,08, bounce 300.
+  {
+    const up = EL.foudre.lights.up;
+    assert(up.damage === 5 && up.knockback === 310 && up.startup === 0.085
+      && up.recovery === 0.26 && up.box[2] === 45 && up.box[3] === 52
+      && up.stun === 0.08 && up.bounceOnHit === 300,
+      'Tesla nerf : 5%/310, startup 0,085, recovery 0,26, boîte 45×52, stun 0,08, bounce 300');
+    assert(EL_ORDER.every(k => k === 'foudre' || EL[k].lights.up.startup >= 0.08),
+      'Tesla identité rapide : startup 0,085, 2e plus court des hauts');
+  }
+  // Ultimes renforcés (playtest frère) : cible Feu immobile au
+  // centre, lanceur à -160, aucune entrée. Totaux mesurés
+  // 24,0-35,1 % (avant 18,0-34,7), plafond direct 40 % moteur.
+  // Seuils KO immobile (pas de 10 %) : feu 20, eau 10, terre 110,
+  // air 0 (carry Ouragan hors-scène sans recovery : justifié, la
+  // recovery simple sauve à 0 %, seuil 90), foudre 40, glace 10.
+  // Aucun autre ultime ne tue à 0 % au centre.
+  {
+    const ultRun = (el, p) => {
       const [a, b] = reset(el, 'feu');
       a.x = -160; a.y = 0; a.vx = 0; a.vy = 0; a.onGround = true; a.facing = 1;
       b.x = 0; b.y = 0; b.vx = 0; b.vy = 0; b.onGround = true; b.facing = -1;
+      b.percent = p;
+      const stocks = b.stocks;
       a.ultGauge = 999;
       tap('KeyT', 2);
-      let maxPct = 0;
-      for (let i = 0; i < 300; i++) { frames(1); maxPct = Math.max(maxPct, b.percent); }
-      ultTotals[el] = maxPct;
-    }
-    assert(EL_ORDER.every(k => ultTotals[k] >= 17.5 && ultTotals[k] <= 33),
-      'équilibrage : ultimes cible immobile dans 18-32% ('
+      let maxPct = b.percent;
+      for (let i = 0; i < 360; i++) {
+        frames(1); maxPct = Math.max(maxPct, b.percent);
+        if (b.stocks < stocks) break;
+      }
+      return { dealt: maxPct - p, ko: b.stocks < stocks };
+    };
+    const ultTotals = {};
+    for (const el of EL_ORDER) ultTotals[el] = ultRun(el, 0).dealt;
+    assert(EL_ORDER.every(k => ultTotals[k] >= 23 && ultTotals[k] <= 36),
+      'playtest frère : ultimes cible immobile dans 24-36% ('
       + EL_ORDER.map(k => `${k} ${ultTotals[k].toFixed(1)}`).join(', ') + ')');
+    const ultKoTh = {};
+    for (const el of EL_ORDER) {
+      ultKoTh[el] = '>200';
+      for (let p = 0; p <= 200; p += 10) {
+        if (ultRun(el, p).ko) { ultKoTh[el] = p; break; }
+      }
+    }
+    assert(ultKoTh.feu === 20 && ultKoTh.eau === 10 && ultKoTh.terre === 110
+      && ultKoTh.air === 0 && ultKoTh.foudre === 40 && ultKoTh.glace === 10,
+      'playtest frère : seuils KO ultimes immobile centre ('
+      + EL_ORDER.map(k => `${k} ${ultKoTh[k]}`).join(', ') + ')');
+    assert(EL_ORDER.every(k => k === 'air' || !ultRun(k, 0).ko),
+      'playtest frère : aucun ultime ne tue à 0% au centre (Ouragan carry excepté, recovery sauve)');
+  }
+  // Ultimes avec recovery simple de la cible (J2 : axe vers la
+  // scène, double saut à la fin du hitstun, spécial haut si loin/bas,
+  // axe relâché près du centre) : seuils mesurés pas de 10 % —
+  // feu 120, eau 120, terre 110, air 90 (fenêtre 90-160, au-delà les
+  // tics/transport laissent échapper), foudre 110, glace 80.
+  {
+    const ultRec = (el, p) => {
+      const [a, b] = reset(el, 'feu');
+      a.x = -160; a.y = 0; a.vx = 0; a.vy = 0; a.onGround = true; a.facing = 1;
+      b.x = 0; b.y = 0; b.vx = 0; b.vy = 0; b.onGround = true; b.facing = -1;
+      b.percent = p;
+      const stocks = b.stocks;
+      a.ultGauge = 999;
+      tap('KeyT', 2);
+      let phase = 0;
+      for (let i = 0; i < 720; i++) {
+        frames(1);
+        if (b.stocks < stocks) break;
+        const ultAlive = stick.game.effects.some(e => e.ult)
+          || stick.game.projectiles.some(e => e.ult);
+        if (phase === 0 && i > 20 && !b.onGround && b.hitstun <= 0
+            && b.stun <= 0 && b.frozen <= 0 && (!ultAlive || Math.abs(b.x) > 450)) {
+          phase = 1; key(b.x >= 0 ? 'ArrowLeft' : 'ArrowRight'); tap('ArrowUp', 2);
+        } else if (phase === 1 && b.vy > -80) {
+          phase = 2;
+          if (Math.abs(b.x) > 520 || b.y > 180) {
+            key('ArrowUp'); tap('Numpad2', 2); key('ArrowUp', false);
+          }
+        }
+        if (phase > 0 && Math.abs(b.x) < 150) {
+          key('ArrowLeft', false); key('ArrowRight', false);
+        }
+        if (phase > 0 && b.onGround && Math.abs(b.x) <= 430 && b.y <= 2) break;
+        if (b.ledge) {
+          key(b.ledge.x > 0 ? 'ArrowRight' : 'ArrowLeft');
+          for (let j = 0; j < 150 && b.stocks === stocks; j++) {
+            frames(1);
+            if (b.onGround && Math.abs(b.x) <= 430) break;
+          }
+          break;
+        }
+        if (i > 300 && b.onGround && b.hitstun <= 0) break;
+      }
+      releaseAll(); frames(3);
+      return b.stocks < stocks;
+    };
+    const recTh = {};
+    for (const el of EL_ORDER) {
+      recTh[el] = '>220';
+      for (let p = 0; p <= 220; p += 10) {
+        if (ultRec(el, p)) { recTh[el] = p; break; }
+      }
+    }
+    assert(recTh.feu === 120 && recTh.eau === 120 && recTh.terre === 110
+      && recTh.air === 90 && recTh.foudre === 110 && recTh.glace === 80,
+      'playtest frère : seuils KO ultimes avec recovery simple ('
+      + EL_ORDER.map(k => `${k} ${recTh[k]}`).join(', ') + ')');
+    assert(EL_ORDER.every(k => !ultRec(k, 0)),
+      'playtest frère : recovery simple sauve de tout ultime à 0% au centre');
   }
   // Seuils KO légère avant au bord (cible Feu à x=300, entrées réelles,
   // sans DI ni recovery) : Feu/Terre tuent le plus tôt (contreparties :
@@ -2839,21 +2999,21 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     assert(bordMean >= 25 && bordMean <= 27.5,
       `refonte : seuils KO forward bord x=300 vs Feu (moy ${bordMean.toFixed(1)}%, avant 26,2%)`);
   }
-  // Caméra adaptée vague 2 : zoom arrière 0,25, centre autorisé
-  // jusqu'à ±920/-1710/640, coins opposés du nouveau cadre tenus.
+  // Caméra adaptée vague 3 : zoom arrière 0,23, centre autorisé
+  // jusqu'à ±1000/-1860/720, coins opposés du nouveau cadre tenus.
   {
     const mkF = (x, y) => ({ x, y, vx: 0, vy: 0, dead: false, stocks: 3, respawn: 0 });
-    const wide = stick.cameraTarget([mkF(-1160, -1830), mkF(1160, 760)]);
-    assert(wide.scale <= 0.25 + 1e-9 && stick.CAM.minScale === 0.25,
-      `caméra : zoom arrière vague 2 (scale ${wide.scale.toFixed(2)})`);
-    const side = stick.cameraTarget([mkF(1160, 0), mkF(1160, 0)]);
-    assert(side.x > 760 && side.x <= 920,
+    const wide = stick.cameraTarget([mkF(-1240, -1980), mkF(1240, 840)]);
+    assert(wide.scale <= 0.23 + 1e-9 && stick.CAM.minScale === 0.23,
+      `caméra : zoom arrière vague 3 (scale ${wide.scale.toFixed(2)})`);
+    const side = stick.cameraTarget([mkF(1240, 0), mkF(1240, 0)]);
+    assert(side.x > 840 && side.x <= 1000,
       `caméra : centre suit la récupération lointaine (x=${side.x.toFixed(0)})`);
-    const topC = stick.cameraTarget([mkF(0, -1830), mkF(0, -1830)]);
-    const botC = stick.cameraTarget([mkF(0, 760), mkF(0, 760)]);
-    assert(topC.y >= -1710 && topC.y < -1600 && botC.y > 540 && botC.y <= 640,
-      `caméra : bornes centre y vague 2 (haut ${topC.y.toFixed(0)}, bas ${botC.y.toFixed(0)})`);
-    const fighters = [mkF(-1160, -1830), mkF(1160, 760)];
+    const topC = stick.cameraTarget([mkF(0, -1980), mkF(0, -1980)]);
+    const botC = stick.cameraTarget([mkF(0, 840), mkF(0, 840)]);
+    assert(topC.y >= -1860 && topC.y < -1750 && botC.y > 620 && botC.y <= 720,
+      `caméra : bornes centre y vague 3 (haut ${topC.y.toFixed(0)}, bas ${botC.y.toFixed(0)})`);
+    const fighters = [mkF(-1240, -1980), mkF(1240, 840)];
     stick.resetCamera(fighters);
     for (let i = 0; i < 180; i++) stick.updateCamera(1 / 60, fighters);
     const cam = stick.game.cam;
@@ -2862,29 +3022,29 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       const sy = (f.y - cam.y) * cam.scale + 360;
       return sx >= 0 && sx <= 1280 && sy >= 0 && sy <= 720;
     });
-    assert(inFrame && cam.scale >= 0.25 - 1e-9,
-      `caméra : coins ±1160/-1830/760 tenus dans le cadre (scale ${cam.scale.toFixed(2)})`);
+    assert(inFrame && cam.scale >= 0.23 - 1e-9,
+      `caméra : coins ±1240/-1980/840 tenus dans le cadre (scale ${cam.scale.toFixed(2)})`);
   }
   // Indicateur hors champ : direction + danger recalibré sur la
-  // nouvelle blast (anneau rouge > 0,85 à |x| > 1003, y < -1573,
-  // y > 663 ; à l'ancienne limite x=1000, danger 0,85 non atteint).
+  // blast vague 3 (anneau rouge > 0,85 à |x| > 1071, y < -1700,
+  // y > 731 ; à x=1000, danger 0,85 non atteint).
   {
     const cam = { x: 0, y: 0, scale: 1 };
     assert(stick.offscreenIndicator({ x: 0, y: 0, percent: 0 }, cam) === null,
       'indicateur : rien quand le combattant est dans le cadre');
-    const right = stick.offscreenIndicator({ x: 1150, y: 0, percent: 120 }, cam);
+    const right = stick.offscreenIndicator({ x: 1230, y: 0, percent: 120 }, cam);
     assert(right && right.x === 1240 && Math.abs(right.angle) < 0.2 && right.danger > 0.95,
-      `indicateur : bord droit vague 1, direction et danger (danger ${right?.danger.toFixed(2)})`);
-    const top = stick.offscreenIndicator({ x: 0, y: -1820, percent: 90 }, cam);
+      `indicateur : bord droit vague 3, direction et danger (danger ${right?.danger.toFixed(2)})`);
+    const top = stick.offscreenIndicator({ x: 0, y: -1970, percent: 90 }, cam);
     assert(top && top.y === 40 && Math.abs(top.angle + Math.PI / 2) < 0.2 && top.danger > 0.95,
-      'indicateur : bord haut vague 2, direction et danger');
+      'indicateur : bord haut vague 3, direction et danger');
     const apexAir = stick.offscreenIndicator({ x: 0, y: -1690, percent: 0 }, cam);
     assert(apexAir && apexAir.danger < 0.92,
       `indicateur : apex combo Air -1690 sans anneau rouge (danger ${apexAir?.danger.toFixed(2)})`);
-    const bottom = stick.offscreenIndicator({ x: 0, y: 750, percent: 90 }, cam);
+    const bottom = stick.offscreenIndicator({ x: 0, y: 840, percent: 90 }, cam);
     assert(bottom && bottom.y === 680 && Math.abs(bottom.angle - Math.PI / 2) < 0.2
       && bottom.danger > 0.95,
-      'indicateur : bord bas vague 1, direction et danger');
+      'indicateur : bord bas vague 3, direction et danger');
     const oldEdge = stick.offscreenIndicator({ x: 1000, y: 0, percent: 90 }, cam);
     assert(oldEdge && oldEdge.danger < 0.85,
       `indicateur : ancienne limite x=1000 sans anneau rouge (danger ${oldEdge?.danger.toFixed(2)})`);
@@ -2898,7 +3058,7 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       && render.__animTest.BLAST.right === stick.BLAST.right
       && render.__animTest.BLAST.top === stick.BLAST.top
       && render.__animTest.BLAST.bottom === stick.BLAST.bottom,
-      'rendu : BLAST render aligné sur le moteur ±1180/-1850/780');
+      'rendu : BLAST render aligné sur le moteur ±1260/-2000/860');
     const rects = []; let dashes = 0;
     const ctx = new Proxy({}, {
       get: (t, k) => {
@@ -2913,21 +3073,15 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       set: (t, k, v) => { t[k] = v; return true; },
     });
     render.drawArena(ctx, 0);
-    assert(!rects.some(r => r[0] === -1180 && r[1] === -1850 && r[2] === 2360 && r[3] === 2630)
+    assert(!rects.some(r => r[0] === -1260 && r[1] === -2000 && r[2] === 2520 && r[3] === 2860)
       && dashes === 0,
       'noir plein : aucun rectangle limites ni pointillé en production (BLAST moteur inchangé)');
   }
   // Haut réel depuis la plateforme haute (cible Feu y=-300, attaquant
-  // 30 px, entrées réelles, pas de 10 %) : refonte, premiers KO
-  // mesurés Terre 240 (Extraction oblique + bloc), Eau 320, Feu 320,
-  // Air/Foudre 350 ; Glace aucun KO <= 500 % en réel (Éclats en
-  // éventail multi-hit : le 1er hit éjecte la cible hors de la
-  // boîte du final) alors que la matrice directe, qui applique le
-  // finalKnockback en un coup, donne 350. Terre 220->240 et Eau
-  // 310->320 depuis le ledge grab (2026-12-27, comportement voulu) :
-  // aux anciens seuils la cible accroche le bord droit (mesuré
-  // frame ~137/182) et survit dans la fenêtre du protocole ; sans
-  // entrée elle ne meurt qu'au timeout anti-stall de 3 s.
+  // 30 px, entrées réelles, pas de 10 %) : playtest frère, premiers
+  // KO mesurés Terre 130, Eau 140, Feu 140, Air 150, Foudre 160
+  // (Tesla nerfée, avant 350), Glace 210 (multi-hit, avant aucun
+  // KO <= 500 %). Tous bien avant 290 %.
   {
     const upKO = (atk, p) => {
       const [a, b] = reset(atk, 'feu');
@@ -2943,13 +3097,11 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       }
       return false;
     };
-    for (const [atk, first] of [['terre', 240], ['eau', 320], ['feu', 320],
-      ['air', 350], ['foudre', 350]]) {
+    for (const [atk, first] of [['terre', 130], ['eau', 140], ['feu', 140],
+      ['air', 150], ['foudre', 160], ['glace', 210]]) {
       assert(!upKO(atk, first - 10) && upKO(atk, first),
         `seuils KO haut plateforme haute réel ${atk} : premier KO à ${first}% (pas de 10)`);
     }
-    assert(!upKO('glace', 500),
-      'seuils KO haut plateforme haute réel glace : aucun KO <= 500% (multi-hit)');
   }
   // Récupérations depuis plus loin que x=±900, y=400, SANS double
   // saut, diagonale vers la scène tenue (protocole des blocs par
@@ -2999,6 +3151,44 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       assert(!recoverFar(el, beyondX, 400),
         `récupération ${el} x=${beyondX} y=400 sans double saut : pas de retour (au-delà limite)`);
     }
+    // Nouvelle zone vague 3 (x=±1250, entre ancienne limite 1180 et
+    // nouvelle 1260), y=400, double saut tardif (35 frames) +
+    // spécial haut diagonal, axe tenu (remontée ledge incluse) :
+    // les six éléments reviennent, mesuré des deux côtés.
+    const recoverNewZone = (el, sx) => {
+      const [a, b] = reset(el, OPP[el]);
+      b.x = 0; b.y = 0;
+      a.x = sx; a.y = 400; a.vx = 0; a.vy = 0;
+      a.onGround = false; a.facing = sx > 0 ? -1 : 1; a.coyote = 0;
+      a.jumpsLeft = 1; a.recoveryLeft = 1; a.cooldowns.special = 0;
+      const stocks = a.stocks;
+      const dirKey = sx > 0 ? 'KeyA' : 'KeyD';
+      key(dirKey); tap('KeyW', 2); frames(35);
+      key('KeyW'); tap('KeyG', 2);
+      if (el !== 'foudre' && el !== 'glace') key('KeyW', false);
+      let landed = false, second = false;
+      for (let i = 0; i < 540 && a.stocks === stocks; i++) {
+        if ((el === 'foudre' || el === 'glace') && i === 12) key('KeyW', false);
+        frames(1);
+        if (el === 'eau' && !second && !a.attack && a.cooldowns.special <= 0 && !a.onGround) {
+          second = true; key('KeyW'); tap('KeyG', 2); key('KeyW', false);
+        }
+        if (a.onGround && Math.abs(a.x) <= 430 && a.y <= 2) { landed = true; break; }
+        if (a.ledge) {
+          for (let j = 0; j < 150 && a.stocks === stocks; j++) {
+            frames(1);
+            if (a.onGround && Math.abs(a.x) <= 430) { landed = true; break; }
+          }
+          break;
+        }
+      }
+      releaseAll(); frames(3);
+      return landed && a.stocks === stocks;
+    };
+    for (const el of EL_ORDER) {
+      assert(recoverNewZone(el, 1250) && recoverNewZone(el, -1250),
+        `récupération ${el} nouvelle zone x=±1250 y=400 double saut + spécial : retour scène/ledge`);
+    }
   }
   // Vague 2 : aucune récupération finie ne s'auto-éjecte par le haut.
   // Combo maximal depuis la plateforme haute (y=-300), entrées
@@ -3007,7 +3197,7 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
   // l'apex. Eau/Foudre : saut + double saut + spécial haut (la bulle
   // au sol ne monte pas utilement, le téléport au sol + cooldown
   // retombe avant de pouvoir repartir). Marge minimale : Air -1690,
-  // soit 160 px sous le haut -1850 ; assertion marge >= 100 px et
+  // soit 310 px sous le haut vague 3 -2000 ; assertion marge >= 100 px et
   // apex à ±80 px de la mesure (le combo atteint bien sa hauteur).
   {
     const OPP2 = { feu: 'glace', eau: 'glace', terre: 'glace',
@@ -3101,7 +3291,7 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       releaseAll(); frames(3);
       assert(a.stocks === stocks && maxX > 800 && maxX <= 1000,
         `vague 2 côté : spécial avant sortant Terre freiné, extent ${maxX.toFixed(0)} px `
-        + `(limite 1180, marge ${(1180 - maxX).toFixed(0)} px, vivant)`);
+        + `(limite 1260, marge ${(1260 - maxX).toFixed(0)} px, vivant)`);
     }
   }
 }
@@ -3273,7 +3463,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     `mark déclaratif sur jab touche et marque (${f.marked.toFixed(1)}s)`);
   ELP.foudre.lights.jabs[0].mark = { duration: 3.5 }; // restauration (piqûre unique)
   // Nettoyage respawn
-  f.wet = 5; f.marked = 5; f.x = 1250; f.y = -100; frames(6);
+  f.wet = 5; f.marked = 5; f.x = 1330; f.y = -100; frames(6);
   assert(f.dead && f.wet === 0 && f.marked === 0, 'KO nettoie wet/marked');
   frames(95);
   assert(!f.dead && f.wet === 0 && f.marked === 0, 'respawn sans wet/marked');
@@ -3385,7 +3575,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   const [q] = reset('feu', 'glace');
   stick.spawnObject(q, { type: 'fuse-test', x: 0, y: -30, duration: 9, fuse: 9, damage: 5 });
   stick.spawnSurface(q, { type: 'eau', x: 0, y: 0, w: 240, duration: 9 });
-  q.x = 1250; q.y = -100; frames(6);
+  q.x = 1330; q.y = -100; frames(6);
   assert(stick.game.objects.length === 0 && stick.game.surfaces.length === 0,
     'KO du propriétaire nettoie objets et surfaces');
   // Bulle aspirante : force de zone continue, gardes D10
@@ -4056,7 +4246,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       frames(1); maxX = Math.max(maxX, a.x);
       if (stick.game.effects.some(e => e.fan)) sawFan = true;
     }
-    assert(sawFan && b.percent >= 20 && b.percent <= 32 && maxX < 230,
+    assert(sawFan && b.percent >= 20 && b.percent <= 36 && maxX < 230,
       `Feu Phénix : comète + éventail final (${b.percent.toFixed(1)}%, x max ${maxX.toFixed(0)})`);
     const [c, d] = reset('feu', 'glace'); placeF(c, d, -400, 400);
     c.ultGauge = 260; tap('KeyT', 2);
@@ -4065,7 +4255,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(maxXFar < 270 && d.percent === 0,
       `Feu Phénix cible lointaine : trajet borné (x max ${maxXFar.toFixed(0)}), pas de traversée libre`);
   }
-  // Récupération Réacteur depuis x=±900, y=400 (blast ±1180/780) :
+  // Récupération Réacteur depuis x=±900, y=400 (blast ±1260/860) :
   // diagonale vers la scène, double saut consommé ou non.
   {
     const recover = (side, withDj) => {
@@ -4143,7 +4333,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     && eau.specials.down.kind === 'deflect'
     && eau.specials.down.deflect.mode === 'reflect'
     && eau.specials.down.spawnSurface.applyWet
-    && eau.ult.finalEject && eau.ult.damage + eau.ult.finalDamage <= 32,
+    && eau.ult.finalEject && eau.ult.damage + eau.ult.finalDamage <= 40,
     'Eau refonte : identité lutteur (pull, lasso capture, bulle, détournement, mouillé déclarés)');
   assert(Math.max(eau.lights.forward.damage, eau.lights.up.damage,
       eau.lights.air.damage, eau.specials.forward.damage)
@@ -4390,7 +4580,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       minBx = Math.min(minBx, b.x);
       if (i === 40) key('KeyA', false);
     }
-    assert(waveVx < 0 && b.percent === 24 && minBx < -240,
+    assert(waveVx < 0 && b.percent === 28 && minBx < -240,
       `Eau Raz-de-marée direction choisie à gauche : carry + projection (${b.percent.toFixed(0)}%, x min ${minBx.toFixed(0)})`);
     const [c, d] = reset('eau', 'feu'); placeE(c, d, -120, 60);
     c.ultGauge = 260; tap('KeyT', 2);
@@ -4400,10 +4590,10 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       if (d.percent < 24) carriedX = Math.max(carriedX, d.x);
       else launchVx = Math.max(launchVx, d.vx);
     }
-    assert(d.percent === 24 && carriedX > 170 && launchVx > 300,
+    assert(d.percent === 28 && carriedX > 170 && launchVx > 300,
       `Eau Raz-de-marée emporte (x ${carriedX.toFixed(0)}) puis projette (vx ${launchVx.toFixed(0)})`);
   }
-  // Récupération Bulle depuis x=±900, y=400 (blast ±1180/780) :
+  // Récupération Bulle depuis x=±900, y=400 (blast ±1260/860) :
   // impulsion diagonale + flottaison pilotée jusqu'à la plateforme.
   {
     const recover = (side, withDj) => {
@@ -4758,10 +4948,10 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       if (stick.game.effects.some(e => e.type === 'pillar' && e.ult)) sawPillar = true;
       minVy = Math.min(minVy, b.vy);
     }
-    assert(sawPillar && maxPlaques >= 3 && b.percent >= 7 && b.percent <= 32 && minVy < -320,
-      `Terre Rupture tectonique : plaques (${maxPlaques} simultanées), projection haute vy ${minVy.toFixed(0)}, ${b.percent.toFixed(1)}% <= plafond 32%`);
+    assert(sawPillar && maxPlaques >= 3 && b.percent >= 7 && b.percent <= 40 && minVy < -320,
+      `Terre Rupture tectonique : plaques (${maxPlaques} simultanées), projection haute vy ${minVy.toFixed(0)}, ${b.percent.toFixed(1)}% <= plafond 40%`);
   }
-  // Récupération Catapulte depuis x=±900, y=400 (blast ±1180/780) :
+  // Récupération Catapulte depuis x=±900, y=400 (blast ±1260/860) :
   // diagonale vers la scène tenue, double saut consommé ou non.
   // Exigeante : startup 0,18 s, direction verrouillée, aucun correctif.
   {
@@ -5098,8 +5288,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     }
     key('KeyD', false); frames(5);
     assert(sawTornado && maxTornadoX > 180 && carriedX > 120 && minBy < -70
-      && b.percent > 12 && b.percent <= 32 && launchVx > 220,
-      `Air Ouragan mobile soulève (y min ${minBy.toFixed(0)}) transporte (x ${carriedX.toFixed(0)}) puis projette (vx ${launchVx.toFixed(0)}, ${b.percent.toFixed(1)}% <= 32%)`);
+      && b.percent > 12 && b.percent <= 40 && launchVx > 220,
+      `Air Ouragan mobile soulève (y min ${minBy.toFixed(0)}) transporte (x ${carriedX.toFixed(0)}) puis projette (vx ${launchVx.toFixed(0)}, ${b.percent.toFixed(1)}% <= 40%)`);
     // Orientation : axe contraire tenu freine/inverse la dérive
     const drift = (axisKey) => {
       const [c, d] = reset('air', 'feu'); placeA(c, d, -140, 340);
@@ -5121,7 +5311,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(driftRight !== null && driftLeft !== null && driftRight > driftLeft + 120,
       `Air Ouragan orientable à l'axe (x axe droit ${driftRight?.toFixed(0)} > axe gauche ${driftLeft?.toFixed(0)})`);
   }
-  // Récupération Sphère depuis x=±900, y=400 (blast ±1180/780) :
+  // Récupération Sphère depuis x=±900, y=400 (blast ±1260/860) :
   // diagonale vers la scène tenue, double saut consommé ou non.
   {
     const recover = (side, withDj) => {
@@ -5202,9 +5392,15 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   // Identité : startups les plus courts, portée courte, fragile,
   // micro-stun plafonné, décharge directe rectiligne, balise unique.
   const others = ORDERF.filter(k => k !== 'foudre');
-  const fastest = ['forward', 'up', 'down', 'air', 'airBack', 'airUp', 'airDown']
+  // Playtest frère : Uppercut flash nerfé startup 0,06 -> 0,085,
+  // seul Air (0,08) est plus rapide sur le haut ; les autres
+  // startups Foudre restent les plus courts.
+  const fastest = ['forward', 'down', 'air', 'airBack', 'airUp', 'airDown']
     .every(key => others.every(k => !ELF[k].lights[key]
-      || foudre.lights[key].startup < ELF[k].lights[key].startup));
+      || foudre.lights[key].startup < ELF[k].lights[key].startup))
+    && foudre.lights.up.startup === 0.085
+    && others.filter(k => ELF[k].lights.up.startup < foudre.lights.up.startup)
+      .join() === 'air';
   const stuns = [];
   (function walk(v) {
     if (!v || typeof v !== 'object') return;
@@ -5256,12 +5452,12 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     key('KeyD'); tap('KeyF', 2); key('KeyD', false); frames(25);
     assert(d.percent === 0, 'Foudre Genou-ligne bas : cible en hauteur intacte');
   }
-  // Uppercut flash : instantané, touche légèrement sur le côté
+  // Uppercut flash nerfé (5 %, boîte 45×52) : touche légèrement sur le côté
   {
     const [a, b] = reset('foudre', 'glace'); placeF(a, b, 0, -28);
     b.y = -60; b.onGround = false; a.facing = 1;
     key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(30);
-    assert(b.percent >= 7, `Foudre Uppercut flash touche sur le côté (${b.percent.toFixed(1)}%)`);
+    assert(b.percent >= 5, `Foudre Uppercut flash nerfé touche sur le côté (${b.percent.toFixed(1)}%)`);
   }
   // Balayage de cheville : marque la cheville, décharge au sol devant
   {
@@ -5505,13 +5701,13 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(tele && tele.telegraph && b.marked > 0 && b.percent === 0,
       'Foudre Réseau d\'orage : marque posée, télégraphie avant décharge');
     frames(50);
-    assert(b.percent >= 21 && b.percent <= 32,
-      `Foudre Réseau d'orage décharge sans balise (${b.percent.toFixed(1)}% <= 32%)`);
+    assert(b.percent >= 25 && b.percent <= 28,
+      `Foudre Réseau d'orage décharge sans balise (${b.percent.toFixed(1)}%, avant 22%)`);
     const [c, d] = reset('foudre', 'feu'); placeF(c, d, -220, 60);
     plantBalise(c);
     c.x = -140; c.facing = 1; c.ultGauge = 260; tap('KeyT', 2); frames(90);
-    assert(d.percent >= 26 && d.percent <= 32,
-      `Foudre Réseau d'orage suivant la balise (${d.percent.toFixed(1)}% <= 32%)`);
+    assert(d.percent >= 31 && d.percent <= 33,
+      `Foudre Réseau d'orage suivant la balise (${d.percent.toFixed(1)}%, avant 27%)`);
     const [e, f] = reset('foudre', 'feu'); placeF(e, f, -140, 60);
     e.ultGauge = 260;
     key('Numpad3'); frames(3); tap('KeyT', 2); frames(90);
@@ -5855,8 +6051,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     }
     assert(sawSlow && sawCrystal && sawSurface && maxGauge >= 20,
       `Glace Glacier : slow, cristaux surgissants, surfaces gelées, jauge ${maxGauge.toFixed(0)}`);
-    assert(b.percent >= 14 && b.percent <= 32,
-      `Glace Glacier projection de brisure : ${b.percent.toFixed(1)}% (plafond 32%)`);
+    assert(b.percent >= 14 && b.percent <= 40,
+      `Glace Glacier projection de brisure : ${b.percent.toFixed(1)}% (plafond 40%)`);
     const [c, d] = reset('glace', 'feu'); placeI(c, d, 220, -320);
     c.facing = 1; c.ultGauge = 260;
     key('KeyA'); tap('KeyT', 2); frames(40); key('KeyA', false);
@@ -6637,7 +6833,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
 
   // Frame data refonte : sommes startup+active+recovery des 10
   // légères, mesurées sur les nouveaux kits (verrou anti-dérive).
-  const expectedTotals = { feu: 5.12, eau: 4.60, terre: 5.36, air: 4.11, foudre: 3.00, glace: 4.63 };
+  const expectedTotals = { feu: 5.12, eau: 4.60, terre: 5.36, air: 4.11, foudre: 3.09, glace: 4.63 };
   const expectedDefs = { feu: 10, eau: 9, terre: 8, air: 9, foudre: 8, glace: 8 };
   for (const el of els) {
     const L = elems.ELEMENTS[el].lights;
@@ -6777,7 +6973,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   // pendant l'animation, puis nettoyage au KO suivant.
   {
     const [a, b] = reset('feu', 'terre');
-    b.x = 1250; b.y = -100; frames(4);
+    b.x = 1330; b.y = -100; frames(4);
     assert(b.dead && b.spawnT === null && b.spawnKind === null,
       'vague4 : nettoyage apparition au KO');
     let guard = 0;
@@ -6802,7 +6998,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       'vague4 : expiration naturelle nettoyée (spawnT/spawnKind null)');
     // KO pendant une apparition : aucun résidu.
     stick.startSpawn(b, 'respawn');
-    b.x = 1250; b.y = -100; frames(4);
+    b.x = 1330; b.y = -100; frames(4);
     assert(b.dead && b.spawnT === null && b.spawnKind === null,
       'vague4 : KO pendant apparition, nettoyage complet');
     reset();
@@ -7798,6 +7994,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   stick.game.mode = 'tournament';
   stick.game.names = [evil, 'Bob'];
   stick.game.timer = 0.01;
+  a.stats.kos = 1; b.stats.kos = 0; // fin du temps aux éliminations
   a.percent = 0; b.percent = 50;
   frames(5);
   const detail = byId['result-detail'];
@@ -8299,7 +8496,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     const [a, b] = grab(1);
     a.invuln = 0;
     stick.applyHit(b, a, { damage: 5, knockback: 300, angle: 30, move: 'probe' });
-    a.x = 1250; a.y = 0; frames(3);
+    a.x = 1330; a.y = 0; frames(3);
     const koReset = !a.ledge && a._ledgeGrabs === 0 && a._ledgeLock === 0;
     frames(90);
     assert(koReset && !a.dead && !a.ledge && a._ledgeGrabs === 0
