@@ -3,17 +3,23 @@
 // limites docs/DOCUMENTATION_DA.md). Coordonnées monde : origine au
 // centre de l'arène, y vers le bas (voir docs/CONTRACT.md).
 // Corps : formes pleines fuselées continues #131210, membres arrière
-// #2e2c29, bras au profil effilé cinq points (0,26→0,30 D) à liseré
-// crème de séparation, œil crème, bandeau frontal à nœud et pans
+// #2e2c29, bras au profil effilé (0,28→0,29 D, poignet 0,17) à
+// liseré crème après l'épaule, masses deltoïde/bassin, pied semelle
+// orientée, œil crème, bandeau frontal à nœud et pans
 // rubans Verlet, gabarit/accessoire/gestuelle par élément. Zéro
 // texture interne, zéro reflet, zéro pointillé en production.
 // Arène : lavis généré DECOR_ARENA en parallaxe 0,1, crêtes code
-// 0,25, plateformes biseautées à surface crème exacte. Attaques :
-// budget 1v1 doublé, cinq couches (anticipation, forme, traînée,
-// spark orienté, débris), sprites postérisés deux tons cerclés
-// d'encre, grandes surfaces diluées à pic bref. Aucune frame data,
-// hitbox ni équilibrage touchés : seule la couche dessin change.
-import { DA1_SPRITES, DA1_TEXTURE } from './assets-da1.js';
+// 0,25, plateformes biseautées à surface crème exacte. Attaques
+// (vague 2, docs/WIKI_ATTAQUES.md) : 9 archétypes procéduraux
+// (projectile, arc mêlée, estoc/ligne, zone/sol, nova/aspiration,
+// dash voyageur, récupération, ultime, grab) croisés avec les
+// 6 grammaires élémentaires (Feu diagonale explosive, Eau rubans S,
+// Terre masses facettées au sol, Air chevrons de pression, Foudre
+// zigzag sec, Glace facettes droites). Aucune image générée dans le
+// rendu d'attaque : forme principale = hitbox, bord dessiné = bord
+// dangereux, projectile né à la main avec queue d'historique,
+// anticipation dans le startup existant. Aucune frame data, hitbox
+// ni équilibrage touchés : seule la couche dessin change.
 import { DECOR_ARENA } from './assets-decor.js';
 
 const TAU = Math.PI * 2;
@@ -177,156 +183,42 @@ function line(ctx, x1, y1, x2, y2) {
 }
 
 // ---------------------------------------------------------------------------
-// Assets sprites, chargement paresseux, replis code deux tons.
-// typeof-guard : le bundle monofichier (tools/bundle.py) retire les
-// imports ; sans le module assets concaténé, tout retombe en code encre
-// au lieu de planter. En module, les data URI se décodent en tâche de
-// fond ; tant qu'une image n'est pas prête, drawSprite rend false et
-// l'appelant dessine son repli code (jamais de trou visuel).
+// Décor d'arène généré (lavis sumi-e déjà fondu papier) : seule image
+// restante du rendu, hors attaques. typeof-guard : le bundle
+// monofichier (tools/bundle.py) retire les imports ; sans le module
+// assets-decor concaténé, drawArena retombe sur les plans code seuls.
+// Les sprites d'attaque DA1 ont été supprimés en vague 2 : chaque
+// attaque est dessinée en code procédural (archétypes x grammaires,
+// voir section « Archétypes d'attaque »), aucune image statique
+// agrandie ne porte plus une hitbox.
 // ---------------------------------------------------------------------------
-const DA1_SPRITE_DATA = typeof DA1_SPRITES !== 'undefined' ? DA1_SPRITES : {};
-const DA1_TEXTURE_DATA = typeof DA1_TEXTURE !== 'undefined' ? DA1_TEXTURE : null;
-// Décor d'arène généré (lavis sumi-e déjà fondu papier 45 %, luminance
-// min 147) : même typeof-guard, le bundle inclut assets-decor avant
-// render ; sans lui, drawArena retombe sur les plans code seuls.
 const DECOR_ARENA_DATA = typeof DECOR_ARENA !== 'undefined' ? DECOR_ARENA : null;
-const da1Images = new Map();
+const decorImages = new Map();
 // Mode lite aperçu (cartes de sélection, 6 aperçus à 30 Hz) : silhouette
-// noir plein conservée (membres fuselés, crête, dos, bandeau), zéro sprite. Posé uniquement par drawElementPreview, restauré en
+// noir plein conservée (membres fuselés, crête, dos, bandeau), effets
+// d'attaque coupés. Posé uniquement par drawElementPreview, restauré en
 // finally : le combat n'est jamais en lite. Budget : <= 300 ops/carte
-// (asserté vague5 + DA1 dans tests/smoke.mjs, avec et sans Image).
+// (asserté dans tests/smoke.mjs).
 let DA1_LITE = false;
-function da1Image(src) {
+function decorImage(src) {
   if (!src || typeof Image === 'undefined') return null;
-  let rec = da1Images.get(src);
+  let rec = decorImages.get(src);
   if (!rec) {
     rec = { img: new Image(), ready: false, failed: false };
     rec.img.onload = () => { rec.ready = true; };
     rec.img.onerror = () => { rec.failed = true; };
     rec.img.src = src;
-    da1Images.set(src, rec);
+    decorImages.set(src, rec);
   }
   return rec.ready && rec.img.naturalWidth > 0 ? rec.img : null;
 }
-// Famille sprite par élément (forme dominante = hitbox, voir drawEffect).
-const DA1_FAMILY = {
-  feu: 'explosion', eau: 'vague', terre: 'rocher',
-  air: 'slash', foudre: 'eclair', glace: 'cristal',
-};
-// Ton dominant par famille quand l'appelant ne précise pas ses couleurs.
-const FAMILY_TONES = {
-  explosion: ['#c93419', '#e07840'], vague: ['#274156', '#4a7a96'],
-  rocher: ['#8c5a2b', '#b98a52'], slash: ['#1f7a6d', '#4aa892'],
-  eclair: ['#b8860b', '#e0b84a'], cristal: ['#3d7ea6', '#9cc8de'],
-  impact: ['#131210', '#c93419'], tornade: ['#1f7a6d', '#4aa892'],
-};
-// Frame tenue selon la progression : 0 naissance, 1 plein, 2 dissipation.
-// Timing discontinu : pas d'interpolation entre frames, seuils nets.
-function da1Frame(progress) {
-  if (progress === null || progress === undefined) return 1;
-  return progress < 0.22 ? 0 : progress < 0.72 ? 1 : 2;
-}
-// Postérisation deux tons + silhouette d'encre, calculées une fois par
-// (image, tons) puis mises en cache : les zones claires du sprite
-// deviennent transparentes (le combattant reste visible au travers),
-// les zones moyennes prennent color2, les zones denses color. La
-// silhouette sert de cerclage : dessinée décalée en noir plein sous le
-// sprite, elle borde la forme sans contour vectoriel. Sans document
-// (tests Node) ou en cas d'échec, repli sur le sprite brut en multiply
-// à alpha plafonné.
-const posterCache = new WeakMap();
-function posterized(img, tone, tone2) {
-  if (typeof document === 'undefined' || !document.createElement) return null;
-  let byTone = posterCache.get(img);
-  if (!byTone) { byTone = new Map(); posterCache.set(img, byTone); }
-  const key = `${tone}|${tone2}`;
-  if (byTone.has(key)) return byTone.get(key);
-  let rec = null;
-  try {
-    const scale = Math.min(1, 256 / Math.max(img.naturalWidth, img.naturalHeight));
-    const w = Math.max(2, Math.round(img.naturalWidth * scale));
-    const h = Math.max(2, Math.round(img.naturalHeight * scale));
-    const cv = document.createElement('canvas');
-    cv.width = w; cv.height = h;
-    const cx = cv.getContext('2d', { willReadFrequently: true });
-    cx.drawImage(img, 0, 0, w, h);
-    const data = cx.getImageData(0, 0, w, h);
-    const px = data.data;
-    const dark = parseHex(tone) || { r: 19, g: 18, b: 16 };
-    const mid = parseHex(tone2) || dark;
-    for (let i = 0; i < px.length; i += 4) {
-      const a = px[i + 3];
-      if (a < 8) { px[i + 3] = 0; continue; }
-      const lum = (px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114) / 255;
-      if (lum > 0.93) { px[i + 3] = 0; continue; }
-      const c = lum > 0.60 ? mid : dark;
-      px[i] = c.r; px[i + 1] = c.g; px[i + 2] = c.b;
-      px[i + 3] = Math.round(a * (lum > 0.60 ? 0.82 : 0.96));
-    }
-    cx.putImageData(data, 0, 0);
-    const sil = document.createElement('canvas');
-    sil.width = w; sil.height = h;
-    const sx = sil.getContext('2d');
-    sx.drawImage(cv, 0, 0);
-    sx.globalCompositeOperation = 'source-in';
-    sx.fillStyle = INK;
-    sx.fillRect(0, 0, w, h);
-    rec = { img: cv, sil };
-  } catch {
-    rec = null;
-  }
-  byTone.set(key, rec);
-  return rec;
-}
-// Dessine un sprite postérisé deux tons cerclé d'encre, centré sur son
-// ancre (cx, cy), largeur w. opts : alpha (plafonné à 0,88, relevé
-// prudemment pour le budget 1v1 : les zones claires postérisées sont
-// transparentes et les grandes surfaces restent diluées à l'appel),
-// capW (largeur max), tone/tone2,
-// rot, flip, squashY, outline (défaut vrai). Rend false si non chargé
-// (repli code à l'appelant).
-function drawSprite(ctx, family, frame, cx, cy, w, opts = {}) {
-  if (DA1_LITE) return false; // aperçu : repli code seul, aucun drawImage
-  const frames = DA1_SPRITE_DATA[family];
-  if (!frames || !frames.length) return false;
-  const fr = frames[clamp(Math.floor(num(frame, 1)), 0, frames.length - 1)];
-  const img = da1Image(fr[0]);
-  if (!img) return false;
-  const width = Math.min(num(w, 0), num(opts.capW, Infinity));
-  if (!(width > 0)) return false;
-  const h = width * fr[1];
-  const tones = FAMILY_TONES[family] || [INK, VERM];
-  const post = posterized(img, opts.tone || tones[0], opts.tone2 || tones[1]);
-  ctx.save();
-  ctx.globalAlpha *= clamp(opts.alpha === undefined ? 0.75 : opts.alpha, 0, 0.88);
-  ctx.translate(cx, cy);
-  if (opts.rot) ctx.rotate(opts.rot);
-  if (opts.flip) ctx.scale(-1, 1);
-  if (opts.squashY) ctx.scale(1, opts.squashY);
-  const dx = -fr[2] * width, dy = -fr[3] * h;
-  if (post) {
-    if (opts.outline !== false) {
-      const o = clamp(width * 0.014, 1.4, 3.2);
-      ctx.globalAlpha *= 0.92;
-      for (const [ox, oy] of [[o, 0], [-o, 0], [0, o], [0, -o]]) {
-        ctx.drawImage(post.sil, dx + ox, dy + oy, width, h);
-      }
-      ctx.globalAlpha /= 0.92;
-    }
-    ctx.drawImage(post.img, dx, dy, width, h);
-  } else {
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.drawImage(img, dx, dy, width, h);
-  }
-  ctx.restore();
-  return true;
-}
 export const __da1Test = {
-  families: Object.keys(DA1_SPRITE_DATA),
-  frames: Object.values(DA1_SPRITE_DATA).reduce((n, f) => n + f.length, 0),
-  texture: !!DA1_TEXTURE_DATA,
-  loaded: () => [...da1Images.values()].filter((r) => r.ready).length,
-  requested: () => da1Images.size,
+  // Vague 2 : plus aucun sprite d'attaque ni texture embarqués.
+  families: [],
+  frames: 0,
+  texture: false,
+  loaded: () => [...decorImages.values()].filter((r) => r.ready).length,
+  requested: () => decorImages.size,
   lite: () => DA1_LITE,
   palette: Object.freeze({ PAPER, PAPER_HI, INK, INK_BODY, INK_FAR, VERM, GOLD, INDIGO }),
   elementColors: Object.freeze(Object.fromEntries(
@@ -345,7 +237,7 @@ export const __da1Test = {
 
 // Chemin fuselé : pts = axe, widths = largeurs pleines par point.
 // Bords en quadratiques lissées, extrémités fermées en pointe douce.
-function solidPath(ctx, pts, widths) {
+function solidPath(ctx, pts, widths, capK = 0.42) {
   const n = pts.length;
   if (n < 2) return;
   const left = [], right = [];
@@ -376,8 +268,8 @@ function solidPath(ctx, pts, widths) {
     const dx = pts[n - 1][0] - pts[n - 2][0], dy = pts[n - 1][1] - pts[n - 2][1];
     const l = Math.hypot(dx, dy) || 1;
     ctx.quadraticCurveTo(
-      pts[n - 1][0] + (dx / l) * widths[n - 1] * 0.42,
-      pts[n - 1][1] + (dy / l) * widths[n - 1] * 0.42,
+      pts[n - 1][0] + (dx / l) * widths[n - 1] * capK,
+      pts[n - 1][1] + (dy / l) * widths[n - 1] * capK,
       right[n - 1][0], right[n - 1][1]);
   }
   for (let i = n - 2; i >= 0; i--) {
@@ -389,8 +281,8 @@ function solidPath(ctx, pts, widths) {
     const dx = pts[0][0] - pts[1][0], dy = pts[0][1] - pts[1][1];
     const l = Math.hypot(dx, dy) || 1;
     ctx.quadraticCurveTo(
-      pts[0][0] + (dx / l) * widths[0] * 0.42,
-      pts[0][1] + (dy / l) * widths[0] * 0.42,
+      pts[0][0] + (dx / l) * widths[0] * capK,
+      pts[0][1] + (dy / l) * widths[0] * capK,
       left[0][0], left[0][1]);
   }
   ctx.closePath();
@@ -651,6 +543,647 @@ function drawElementMotif(ctx, element, x, y, w, h, cols, t, alpha = 1) {
   }
   ctx.restore();
 }
+
+// ---------------------------------------------------------------------------
+// Vague 2 — Archétypes d'attaque procéduraux x grammaires élémentaires.
+// Référence : docs/WIKI_ATTAQUES.md (84 attaques + 6 grabs) et
+// docs/PLAN_REFONTE_ATTAQUES.md section 2. Neuf archétypes partagés
+// (projectile, arc mêlée, estoc/ligne, zone/sol, nova/aspiration,
+// dash voyageur, récupération, ultime, grab), six grammaires de forme
+// et de mouvement — jamais la couleur seule :
+//   feu    diagonale explosive, éclats anguleux vers l'avant, braises
+//   eau    courbe en S continue, rubans et gouttes, aucun angle sec
+//   terre  masses facettées ancrées au sol, poussière lourde, aucun overshoot
+//   air    chevrons et arcs de pression, pousse/aspire sans masse
+//   foudre zigzag sec rectiligne, snap en marches, afterimages, zéro courbe
+//   glace  facettes triangulaires droites, paliers figés, aucun overshoot
+// Règles communes : anticipation dans le startup existant, forme
+// principale = hitbox, bord dessiné = bord dangereux, projectile né
+// à la main avec queue d'historique opposée au déplacement, aucun
+// effet-image statique, rien qui masque durablement les combattants
+// (les formes pleines sont brèves ou translucides, le corps est
+// dessiné après les effets de zone/projectile par le moteur).
+// ---------------------------------------------------------------------------
+
+export const ATTACK_ARCHETYPES = Object.freeze([
+  'projectile', 'arc-melee', 'estoc-ligne', 'zone-sol',
+  'nova-aspiration', 'dash-voyageur', 'recuperation', 'ultime', 'grab',
+]);
+
+// Historique de positions par entité (projectile, effet voyageur,
+// combattant en dash/plongeon) : la queue est le trajet réel passé,
+// pas une ligne synthétique. État purement visuel, borné en âge et
+// en points, réinitialisé si le temps recule ou si l'entité saute
+// (téléportation, réapparition, nouvel objet recyclé par les tests).
+const fxHistory = new WeakMap();
+function trailPoints(obj, x, y, t, maxAge = 0.30) {
+  if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) {
+    return [[x, y]];
+  }
+  let h = fxHistory.get(obj);
+  if (!h || t < h.t - 0.001
+      || (h.pts.length && Math.hypot(x - h.pts[h.pts.length - 1][0],
+        y - h.pts[h.pts.length - 1][1]) > 420)) {
+    h = { t, pts: [] };
+    fxHistory.set(obj, h);
+  }
+  h.t = t;
+  const last = h.pts[h.pts.length - 1];
+  if (!last || Math.hypot(x - last[0], y - last[1]) >= 3 || t - last[2] >= 0.05) {
+    h.pts.push([x, y, t]);
+  } else {
+    last[0] = x; last[1] = y; last[2] = t;
+  }
+  while (h.pts.length > 2 && t - h.pts[0][2] > maxAge) h.pts.shift();
+  if (h.pts.length > 26) h.pts.splice(0, h.pts.length - 26);
+  return h.pts;
+}
+
+// Bande effilée le long d'un trajet (ancien -> récent) : largeur
+// wTail à la queue, wHead à la tête. C'est la queue de projectile /
+// traînée de dash : sa longueur visible = vitesse x âge échantillonné.
+function ribbonBand(ctx, pts, wHead, wTail, fillStyle) {
+  if (!pts || pts.length < 2) return;
+  const n = pts.length;
+  const left = [], right = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const q = pts[Math.min(n - 1, i + 1)];
+    const o = pts[Math.max(0, i - 1)];
+    let dx = q[0] - o[0], dy = q[1] - o[1];
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len; dy /= len;
+    const w = (wTail + (wHead - wTail) * (i / (n - 1))) / 2;
+    left.push([p[0] - dy * w, p[1] + dx * w]);
+    right.push([p[0] + dy * w, p[1] - dx * w]);
+  }
+  ctx.fillStyle = fillStyle;
+  ctx.beginPath();
+  left.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+  for (let i = n - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
+  ctx.closePath();
+  ctx.fill();
+}
+
+// Trait de grammaire le long d'un trajet : même géométrie, six
+// écritures. Sert aux queues, arcs, lignes d'estoc, bords de zone.
+function grammarPath(ctx, element, pts, cols, alpha, width, t, seed = 0) {
+  if (!pts || pts.length < 2 || alpha <= 0.02) return;
+  const a = clamp(alpha, 0, 1);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (element === 'eau') {
+    // S continu : quadratiques par les milieux, aucun angle sec,
+    // second filet décalé qui suit avec retard (lag distal).
+    for (const [off, wMul, style] of [
+      [width * 0.55, 0.45, rgba(cols.color2, a * 0.65)],
+      [0, 1, rgba(cols.color, a)],
+    ]) {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = Math.max(1.2, width * wMul);
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1] + off);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const mx = (pts[i][0] + pts[i + 1][0]) / 2;
+        const my = (pts[i][1] + pts[i + 1][1]) / 2 + off;
+        ctx.quadraticCurveTo(pts[i][0], pts[i][1] + off, mx, my);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last[0], last[1] + off);
+      ctx.stroke();
+    }
+    // Gouttes abandonnées le long du ruban.
+    ctx.fillStyle = rgba(cols.color2, a * 0.85);
+    for (let i = 1; i < pts.length; i += 2) {
+      ctx.beginPath();
+      ctx.arc(pts[i][0], pts[i][1] + width * 0.9, Math.max(1.2, width * 0.22), 0, TAU);
+      ctx.fill();
+    }
+  } else if (element === 'foudre') {
+    // Zigzag sec : segments droits décalés perpendiculairement par
+    // pas discret (snap), cerclé d'encre, afterimage décalée.
+    const step = Math.floor(t * 24);
+    const jagPts = pts.map((p, i) => {
+      if (i === 0 || i === pts.length - 1) return p;
+      const q = pts[i + 1], o = pts[i - 1];
+      let dx = q[0] - o[0], dy = q[1] - o[1];
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len; dy /= len;
+      const off = (hash(step * 37 + seed * 13 + i * 11) - 0.5) * width * 2.4;
+      return [p[0] - dy * off, p[1] + dx * off];
+    });
+    for (const [shift, wMul, style] of [
+      [-width * 1.1, 0.5, rgba(cols.color, a * 0.4)],
+      [0, 1.5, rgba(INK, a * 0.8)],
+      [0, 0.8, rgba(cols.color2, a)],
+    ]) {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = Math.max(1.1, width * wMul);
+      ctx.beginPath();
+      jagPts.forEach(([px, py], i) => {
+        const sx = px + shift * 0.4, sy = py + shift;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+    }
+  } else if (element === 'air') {
+    // Chevrons de pression emboîtés, pointés dans le sens du trajet.
+    const total = pts.length;
+    for (let i = 0; i < total; i++) {
+      const p = pts[i];
+      const q = pts[Math.min(total - 1, i + 1)];
+      const o = pts[Math.max(0, i - 1)];
+      let dx = q[0] - o[0], dy = q[1] - o[1];
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len; dy /= len;
+      const s = width * (1.5 + (i / Math.max(1, total - 1)) * 1.1);
+      ctx.strokeStyle = rgba(i % 2 ? cols.color : cols.color2, a * (0.45 + 0.5 * (i / total)));
+      ctx.lineWidth = Math.max(1.4, width * 0.42);
+      ctx.beginPath();
+      ctx.arc(p[0] - dx * s * 0.55, p[1] - dy * s * 0.55, s,
+        Math.atan2(dy, dx) - 1.05, Math.atan2(dy, dx) + 1.05);
+      ctx.stroke();
+    }
+  } else if (element === 'glace') {
+    // Ligne droite pure par paliers figés : points quantifiés sur
+    // grille, facettes triangulaires nettes en travers, aucun overshoot.
+    const qPts = pts.map(([px, py]) => [Math.round(px / 6) * 6, Math.round(py / 6) * 6]);
+    ctx.strokeStyle = rgba(cols.color, a);
+    ctx.lineWidth = Math.max(1.4, width * 0.7);
+    ctx.beginPath();
+    qPts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+    ctx.stroke();
+    ctx.fillStyle = rgba(cols.color2, a * 0.9);
+    ctx.strokeStyle = rgba(INK, a * 0.65);
+    ctx.lineWidth = 1.2;
+    for (let i = 1; i < qPts.length; i++) {
+      const [px, py] = qPts[i];
+      const [ox, oy] = qPts[i - 1];
+      let dx = px - ox, dy = py - oy;
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len; dy /= len;
+      const s = width * (0.9 + hash(seed + i * 7) * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(px - dy * s, py + dx * s);
+      ctx.lineTo(px + dx * s * 1.5, py + dy * s * 1.5);
+      ctx.lineTo(px + dy * s, py - dx * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (element === 'terre') {
+    // Masse facettée : trait épais droit, blocs polygonaux posés sur
+    // le trajet, poussière elliptique lourde en dessous.
+    ctx.strokeStyle = rgba(mix(cols.color, INK, 0.3), a);
+    ctx.lineWidth = Math.max(2, width * 1.15);
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+    ctx.stroke();
+    for (let i = 0; i < pts.length; i++) {
+      const [px, py] = pts[i];
+      const s = width * (0.75 + hash(seed + i * 17) * 0.6);
+      ctx.fillStyle = rgba(i % 2 ? cols.color2 : cols.color, a * 0.92);
+      ctx.strokeStyle = rgba(INK, a * 0.7);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(px - s, py + s * 0.55);
+      ctx.lineTo(px - s * 0.35, py - s * 0.8);
+      ctx.lineTo(px + s * 0.55, py - s * 0.55);
+      ctx.lineTo(px + s, py + s * 0.45);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = rgba(cols.color2, a * 0.30);
+      ctx.beginPath();
+      ctx.ellipse(px, py + s * 0.95, s * 1.5, s * 0.34, 0, 0, TAU);
+      ctx.fill();
+    }
+  } else {
+    // Feu (et repli) : diagonale explosive, segments droits, éclats
+    // anguleux qui éclatent vers l'avant du trajet, braises derrière.
+    ctx.strokeStyle = rgba(cols.color, a);
+    ctx.lineWidth = Math.max(1.6, width * 0.85);
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+    ctx.stroke();
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const q = pts[Math.min(pts.length - 1, i + 1)];
+      const o = pts[Math.max(0, i - 1)];
+      let dx = q[0] - o[0], dy = q[1] - o[1];
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len; dy /= len;
+      const s = width * (1.1 + hash(seed + i * 19) * 0.8);
+      const side = i % 2 ? 1 : -1;
+      ctx.fillStyle = rgba(i % 2 ? cols.color2 : cols.color, a * 0.9);
+      ctx.beginPath();
+      ctx.moveTo(p[0] - dy * side * s * 0.4, p[1] + dx * side * s * 0.4);
+      ctx.lineTo(p[0] + dx * s * 1.7 - dy * side * s * 0.9,
+        p[1] + dy * s * 1.7 + dx * side * s * 0.9);
+      ctx.lineTo(p[0] + dx * s * 0.35, p[1] + dy * s * 0.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = rgba(cols.color2, a * 0.8);
+      ctx.beginPath();
+      ctx.arc(p[0] - dx * s * 0.8, p[1] - dy * s * 0.8 + s * 0.3,
+        Math.max(1, width * 0.2), 0, TAU);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+// Marque de grammaire à une échelle lisible (tête de projectile,
+// pointe d'arc, centre de nova, main de grab) : six silhouettes
+// distinctes en niveaux de gris, orientées par angle.
+function grammarMark(ctx, element, cx, cy, angle, size, cols, alpha, t, seed = 0) {
+  const a = clamp(alpha, 0, 1);
+  if (a <= 0.02 || size <= 0) return;
+  const ux = Math.cos(angle), uy = Math.sin(angle);
+  const px = -uy, py = ux;
+  const P = (along, side) => [cx + (ux * along + px * side) * size,
+    cy + (uy * along + py * side) * size];
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (element === 'eau') {
+    // Ruban en S : deux arcs quadratiques opposés + goutte de tête.
+    ctx.strokeStyle = rgba(cols.color, a);
+    ctx.lineWidth = Math.max(2, size * 0.30);
+    ctx.beginPath();
+    let p0 = P(-1.25, 0.55), p1 = P(-0.3, -0.85), p2 = P(0.45, 0.35), p3 = P(1.25, -0.25);
+    ctx.moveTo(p0[0], p0[1]);
+    ctx.quadraticCurveTo(p1[0], p1[1], p2[0], p2[1]);
+    ctx.quadraticCurveTo(p3[0], p3[1], P(1.55, 0.1)[0], P(1.55, 0.1)[1]);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(cols.color2, a * 0.8);
+    ctx.lineWidth = Math.max(1.4, size * 0.16);
+    ctx.beginPath();
+    p0 = P(-1.1, 0.95); p1 = P(-0.15, -0.45); p2 = P(0.6, 0.7);
+    ctx.moveTo(p0[0], p0[1]);
+    ctx.quadraticCurveTo(p1[0], p1[1], p2[0], p2[1]);
+    ctx.stroke();
+    ctx.fillStyle = rgba(cols.color2, a);
+    ctx.beginPath();
+    const d = P(1.45, -0.35);
+    ctx.arc(d[0], d[1], size * 0.22, 0, TAU);
+    ctx.fill();
+  } else if (element === 'air') {
+    // Trois chevrons de pression emboîtés pointés vers l'avant.
+    for (let i = 0; i < 3; i++) {
+      const back = -0.75 + i * 0.62;
+      const s = size * (1.05 - i * 0.2);
+      ctx.strokeStyle = rgba(i % 2 ? cols.color : cols.color2, a * (0.55 + i * 0.2));
+      ctx.lineWidth = Math.max(1.6, size * 0.17);
+      ctx.beginPath();
+      const c = P(back, 0);
+      ctx.arc(c[0], c[1], s, angle - 1.08, angle + 1.08);
+      ctx.stroke();
+    }
+  } else if (element === 'foudre') {
+    // Éclair sec en travers de la marque + afterimage derrière.
+    const step = Math.floor(t * 24);
+    for (const [shift, style, wMul] of [
+      [-0.45, rgba(cols.color, a * 0.4), 0.13],
+      [0, rgba(INK, a * 0.85), 0.30],
+      [0, rgba(cols.color2, a), 0.17],
+    ]) {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = Math.max(1.2, size * wMul);
+      ctx.beginPath();
+      for (let i = 0; i <= 5; i++) {
+        const along = -1.35 + (i / 5) * 2.9 + shift;
+        const side = (i === 0 || i === 5) ? 0
+          : (hash(step * 29 + seed * 7 + i * 13) - 0.5) * 1.35;
+        const p = P(along, side);
+        if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+      }
+      ctx.stroke();
+    }
+  } else if (element === 'glace') {
+    // Pointe droite facettée + deux facettes latérales symétriques.
+    const spike = (along0, side0, along1, side1, along2, side2, style) => {
+      ctx.fillStyle = style;
+      ctx.strokeStyle = rgba(INK, a * 0.7);
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      const a0 = P(along0, side0), a1 = P(along1, side1), a2 = P(along2, side2);
+      ctx.moveTo(a0[0], a0[1]); ctx.lineTo(a1[0], a1[1]); ctx.lineTo(a2[0], a2[1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    };
+    spike(-0.7, -0.62, 1.65, 0, -0.7, 0.62, rgba(cols.color, a * 0.92));
+    spike(-0.55, -0.5, 0.75, -1.05, -0.95, -0.15, rgba(cols.color2, a * 0.85));
+    spike(-0.55, 0.5, 0.75, 1.05, -0.95, 0.15, rgba(cols.color2, a * 0.85));
+    ctx.strokeStyle = rgba(CREAM, a * 0.9);
+    ctx.lineWidth = Math.max(1.1, size * 0.09);
+    const c0 = P(-0.55, 0), c1 = P(1.4, 0);
+    line(ctx, c0[0], c0[1], c1[0], c1[1]);
+  } else if (element === 'terre') {
+    // Masse facettée ancrée + poussière elliptique au sol de la marque.
+    ctx.fillStyle = rgba(cols.color2, a * 0.32);
+    ctx.beginPath();
+    const g = P(0, 0.95);
+    ctx.ellipse(g[0], g[1], size * 1.45, size * 0.34, angle, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = rgba(mix(cols.color, INK, 0.28), a * 0.96);
+    ctx.strokeStyle = rgba(INK, a * 0.8);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    const pts = [[-1.15, 0.75], [-0.75, -0.55], [0.05, -1.0], [0.85, -0.5],
+      [1.25, 0.55], [0.45, 0.95], [-0.55, 0.95]];
+    pts.forEach(([al, si], i) => {
+      const p = P(al, si);
+      if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = rgba(cols.color2, a * 0.85);
+    ctx.lineWidth = 1.5;
+    const f0 = P(-0.6, -0.3), f1 = P(0.35, 0.35), f2 = P(0.05, -0.95);
+    line(ctx, f0[0], f0[1], f1[0], f1[1]);
+    line(ctx, f2[0], f2[1], f1[0], f1[1]);
+  } else {
+    // Feu : trois éclats diagonaux qui éclatent vers l'avant, braises.
+    for (let i = -1; i <= 1; i++) {
+      const flick = 0.85 + 0.3 * Math.sin(t * 23 + i * 2.2 + seed);
+      ctx.fillStyle = rgba(i === 0 ? cols.color : cols.color2, a * 0.92);
+      ctx.strokeStyle = rgba(INK, a * 0.55);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      const b0 = P(-0.75, i * 0.5), tip = P(1.55 * flick, i * 0.95),
+        b1 = P(-0.35, i * 0.18), notch = P(0.25, i * 0.62);
+      ctx.moveTo(b0[0], b0[1]);
+      ctx.lineTo(tip[0], tip[1]);
+      ctx.lineTo(notch[0], notch[1]);
+      ctx.lineTo(b1[0], b1[1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = rgba(cols.color2, a * 0.9);
+    for (let i = 0; i < 3; i++) {
+      const p = P(-1.15 - hash(seed + i * 7) * 0.5, (hash(seed + i * 11) - 0.5) * 1.1);
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], Math.max(1.1, size * 0.11), 0, TAU);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+// Vecteurs d'aspiration / d'expulsion (nova) : la direction du
+// déplacement imposé se lit sur la forme, par grammaire.
+function suctionVectors(ctx, element, cx, cy, r, cols, alpha, t, inward = true) {
+  const a = clamp(alpha, 0, 1);
+  if (a <= 0.02 || r <= 0) return;
+  const n = 6;
+  for (let i = 0; i < n; i++) {
+    const ang = (i / n) * TAU + t * (inward ? -0.9 : 0.9);
+    const r0 = inward ? r : r * 0.45;
+    const r1 = inward ? r * 0.45 : r;
+    const p0 = [cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0 * 0.86];
+    const p1 = [cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1 * 0.86];
+    const mid = [(p0[0] + p1[0]) / 2 - Math.sin(ang) * r * 0.16,
+      (p0[1] + p1[1]) / 2 + Math.cos(ang) * r * 0.16];
+    grammarPath(ctx, element, [p0, mid, p1], cols, a * 0.85,
+      clamp(r * 0.055, 2.2, 6), t, i * 3 + 1);
+  }
+}
+
+// Burst d'impact / climax par grammaire, rayon r = rayon moteur
+// quand il existe : les pointes touchent le bord, rien ne dépasse
+// durablement (alpha bref piloté par l'appelant).
+function grammarBurst(ctx, element, cx, cy, r, cols, alpha, t, seed = 0, dirAngle = null) {
+  const a = clamp(alpha, 0, 1);
+  if (a <= 0.02 || r <= 0) return;
+  const n = element === 'air' ? 8 : 7;
+  for (let i = 0; i < n; i++) {
+    const ang = dirAngle === null
+      ? (i / n) * TAU + hash(seed + i * 7) * 0.35
+      : dirAngle + (i / (n - 1) - 0.5) * 2.1;
+    const len = r * (0.72 + hash(seed + i * 13) * 0.28);
+    grammarMark(ctx, element,
+      cx + Math.cos(ang) * len * 0.52, cy + Math.sin(ang) * len * 0.52,
+      ang, clamp(len * 0.30, 6, 30), cols, a * 0.9, t, seed + i * 5);
+  }
+  // Aucun anneau fermé : un cercle complet se lit comme un bouclier.
+  // Seules les marques de grammaire pointent vers le bord moteur.
+}
+
+// Bord exact d'une boîte moteur (zone/objet/surface) : contour encre
+// sur la frontière, filet élémentaire juste dedans. Le bord dessiné
+// est le bord dangereux, la progression intérieure dit le temps restant.
+function exactBorder(ctx, x, y, w, h, cols, alpha, lifeK = null) {
+  // (x, y) = centre de la boîte moteur. Le bord dessiné est le bord
+  // dangereux : quatre coins en L sur la frontière exacte + barre de
+  // vie sur le bord bas. Aucun rectangle complet décalé (contour
+  // fantôme) : la forme de l'objet remplit la boîte, les coins la
+  // bornent.
+  const a = clamp(alpha, 0, 1);
+  if (a <= 0.02 || w <= 0 || h <= 0) return;
+  const x0 = x - w / 2, x1 = x + w / 2, y0 = y - h / 2, y1 = y + h / 2;
+  const c = clamp(Math.min(w, h) * 0.22, 7, 18);
+  ctx.save();
+  ctx.strokeStyle = rgba(INK, a * 0.85);
+  ctx.lineWidth = 2.6;
+  for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1],
+      [x0, y1, 1, -1], [x1, y1, -1, -1]]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + sx * c, cy);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx, cy + sy * c);
+    ctx.stroke();
+  }
+  if (lifeK !== null) {
+    ctx.fillStyle = rgba(cols.color2, a * 0.95);
+    ctx.fillRect(x0, y1 - 4, w * clamp(lifeK, 0, 1), 4);
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Refonte ChatGPT — table canonique des 90 actions (6 éléments x 15 slots).
+// Le slot vient du moteur (f.attack.key / dirKey / comboStep / variant),
+// jamais du seul nom d'anim : si elements.js renomme une attaque, la pose
+// et l'effet restent ceux de l'action. Repli par nom d'anim (anciens noms
+// et synonymes de la refonte) quand le moteur ne fournit pas le slot
+// (captures, tests). Chaque action : id lisible, membre meneur, direction
+// d'archétype, pose procédurale, archétype d'effet, forme attendue.
+// Identités : Feu boxe + explosions, Eau rubans S en traction, Terre
+// masses facettées ancrées, Air acrobatie aux pieds + chevrons, Foudre
+// lignes brisées + afterimages, Glace cristaux droits.
+// ---------------------------------------------------------------------------
+const ACTION_SLOTS = ['jab', 'forward', 'up', 'down', 'air', 'airBack',
+  'airUp', 'airDown', 'specialNeutral', 'specialCharged', 'specialForward',
+  'specialUp', 'specialDown', 'ult', 'grab'];
+// [id, lead, dir, pose, archetype, forme]
+const ACTION_DEFS = {
+  feu: {
+    jab: ['jab-cross-crochet', 'armF', 'forward', 'jab', 'arc-melee', 'boxe : jab droit, cross vrillé, crochet final + petite explosion au poing'],
+    forward: ['crochet-plongeant', 'armF', 'forward', 'crochetplongeant', 'arc-melee', 'crochet descendant en diagonale, torse plongé, explosion au contact'],
+    up: ['uppercut', 'armF', 'up', 'up', 'arc-melee', 'uppercut vertical, éclats diagonaux au-dessus de la tête'],
+    down: ['balayage-pivot', 'legF', 'down', 'down', 'zone-sol', 'balayage pivot ras du sol, traînée de braises mince'],
+    air: ['genou', 'legF', 'forward', 'knee', 'arc-melee', 'genou avant projeté, explosion courte devant le genou'],
+    airBack: ['talon-retro', 'legB', 'back', 'heelback', 'arc-melee', 'talon arrière, explosion derrière, propulsion avant'],
+    airUp: ['double-coude', 'armF', 'up', 'doublecoude', 'arc-melee', 'deux coudes levés en V au-dessus, éclats vers le haut'],
+    airDown: ['meteore', 'legF', 'down', 'meteor', 'dash-voyageur', 'plongeon météore, queue diagonale, explosion au sol'],
+    specialNeutral: ['boule', 'armF', 'forward', 'boule', 'projectile', 'boule de feu née au poing de boxe, noyau = hitbox'],
+    specialCharged: ['souffle-cone', 'armF', 'forward', 'souffle', 'nova-aspiration', 'souffle en cône, bord = portée, jamais sous le sol'],
+    specialForward: ['belier-epaule', 'armF', 'forward', 'belier', 'dash-voyageur', 'bélier épaule en avant, afterimages de braises, explosion finale bornée'],
+    specialUp: ['reacteur-bas', 'legF', 'up', 'reacteur', 'recuperation', 'réacteur sous les pieds, souffle vers le bas'],
+    specialDown: ['contre-garde', 'armF', 'forward', 'contregarde', 'nova-aspiration', 'contre en garde de boxe, avant-bras croisés, explosion de riposte'],
+    ult: ['phenix-comete', 'armF', 'forward', 'phenix', 'ultime', 'phénix comète horizontale, ailes de flamme, pas d orbe géante'],
+    grab: ['saisie-coude-explosion', 'armF', 'forward', 'grab', 'grab', 'saisie au coude, petite explosion à la main'],
+  },
+  eau: {
+    jab: ['paumes', 'armF', 'forward', 'paume', 'arc-melee', 'paumes alternées, rubans S courts aux mains'],
+    forward: ['fouet-attire', 'armF', 'forward', 'fouet', 'estoc-ligne', 'fouet ruban S long, pointe recourbée qui attire'],
+    up: ['boucle-s-souleve', 'armF', 'up', 'boucle', 'arc-melee', 'boucle S au-dessus de la tête qui soulève'],
+    down: ['crochet-cheville', 'legF', 'down', 'crochetcheville', 'zone-sol', 'crochet de cheville bas, ruban au ras du sol qui tire'],
+    air: ['ruban', 'armF', 'forward', 'ruban', 'arc-melee', 'ruban S horizontal devant, traction'],
+    airBack: ['reflux-arriere', 'armB', 'back', 'reflux', 'arc-melee', 'reflux : ruban S déchargé derrière'],
+    airUp: ['eventail-jets', 'armF', 'up', 'eventail', 'arc-melee', 'éventail de jets courbes vers le haut'],
+    airDown: ['marteau-liquide', 'armF', 'down', 'marteau', 'dash-voyageur', 'marteau liquide qui tombe, éclaboussure latérale'],
+    specialNeutral: ['lasso', 'armF', 'forward', 'lasso', 'estoc-ligne', 'lasso ruban S lancé, boucle qui accroche et tire'],
+    specialCharged: ['noeud-capture', 'armF', 'forward', 'noeudcapture', 'nova-aspiration', 'nœud de ruban qui se resserre, capture'],
+    specialForward: ['surf-vague-pieds', 'legF', 'forward', 'surf', 'dash-voyageur', 'surf : vague S sous les pieds'],
+    specialUp: ['bulle-flottaison', 'armF', 'up', 'bulleflottaison', 'recuperation', 'bulle de flottaison sous les pieds, remontée'],
+    specialDown: ['detournement-nappe-jambes', 'legF', 'down', 'detournement', 'zone-sol', 'nappe détournée au niveau des jambes, bord = emprise'],
+    ult: ['raz-de-maree', 'armF', 'forward', 'razdemaree', 'ultime', 'raz-de-marée, crête S, bord avant = boîte voyageuse'],
+    grab: ['saisie-ruban-pivot', 'armF', 'forward', 'grab', 'grab', 'saisie ruban S, pivot autour de la cible'],
+  },
+  terre: {
+    jab: ['masse-avant-bras', 'armF', 'forward', 'masseavantbras', 'arc-melee', 'un seul coup lourd d avant-bras facetté, appuis ancrés'],
+    forward: ['epaule-plaque', 'armF', 'forward', 'schiste', 'arc-melee', 'épaule plaque facettée devant, tête derrière'],
+    up: ['bloc-oblique', 'armF', 'up', 'blocoblique', 'arc-melee', 'bloc oblique soulevé au-dessus, facettes droites'],
+    down: ['talon-fissure', 'legF', 'down', 'faille', 'zone-sol', 'talon qui fissure le sol devant, blocs soulevés'],
+    air: ['marteau-roc', 'armF', 'forward', 'marteauroc', 'arc-melee', 'marteau de roc : deux bras en masse facettée'],
+    airBack: ['coude-rempart-dos', 'armB', 'back', 'coude', 'arc-melee', 'coude rempart dans le dos, plaque derrière'],
+    airUp: ['dalle-dessus', 'armF', 'up', 'dalledessus', 'arc-melee', 'dalle portée au-dessus de la tête, bord = boîte'],
+    airDown: ['enclume-cratere', 'armF', 'down', 'enclume', 'dash-voyageur', 'enclume compacte qui tombe, cratère à l impact'],
+    specialNeutral: ['garde-plaque-avant', 'armF', 'forward', 'gardeplaque', 'nova-aspiration', 'garde plaque facettée devant, ancrage au sol'],
+    specialCharged: ['poing-faille-blocs', 'armF', 'down', 'poingfaille', 'zone-sol', 'poing dans la faille, blocs successifs au sol'],
+    specialForward: ['rouleau-boule', 'armF', 'forward', 'rouleau', 'dash-voyageur', 'rouleau boule facettée, poussière d historique'],
+    specialUp: ['catapulte-plaque', 'legF', 'up', 'catapulte', 'recuperation', 'catapulte : plaque sous les pieds qui projette'],
+    specialDown: ['mur', 'armF', 'forward', 'mur', 'zone-sol', 'mur de plaques facettées dressé devant, bord = boîte'],
+    ult: ['rupture-plaques', 'armF', 'down', 'rupture', 'ultime', 'rupture : plaques soulevées en séquence au sol'],
+    grab: ['saisie-souleve-plaque-sol', 'armF', 'forward', 'grab', 'grab', 'saisie basse qui soulève, plaque de sol sous la cible'],
+  },
+  air: {
+    jab: ['pas-chasses-pieds', 'legF', 'forward', 'paschasses', 'arc-melee', 'pas chassés : coups de pied bas alternés, bras en contrepoids'],
+    forward: ['fouette-glisse-pied', 'legF', 'forward', 'fouetteglisse', 'estoc-ligne', 'fouetté glissé du pied, chevrons horizontaux bas'],
+    up: ['flip-kick-inverse', 'legF', 'up', 'flipkick', 'arc-melee', 'flip-kick inversé, pied au-dessus de la tête, chevrons'],
+    down: ['feinte-rasante-glisse', 'legF', 'down', 'feinterasante', 'zone-sol', 'feinte rasante en glisse, jambe tendue au sol'],
+    air: ['vol-plane-horizontal', 'legF', 'forward', 'volplane', 'arc-melee', 'vol plané horizontal, jambes en ciseaux, chevrons'],
+    airBack: ['ciseaux-jambes', 'legB', 'back', 'ciseaux', 'arc-melee', 'ciseaux de jambes derrière, chevrons arrière'],
+    airUp: ['rotor-jambes-haut', 'legF', 'up', 'rotorjambes', 'arc-melee', 'rotor de jambes au-dessus, chevrons circulaires'],
+    airDown: ['poche-vide-pression', 'legF', 'down', 'pochevide', 'dash-voyageur', 'poche vide : pression convergente vers le bas'],
+    specialNeutral: ['pas-fantome-silhouette-arriere', 'legF', 'forward', 'pasfantome', 'dash-voyageur', 'pas fantôme : silhouette laissée derrière, chevrons'],
+    specialCharged: ['vortex', 'armF', 'forward', 'vortex', 'nova-aspiration', 'vortex de chevrons aspirant, bord = zone'],
+    specialForward: ['courant-porteur', 'armF', 'forward', 'courantporteur', 'dash-voyageur', 'courant porteur horizontal, flux de chevrons'],
+    specialUp: ['sphere-rebond-pieds', 'legF', 'up', 'sphererebondissante', 'recuperation', 'sphère rebond sous les pieds'],
+    specialDown: ['decrochage-glisse-diagonale', 'legF', 'down', 'decrochage', 'dash-voyageur', 'décrochage en glisse diagonale, chevrons obliques'],
+    ult: ['ouragan-cyclone', 'armF', 'forward', 'ouragan', 'ultime', 'ouragan cyclone mobile, colonne de chevrons, bord = zone'],
+    grab: ['saisie-contourne', 'armF', 'forward', 'grab', 'grab', 'saisie en contournant, pas de côté, chevrons'],
+  },
+  foudre: {
+    jab: ['piqure-doigts-marque', 'armF', 'forward', 'piqurestatique', 'estoc-ligne', 'une piqûre des doigts, ligne brisée courte, marque immédiate'],
+    forward: ['genou-ligne', 'legF', 'forward', 'frappedarc', 'estoc-ligne', 'genou en ligne brisée devant, afterimage'],
+    up: ['uppercut-flash-vertical-brise', 'armF', 'up', 'uppercutflash', 'arc-melee', 'uppercut flash vertical brisé au-dessus'],
+    down: ['balayage-cheville-bas', 'legF', 'down', 'balayageconducteur', 'zone-sol', 'balayage de cheville bas, décharge au sol'],
+    air: ['lance-bras-afterimages', 'armF', 'forward', 'lancedclair', 'estoc-ligne', 'lance du bras, afterimages en ligne brisée'],
+    airBack: ['talon-afterimage', 'legB', 'back', 'talonafterimage', 'arc-melee', 'talon arrière, afterimage derrière'],
+    airUp: ['fourche-branches-haut', 'armF', 'up', 'fourcheelectrique', 'arc-melee', 'fourche : branches brisées vers le haut'],
+    airDown: ['plongeon-point', 'legF', 'down', 'plongeonelectrique', 'dash-voyageur', 'plongeon en point, ligne brisée derrière'],
+    specialNeutral: ['verrouillage-decharge-doigts', 'armF', 'forward', 'verrouillage', 'estoc-ligne', 'verrouillage : décharge directe des doigts, pas de boule'],
+    specialCharged: ['execution-arcs-marques', 'armF', 'forward', 'execution', 'nova-aspiration', 'exécution : arcs brisés vers les marques'],
+    specialForward: ['double-impulsion', 'armF', 'forward', 'doubleimpulsion', 'dash-voyageur', 'double impulsion, deux traînées brisées, afterimages'],
+    specialUp: ['arc-retour-teleport', 'armF', 'up', 'arcretour', 'recuperation', 'arc retour : téléport en ligne brisée'],
+    specialDown: ['court-circuit-balise-ligne', 'armF', 'down', 'paratonnerre', 'zone-sol', 'balise plantée, ligne de court-circuit au sol'],
+    ult: ['reseau-orage-lignes-balises', 'armF', 'forward', 'reseauorage', 'ultime', 'réseau d orage : lignes brisées entre balises'],
+    grab: ['saisie-decharge', 'armF', 'forward', 'grab', 'grab', 'saisie décharge, ligne brisée main-cible'],
+  },
+  glace: {
+    jab: ['pique-pointe', 'armF', 'forward', 'piquepointe', 'estoc-ligne', 'une pique courte prolongée par une pointe de cristal'],
+    forward: ['lance-longue', 'armF', 'forward', 'pointecristal', 'estoc-ligne', 'lance longue de cristal droit, bord = portée'],
+    up: ['eclats-eventail-sol', 'armF', 'up', 'eclatseventailsol', 'arc-melee', 'éclats en éventail dressés du sol vers le haut'],
+    down: ['crochet-pied-trace', 'legF', 'down', 'balayagegivrant', 'zone-sol', 'crochet du pied bas, trace gelée droite'],
+    air: ['eclat-epaule-cristal-brise', 'armF', 'forward', 'eclatepaule', 'arc-melee', 'éclat d épaule, cristal qui se brise au contact'],
+    airBack: ['bouclier-plaque-arriere-fracture', 'armB', 'back', 'bouclierplaque', 'arc-melee', 'bouclier plaque derrière, fracture au contact'],
+    airUp: ['couronne-icicles', 'armF', 'up', 'couronneicicles', 'arc-melee', 'couronne d icicles droits au-dessus'],
+    airDown: ['stalactite-bas', 'legF', 'down', 'chutestalactite', 'dash-voyageur', 'stalactite pointe vers le bas sous les pieds'],
+    specialNeutral: ['aiguille-projectile-fin', 'armF', 'forward', 'eclatgrele', 'projectile', 'aiguille projectile fine et droite, noyau = hitbox'],
+    specialCharged: ['prison-cage', 'armF', 'forward', 'prisoncristalline', 'projectile', 'prison cage de cristaux droits'],
+    specialForward: ['patin-bande-pieds', 'legF', 'forward', 'patinbanquise', 'dash-voyageur', 'patin : bande de glace sous les pieds'],
+    specialUp: ['rebond-disque-talon', 'legF', 'up', 'rebondcristal', 'recuperation', 'rebond sur disque de cristal au talon'],
+    specialDown: ['plaque-gelee-rectangle-exact', 'armF', 'down', 'plaquegelee', 'zone-sol', 'plaque gelée rectangle exact au sol'],
+    ult: ['glacier-vague-sol-cristaux', 'armF', 'forward', 'glacier', 'ultime', 'glacier : vague au sol, cristaux droits surgissants'],
+    grab: ['saisie-menotte', 'armF', 'forward', 'grab', 'grab', 'saisie menotte de cristal au poignet'],
+  },
+};
+// Anciens noms d'anim -> slot (repli sans f.attack), par élément.
+const ANIM_SLOT = {
+  feu: { jab: 'jab', jab2: 'jab', jabfinal: 'jab', punch: 'forward', up: 'up', down: 'down', knee: 'air', heelback: 'airBack', crescent: 'airUp', meteor: 'airDown', souffle: 'specialCharged', belier: 'specialForward', reacteur: 'specialUp', meche: 'specialDown', phenix: 'ult' },
+  eau: { paume: 'jab', paume2: 'jab', paumefinal: 'jab', fouet: 'forward', boucle: 'up', contrecourant: 'down', lame: 'air', reflux: 'airBack', eventail: 'airUp', marteau: 'airDown', goutte: 'specialNeutral', trombe: 'specialCharged', surf: 'specialForward', lasso: 'specialNeutral', marelle: 'specialDown', razdemaree: 'ult' },
+  terre: { granit: 'jab', granit2: 'jab', granitfinal: 'jab', schiste: 'forward', eclats: 'up', faille: 'down', marteauroc: 'air', coude: 'airBack', gravats: 'airUp', meteorite: 'airDown', rocher: 'specialNeutral', fortification: 'specialCharged', rouleau: 'specialForward', catapulte: 'specialUp', piegefaille: 'specialDown', rupture: 'ult' },
+  air: { paumepression: 'jab', paumepression2: 'jab', paumepressionfinal: 'jab', rafaleconcentree: 'forward', spiraleascendante: 'up', talondepressurise: 'down', lamedevent: 'air', ventcontraire: 'airBack', rotoraerien: 'airUp', plongeonvide: 'airDown', bullepression: 'specialNeutral', cycloneaspirant: 'specialCharged', courantporteur: 'specialForward', sphererebondissante: 'specialUp', deviationcirculaire: 'specialDown', ouragan: 'ult' },
+  foudre: { piqurestatique: 'jab', piqurestatique2: 'jab', piqurestatiquefinal: 'jab', frappedarc: 'forward', crochettesla: 'up', balayageconducteur: 'down', lancedclair: 'air', retourdarc: 'airBack', fourcheelectrique: 'airUp', plongeonelectrique: 'airDown', etincelletraqueuse: 'specialNeutral', surcharge: 'specialCharged', doubleimpulsion: 'specialForward', arcretour: 'specialUp', paratonnerre: 'specialDown', reseauorage: 'ult' },
+  glace: { gantsdegivre: 'jab', gantsdegivre2: 'jab', gantsdegivrefinal: 'jab', pointecristal: 'forward', arcstalactites: 'up', balayagegivrant: 'down', eclatfrontal: 'air', capedegivre: 'airBack', couronneicicles: 'airUp', chutestalactite: 'airDown', eclatgrele: 'specialNeutral', prisoncristalline: 'specialCharged', patinbanquise: 'specialForward', rebondcristal: 'specialUp', plaquegelee: 'specialDown', glacier: 'ult' },
+};
+function actionOf(element, slot) {
+  const d = ACTION_DEFS[element] && ACTION_DEFS[element][slot];
+  if (!d) return null;
+  return { id: d[0], lead: d[1], dir: d[2], pose: d[3], archetype: d[4], form: d[5], slot };
+}
+// Slot moteur d'abord, nom d'anim en repli. Retourne aussi le pas de combo.
+function slotOf(f, state, kind, chargeState) {
+  const at = f && f.attack;
+  let slot = null;
+  if (state === 'grab') slot = 'grab';
+  else if (state === 'ult') slot = 'ult';
+  else if (at) {
+    const key = at.key || at.dirKey;
+    if (key === 'jab') slot = 'jab';
+    else if (['forward', 'up', 'down', 'air', 'airBack', 'airUp', 'airDown'].includes(key)) {
+      slot = at.kind === 'special'
+        ? 'special' + key[0].toUpperCase() + key.slice(1) : key;
+    } else if (key === 'neutral') {
+      slot = (at.variant || chargeState === 'variant')
+        ? 'specialCharged' : 'specialNeutral';
+    } else if (key === 'grab') slot = 'grab';
+    else if (key === 'ult') slot = 'ult';
+  }
+  if (!slot && kind) {
+    const el = f && f.element;
+    slot = (ANIM_SLOT[el] && ANIM_SLOT[el][kind]) || null;
+    if (!slot) {
+      // Synonymes refonte : le nom de pose canonique désigne son slot.
+      for (const sl of ACTION_SLOTS) {
+        const a = actionOf(el, sl);
+        if (a && (a.pose === kind || a.id.replace(/-/g, '') === kind)) { slot = sl; break; }
+      }
+    }
+    if (!slot && state === 'special') slot = 'specialNeutral';
+    if (!slot && state === 'attack') slot = 'jab';
+  }
+  return slot;
+}
+
+// Couverture explicite des 90 actions de la refonte (84 attaques +
+// 6 grabs) : archétype + forme attendue, générée depuis ACTION_DEFS.
+// Vérifiée contre
+// src/elements.js par tools/gen-couverture-attaques.mjs, qui génère
+// docs/COUVERTURE_ATTAQUES.md et échoue si une entrée manque ou double.
+export const ATTACK_VISUALS = Object.freeze(Object.fromEntries(
+  Object.entries(ACTION_DEFS).map(([element, slots]) => [element,
+    Object.freeze(Object.fromEntries(ACTION_SLOTS.map((slot) => {
+      const a = actionOf(element, slot);
+      return [slot, Object.freeze({ archetype: a.archetype, form: a.form })];
+    })))])));
 
 // ---------------------------------------------------------------------------
 // Particules
@@ -942,33 +1475,26 @@ export class ImpactLayer {
     if (!ctx) return;
     ctx.save();
     ctx.lineCap = 'round';
-    // Impact frames : sprite postérisé cerclé orienté par
-    // l'éjection + glyphe élémentaire au centre. Repli code : rayons
-    // d'encre élémentaires. 2-3 frames tenues, aucun fondu interpolé.
+    // Impact frames : burst de grammaire orienté par l'éjection,
+    // rayons d'encre, étoile de contact. 2-3 frames, aucun fondu long.
     for (const im of this.impacts) {
       const cols = ELEMENT_COLORS[im.element];
       const k = clamp(im.life / im.maxLife, 0, 1); // 1 -> 0
-      const frame = k > 0.66 ? 0 : k > 0.33 ? 1 : 2;
-      const size = im.r * (3.6 + frame * 0.8);
-      const drawn = drawSprite(ctx, 'impact', frame, im.x, im.y, size,
-        { alpha: 0.62, capW: 168, rot: im.angle * 0.35, flip: Math.cos(im.angle) < 0,
-          tone: cols.color, tone2: cols.color2 });
-      if (!drawn) {
-        ctx.globalCompositeOperation = 'multiply';
-        ctx.strokeStyle = rgba(INK, 0.9 * k);
-        ctx.lineWidth = 2.6;
-        for (let i = 0; i < 8; i++) {
-          const a = im.angle + (i / 8) * TAU + hash(im.seed + i) * 0.3;
-          const r0 = im.r * 0.30;
-          const r1 = im.r * (0.85 + hash(im.seed * 3 + i) * 0.55);
-          line(ctx, im.x + Math.cos(a) * r0, im.y + Math.sin(a) * r0,
-            im.x + Math.cos(a) * r1, im.y + Math.sin(a) * r1);
-        }
-        ctx.globalCompositeOperation = 'source-over';
+      grammarBurst(ctx, im.element, im.x, im.y, im.r * 1.55, cols,
+        0.85 * k, im.seed, Math.floor(im.seed), im.angle);
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.strokeStyle = rgba(INK, 0.9 * k);
+      ctx.lineWidth = 2.6;
+      for (let i = 0; i < 8; i++) {
+        const a = im.angle + (i / 8) * TAU + hash(im.seed + i) * 0.3;
+        const r0 = im.r * 0.30;
+        const r1 = im.r * (0.85 + hash(im.seed * 3 + i) * 0.55);
+        line(ctx, im.x + Math.cos(a) * r0, im.y + Math.sin(a) * r0,
+          im.x + Math.cos(a) * r1, im.y + Math.sin(a) * r1);
       }
-      // Étincelle prototype centrée sur le contact : étoile élément,
-      // cœur crème, diamètre selon les dégâts. Contact lisible même
-      // quand le sprite n'est pas chargé.
+      ctx.globalCompositeOperation = 'source-over';
+      // Étincelle centrée sur le contact : étoile élément, cœur crème,
+      // diamètre selon les dégâts.
       for (const [rr, col] of [[im.r * 0.62, cols.color], [im.r * 0.34, CREAM]]) {
         ctx.fillStyle = rgba(col, 0.95);
         ctx.beginPath();
@@ -1130,7 +1656,7 @@ export function drawArena(ctx, time = 0, opts = {}) {
   // Repli code si l'image n'est pas chargée : crête lointaine pâle.
   const bgX = camX * (1 - ARENA_VISUAL.parallax.bg);
   const bgY = camY * (1 - ARENA_VISUAL.parallax.bg);
-  const decorImg = DECOR_ARENA_DATA ? da1Image(DECOR_ARENA_DATA) : null;
+  const decorImg = DECOR_ARENA_DATA ? decorImage(DECOR_ARENA_DATA) : null;
   if (decorImg) {
     const imgW = clamp(1650 / camScale, 1850, 4300);
     const aspect = decorImg.naturalHeight / Math.max(1, decorImg.naturalWidth);
@@ -1352,13 +1878,22 @@ function parseAnim(f, state) {
   // neutre au-delà du seuil, variante en préparation), null sinon.
   const chargeState = ['charge', 'full', 'variant'].includes(f.chargeState)
     ? f.chargeState : null;
+  const kindLc = kind.toLowerCase();
+  const slot = slotOf(f, state, kindLc, chargeState);
+  const action = slot ? actionOf(f.element, slot) : null;
+  const chainLength = f.attack && typeof f.attack.chainLength === 'number'
+    ? Math.max(1, f.attack.chainLength) : 3;
+  const combo = f.attack && typeof f.attack.comboStep === 'number'
+    ? f.attack.comboStep
+    : kindLc.endsWith('2') ? 1 : kindLc.includes('final') ? chainLength - 1 : 0;
   // Élément + durées réelles de phase : le MotionProfile (vague 3) pilote
   // anticipation/lags en frames à l'intérieur du startup existant, sans
   // jamais déplacer la frame de contact (bornes moteur inchangées).
   const total = timing && timing.total > 0 ? timing.total
     : state === 'ult' ? 0.9 : state === 'special' ? 0.45 : 0.3;
   return {
-    kind: kind.toLowerCase(), progress, phase, charge, chargeState,
+    kind: kindLc, slot, action, poseKind: action ? action.pose : kindLc,
+    combo, chainLength, progress, phase, charge, chargeState,
     startFrac, endFrac, element: f.element || null, total,
     startupDur: Math.max(0.01, startFrac * total),
     activeDur: Math.max(0.01, (endFrac - startFrac) * total),
@@ -1672,7 +2207,13 @@ const ARCH_LEAD_LEG = new Set(['knee', 'meteor', 'heelback', 'frappedarc',
   'plongeonelectrique', 'chutestalactite']);
 const ARCH_LEAD_BACK_ARM = new Set(['reflux', 'coude', 'ventcontraire', 'retourdarc', 'capedegivre']);
 
-function archetypeOf(kind) {
+function archetypeOf(kind, action = null) {
+  if (action) {
+    if (action.dir === 'back') return { dir: [-1, 0], name: 'back' };
+    if (action.dir === 'up') return { dir: [0, -1], name: 'up' };
+    if (action.dir === 'down') return { dir: [0.35, 1], name: 'down' };
+    return { dir: [1, 0], name: 'forward' };
+  }
   if (ARCH_BACK.has(kind)) return { dir: [-1, 0], name: 'back' };
   if (ARCH_UP.has(kind)) return { dir: [0, -1], name: 'up' };
   if (ARCH_DOWN.has(kind)) return { dir: [0.35, 1], name: 'down' };
@@ -1724,8 +2265,8 @@ function offsetLimb(limb, off, dir, scale = 1) {
 function applyAttackProfile(pose, f, anim, state) {
   const prof = motionProfileOf(f.element);
   if (!prof) return pose;
-  const kind = anim.kind || '';
-  const arch = archetypeOf(kind);
+  const kind = anim.poseKind || anim.kind || '';
+  const arch = archetypeOf(kind, anim.action);
   const dir = arch.dir;
   // tau : 0..1 startup, 1..2 active, 2..3 recovery (temps normalisé par
   // phase, comme l'audit ; les durées réelles ne changent pas).
@@ -1753,7 +2294,16 @@ function applyAttackProfile(pose, f, anim, state) {
 
   // Membre meneur / secondaire.
   let leadKey = 'armF', trailKey = 'armB';
-  if (ARCH_LEAD_LEG.has(kind)) { leadKey = kind === 'heelback' ? 'legB' : 'legF'; trailKey = 'armF'; }
+  if (anim.action && anim.action.lead) {
+    leadKey = anim.action.lead;
+    // Combo neutre pas 2 : le membre opposé mène (cross, pas chassé).
+    if (anim.slot === 'jab' && anim.combo === 1) {
+      leadKey = leadKey === 'armF' ? 'armB' : leadKey === 'legF' ? 'legB' : leadKey;
+    }
+    trailKey = leadKey.startsWith('leg') ? 'armF'
+      : leadKey === 'armB' ? 'armF' : 'armB';
+  }
+  else if (ARCH_LEAD_LEG.has(kind)) { leadKey = kind === 'heelback' ? 'legB' : 'legF'; trailKey = 'armF'; }
   else if (ARCH_LEAD_BACK_ARM.has(kind)) { leadKey = 'armB'; trailKey = 'armF'; }
   else {
     // Jab alterné, finale deux mains, spéciaux : le membre le plus loin du
@@ -1906,7 +2456,9 @@ function swooshAlpha(anim) {
   if (anim.progress < snapAt) return 0;
   if (anim.progress < startFrac) return clamp((anim.progress - snapAt) / Math.max(0.01, startFrac - snapAt), 0, 1);
   if (anim.progress < endFrac) return 1;
-  return clamp(1 - (anim.progress - endFrac) / Math.max(0.01, (1 - endFrac) * 0.38), 0, 1) * 0.8;
+  // Récupération : le smear meurt dans les 18 % de la recovery, alpha
+  // plafonné 0,35 — jamais le grand croissant pâle lu comme un bouclier.
+  return clamp(1 - (anim.progress - endFrac) / Math.max(0.01, (1 - endFrac) * 0.18), 0, 1) * 0.35;
 }
 
 // Poses accroupies pleines (crouchAmount = 1), distinctes par élément :
@@ -2093,7 +2645,7 @@ function computePose(f, time) {
       // l'orbe croissante aux mains porte la lecture, pas le membre.
       const charging = !!anim.chargeState;
       const s = charging ? (motionProfileOf(f.element)?.windDepth ?? -0.52) : strikeCurve(anim);
-      const kind = anim.kind;
+      const kind = anim.poseKind || anim.kind;
       const airborne = Math.abs(vy) > 60 || kind.includes('air');
       const swA = charging ? 0 : swooshAlpha(anim);
       pose.aura = charging ? 0.35 + 0.65 * anim.charge
@@ -2109,8 +2661,8 @@ function computePose(f, time) {
         // alternés, finale à deux mains qui pousse (paumefinal). Kinds
         // exacts : paumepression (air) ne doit plus être capturé ici
         // (bug de routage vague 2, branche air morte).
-        const alt = kind === 'paume2';
-        const fin = kind === 'paumefinal';
+        const fin = anim.combo >= (anim.chainLength ?? 3) - 1;
+        const alt = anim.combo === 1 && !fin;
         pose.hip = [1 + s * 3, -45];
         pose.chest = [5 + s * 5, -70];
         pose.head = [8 + s * 5, -83];
@@ -2150,8 +2702,10 @@ function computePose(f, time) {
         pose.hip = [s * 2, -46];
         pose.chest = [2 + s * 3, -72];
         pose.head = [3 + s * 3, -85];
-        pose.armF = [[3, -70], [18 + loop * 8, -100], [10 + loop * 18, -132]];
-        pose.armB = [[1, -70], [-12 + loopB * 8, -96], [-8 + loopB * 18, -118]];
+        // Mains jointes au-dessus de la tête : une seule boucle
+        // fermée (≠ éventail de jets écartés en l'air).
+        pose.armF = [[3, -70], [16 + loop * 6, -102], [6 + loop * 10, -134]];
+        pose.armB = [[1, -70], [-8 + loopB * 6, -100], [2 + loopB * 10, -130]];
         pose.legF = [[1, -47], [12, -24], [15, 0]];
         pose.legB = [[-1, -47], [-10, -24], [-14, 0]];
         pose.swoosh = mkSwoosh(2, -92, 46, -2.9, -0.2, 11);
@@ -2201,10 +2755,12 @@ function computePose(f, time) {
         pose.hip = [s * 2, -47];
         pose.chest = [2 + s * 3, -73];
         pose.head = [3 + s * 3, -87];
-        pose.armF = [[3, -71], [24 + fan, -104], [36 + fan * 1.6, -134]];
-        pose.armB = [[1, -71], [-16 + fanB, -90], [-22 + fanB * 1.6, -104]];
-        pose.legF = [[1, -47], [16, -34], [20, -18]];
-        pose.legB = [[-1, -47], [-15, -36], [-20, -20]];
+        // V très ouvert, mains loin l'une de l'autre : les jets
+        // partent écartés (≠ boucle mains jointes au sol).
+        pose.armF = [[3, -71], [30 + fan, -98], [46 + fan * 1.6, -126]];
+        pose.armB = [[1, -71], [-26 + fanB, -92], [-40 + fanB * 1.6, -112]];
+        pose.legF = [[1, -47], [18, -36], [26, -22]];
+        pose.legB = [[-1, -47], [-17, -38], [-26, -24]];
         pose.swoosh = mkSwoosh(0, -96, 56, -2.7, -0.45, 11);
       } else if (kind === 'marteau') {
         // Marteau liquide : deux bras levés puis masse compacte vers le
@@ -2277,8 +2833,8 @@ function computePose(f, time) {
       } else if (kind.startsWith('granit')) {
         // Poings de granit : avant-bras de pierre, coups lourds courts
         // alternés, finale à deux bras qui écrase ; appuis larges, bas.
-        const alt = kind === 'granit2';
-        const fin = kind === 'granitfinal';
+        const fin = anim.combo >= (anim.chainLength ?? 3) - 1;
+        const alt = anim.combo === 1 && !fin;
         pose.hip = [1 + s * 3, -42];
         pose.chest = [5 + s * 5, -67];
         pose.head = [7 + s * 4, -80]; // tête rentrée, derrière les poings
@@ -2301,10 +2857,10 @@ function computePose(f, time) {
         // Épaule meneuse : mains basses en garde, tête derrière la plaque.
         pose.roll = 0.08 * Math.max(0, s);
         pose.hip = [-2 + s * 6, -43];
-        pose.chest = [8 + s * 9, -66];
-        pose.head = [9 + s * 7, -77];
-        pose.armF = [[14 + s * 8, -64], [26 + s * 16, -62], [30 + s * 16, -78]];
-        pose.armB = [[8 + s * 6, -64], [-4, -50], [-20 - s * 6, -52]];
+        pose.chest = [14 + s * 9, -64];
+        pose.head = [2 + s * 4, -82];
+        pose.armF = [[16 + s * 8, -62], [28 + s * 14, -54], [34 + s * 14, -44]];
+        pose.armB = [[10 + s * 6, -62], [-4, -50], [-20 - s * 6, -52]];
         pose.legF = [[0, -45], [16 + s * 6, -24], [20 + s * 8, 0]];
         pose.legB = [[-3, -45], [-14, -26], [-24, -4]];
         pose.swoosh = mkSwoosh(18, -64, 44, -1.0, 0.5, 12);
@@ -2331,9 +2887,12 @@ function computePose(f, time) {
         pose.hip = [-3 + s * 3, -30];
         pose.chest = [5 + s * 5, -48];
         pose.head = [8 + s * 4, -60];
-        pose.armF = [[8, -46], [20 + s * 8, -28], [28 + s * 14, -6 + Math.max(0, -s) * 22]];
-        pose.armB = [[6, -46], [-6, -28], [-16, -6]];
-        pose.legF = [[-1, -30], [17, -17], [20, -2]];
+        pose.armF = [[8, -46], [-2, -62], [-16, -56]];
+        pose.armB = [[6, -46], [-8, -30], [-18, -8]];
+        // Talon-fissure : talon planté au sol devant, jambe en pilier.
+        pose.legF = [[-1, -30], [22 + s * 14, -24], [34 + s * 26, -3]];
+        pose.toeF = [pose.legF[2][0] + 6, -1];
+        pose.heelF = [pose.legF[2][0] - 3, -4];
         pose.legB = [[-4, -30], [-16, -16], [-20, -3]];
         pose.swoosh = mkSwoosh(20, -20, 40, 0.9, -0.2, 10);
       } else if (kind === 'marteauroc') {
@@ -2345,24 +2904,27 @@ function computePose(f, time) {
         pose.hip = [-2 + s * 4, -45];
         pose.chest = [5 + s * 7, -69];
         pose.head = [9 + s * 7, -82];
-        pose.armF = [[7, -67], [24 + s * 20, -76 + s * 10], [34 + s * 42, -72 + s * 22]];
-        pose.armB = [[5, -67], [22 + s * 20, -82 + s * 16], [32 + s * 40, -80 + s * 38]];
+        const lift = anim.phase === 'startup' ? 1 : Math.max(0, 1 - Math.max(0, s) * 1.6);
+        pose.armF = [[7, -67], [22 + s * 16, -92 + (1 - lift) * 34],
+          [30 + s * 34, -112 + (1 - lift) * 58]];
+        pose.armB = [[5, -67], [18 + s * 16, -98 + (1 - lift) * 36],
+          [26 + s * 34, -118 + (1 - lift) * 60]];
         pose.legF = [[0, -45], [11, -30], [6, -18]];
         pose.legB = [[-2, -45], [-11, -32], [-8, -22]];
-        pose.swoosh = mkSwoosh(20, -66, 46, -0.9, 0.6, 13);
+        pose.swoosh = mkSwoosh(28, -78, 52, -1.85, -0.15, 12);
       } else if (kind === 'coude') {
         // Coude de pierre : rotation, coude renforcé tendu derrière,
         // torse vrillé vers l'avant, garde avant haute.
         // Le coude est le point meneur : avant-bras replié contre le torse
         // (main ~-20 au pic, coude ~-46), rotation marquée, hanche basse.
         pose.hip = [s * 3, -45];
-        pose.chest = [10 + s * 8, -70];
-        pose.head = [15 + s * 8, -82];
-        pose.armB = [[6, -68], [-34 - s * 18, -66], [-16 - s * 6, -56]];
-        pose.armF = [[10, -68], [18 + s * 5, -80], [24 + s * 6, -72]];
+        pose.chest = [12 + s * 8, -70];
+        pose.head = [18 + s * 8, -82];
+        pose.armB = [[8, -68], [-38 - s * 20, -64], [-8, -52]];
+        pose.armF = [[12, -68], [22 + s * 5, -82], [28 + s * 6, -72]];
         pose.legF = [[1, -45], [13, -30], [8, -16]];
         pose.legB = [[-1, -45], [-11, -32], [-15, -20]];
-        pose.swoosh = mkSwoosh(-18, -66, 46, 2.5, 3.9, 12);
+        pose.swoosh = mkSwoosh(-34, -64, 40, 2.8, 3.55, 10);
       } else if (kind === 'gravats') {
         // Gravats orbitaux : bras levés qui font tourner les fragments
         // au-dessus de la tête, corps ramassé sous l'orbite.
@@ -2397,8 +2959,8 @@ function computePose(f, time) {
       } else if (kind.startsWith('paumepression')) {
         // Paume de pression : paume ouverte tendue, l'autre main en
         // garde ; la poussée finale engage les deux paumes.
-        const alt = kind === 'paumepression2';
-        const fin = kind === 'paumepressionfinal';
+        const fin = anim.combo >= (anim.chainLength ?? 3) - 1;
+        const alt = anim.combo === 1 && !fin;
         // Bassin reculé et relevé (hanche -50), paume en arc circulaire
         // évasif par le haut, pic plus court compensé par le swoosh ;
         // finale à deux paumes avec bob, jambes en ciseaux.
@@ -2511,17 +3073,11 @@ function computePose(f, time) {
         // Piqûre statique : décharges du bout des doigts, bras tendu
         // en pointe, alternance rapide ; la finale engage l'épaule
         // et pose la marque (main ouverte, aura pleine).
-        const alt = kind === 'piqurestatique2';
-        const fin = kind === 'piqurestatiquefinal';
         pose.hip = [2 + s * 3, -46];
         pose.chest = [7 + s * 6, -71];
         pose.head = [11 + s * 6, -84];
-        const point = [[8, -68], [26 + s * 20, -68], [42 + s * 26, -68]];
-        const guardP = [[6, -69], [-4, -58], [-14, -64]];
-        pose.armF = fin || !alt ? point : guardP;
-        pose.armB = fin ? [[6, -69], [18 + s * 18, -58], [30 + s * 26, -54]]
-          : alt ? point : guardP;
-        if (fin) { pose.hip = [2 + s * 3, -43]; pose.chest = [8 + s * 6, -68]; }
+        pose.armF = [[8, -68], [28 + s * 20, -68], [46 + s * 26, -68]];
+        pose.armB = [[6, -69], [-4, -58], [-14, -64]];
         pose.legF = [[3, -46], [15, -24], [19, 0]];
         pose.legB = [[1, -46], [-12, -25], [-19, -4]];
         pose.swoosh = mkSwoosh(30, -68, 40, -0.45, 0.4, 7);
@@ -2533,10 +3089,12 @@ function computePose(f, time) {
         pose.hip = [-3 + s * 4, -46];
         pose.chest = [-2 + s * 2, -71];
         pose.head = [1 + s * 2, -84];
-        pose.legF = [[-1, -46], [22 + s * 24, -52], [38 + s * 34, -56]];
+        // Genou-ligne : le genou est le point meneur, tibia replié
+        // sous lui, ligne brisée hanche-genou-pied.
+        pose.legF = [[-1, -46], [26 + s * 28, -56], [20 + s * 22, -30]];
         pose.legB = [[-3, -46], [-9, -24], [-13, -2]];
-        pose.toeF = [pose.legF[2][0] + 8, pose.legF[2][1] + 1];
-        pose.heelF = [pose.legF[2][0] - 2, pose.legF[2][1] - 3];
+        pose.toeF = [pose.legF[2][0] + 2, pose.legF[2][1] + 7];
+        pose.heelF = [pose.legF[2][0] - 3, pose.legF[2][1] + 2];
         pose.armF = [[-1, -69], [-12 - s * 6, -56], [-20 - s * 8, -64]];
         pose.armB = [[-3, -69], [10 + s * 4, -58], [18 + s * 5, -50]];
         pose.swoosh = mkSwoosh(34, -54, 44, -0.5, 0.35, 8);
@@ -2569,15 +3127,15 @@ function computePose(f, time) {
       } else if (kind === 'lancedclair') {
         // Lance d'éclair : corps en flèche horizontale, bras avant
         // tendu en lance dans l'accélération, jambes traînantes.
-        pose.roll = 0.42 * Math.max(0, s);
+        pose.roll = 0.16 * Math.max(0, s);
         pose.hip = [s * 5, -47];
-        pose.chest = [10 + s * 7, -67];
-        pose.head = [18 + s * 7, -74];
-        pose.armF = [[11, -65], [32 + s * 18, -64], [50 + s * 22, -63]];
-        pose.armB = [[9, -65], [-4 - s * 6, -56], [-16 - s * 8, -62]];
-        pose.legF = [[1, -47], [-9, -32], [-22, -20]];
-        pose.legB = [[-1, -47], [-13, -37], [-26, -29]];
-        pose.swoosh = mkSwoosh(36, -63, 40, -0.4, 0.4, 8);
+        pose.chest = [9 + s * 7, -68];
+        pose.head = [15 + s * 7, -80];
+        pose.armF = [[11, -66], [34 + s * 18, -66], [54 + s * 22, -66]];
+        pose.armB = [[9, -66], [-6 - s * 6, -60], [-20 - s * 8, -66]];
+        pose.legF = [[1, -47], [-12, -38], [-28, -34]];
+        pose.legB = [[-1, -47], [-14, -44], [-30, -44]];
+        pose.swoosh = mkSwoosh(42, -66, 42, -0.28, 0.28, 7);
       } else if (kind === 'retourdarc') {
         // Retour d'arc : rotation, bras arrière tendu en décharge
         // anti-poursuite, torse et jambe avant projetés vers l'avant
@@ -2603,11 +3161,11 @@ function computePose(f, time) {
         pose.hip = [s * 2, -47];
         pose.chest = [2 + s * 3, -73];
         pose.head = [3 + s * 3, -86];
-        pose.armF = [[3, -71], [24, -104], [38, -136]];
-        pose.armB = [[1, -71], [-24, -104], [-38, -136]];
-        pose.legF = [[1, -47], [10, -29], [8, -10]];
-        pose.legB = [[-1, -47], [-8, -30], [-10, -12]];
-        pose.swoosh = mkSwoosh(0, -104, 56, -2.8, -0.35, 10);
+        pose.armF = [[3, -71], [28, -106], [44, -140]];
+        pose.armB = [[1, -71], [-28, -106], [-44, -140]];
+        pose.legF = [[1, -47], [16, -30], [18, -10]];
+        pose.legB = [[-1, -47], [-14, -30], [-18, -12]];
+        pose.swoosh = mkSwoosh(0, -112, 58, -2.85, -0.3, 8);
       } else if (kind === 'plongeonelectrique') {
         // Plongeon électrique : flèche verticale tête en avant vers
         // le bas, bras rejetés vers le haut (la ligne traînée part
@@ -2627,8 +3185,8 @@ function computePose(f, time) {
       } else if (kind.startsWith('gantsdegivre')) {
         // Gants de givre : frappes rapides alternées, poings gainés
         // de cristaux courts ; la finale croise les deux gants.
-        const alt = kind === 'gantsdegivre2';
-        const fin = kind === 'gantsdegivrefinal';
+        const fin = anim.combo >= (anim.chainLength ?? 3) - 1;
+        const alt = anim.combo === 1 && !fin;
         // Torse droit, trajet polygonal en segments rectilignes, coude
         // verrouillé ; finale gants croisés (main arrière au-dessus).
         pose.hip = [1 + s * 2, -47];
@@ -2749,18 +3307,18 @@ function computePose(f, time) {
         // Chute de stalactite : corps en pointe verticale, jambes
         // jointes tendues vers le bas dans l'axe de chute, bras
         // relevés ; la pointe de glace prolonge les pieds.
-        pose.squashY = 1 + Math.max(0, s) * 0.08;
-        pose.hip = [0, -54];
-        pose.chest = [3 + s * 3, -78];
-        pose.head = [6 + s * 3, -90];
-        pose.armF = [[5, -76], [16, -94], [20, -110]];
-        pose.armB = [[3, -76], [-10, -92], [-18, -104]];
-        pose.legF = [[1, -54], [6, -32], [7, -8 + Math.max(0, s) * 6]];
-        pose.legB = [[-1, -54], [-4, -33], [-3, -12 + Math.max(0, s) * 6]];
-        pose.crystals = [{ x: 2, y: -10, angle: 88, len: 34, wid: 9 }];
+        pose.squashY = 1.04;
+        pose.squashX = 0.96;
+        pose.hip = [0, -56];
+        pose.chest = [1, -80];
+        pose.head = [2, -92];
+        pose.armF = [[3, -78], [14, -96], [18, -112]];
+        pose.armB = [[1, -78], [-12, -94], [-20, -106]];
+        pose.legF = [[1, -56], [4, -34], [4, -12]];
+        pose.legB = [[-1, -56], [-4, -34], [-4, -12]];
+        pose.crystals = [{ x: 0, y: -12, angle: 90, len: 38, wid: 10 }];
         pose.swoosh = mkSwoosh(2, -30, 40, 0.3, 1.85, 10);
-      } else if (kind === 'jab' || kind === 'jab2' || kind === 'jabfinal' ||
-                 kind === 'punch' || kind === 'up' || kind === 'down') {
+      } else if (kind === 'jab' || kind === 'punch' || kind === 'up' || kind === 'down') {
         // Feu au sol (vague 3, branches dédiées — avant : gabarits
         // génériques, même poing en neutre 1/2/final/avant). Enchaînement
         // incandescent : crochet court ascendant (chamber bas, pic haut,
@@ -2805,21 +3363,356 @@ function computePose(f, time) {
           pose.legB = [[1, -46], [-12, -25], [-18, -2]];
           pose.swoosh = mkSwoosh(30, -66, 46, -0.8, 0.55, 11);
         } else {
-          const alt = kind === 'jab2';
-          const fin = kind === 'jabfinal';
-          pose.hip = [2 + s * 4, -46];
-          pose.chest = [7 + s * 6, -70];
-          pose.head = [11 + s * 6, -83];
-          const hook = [[9, -68], [16 + s * 24, -52 - s * 10], [30 + s * 40, -62 - s * 12]];
-          const guardF = [[7, -68], [12, -50], [18, -56]];
-          pose.armF = fin ? [[9, -68], [18 + s * 24, -56 - s * 10], [30 + s * 40, -64 - s * 12]]
-            : !alt ? hook : guardF;
-          pose.armB = fin ? [[7, -68], [16 + s * 22, -44 - s * 6], [28 + s * 38, -50 - s * 7]]
-            : alt ? hook : guardF;
-          pose.legF = airborne ? [[3, -46], [14, -29], [11, -12]] : [[3, -46], [14, -24], [17, 0]];
-          pose.legB = airborne ? [[1, -46], [-11, -31], [-16, -16]] : [[1, -46], [-10, -24], [-14, 0]];
-          pose.swoosh = mkSwoosh(24, -66, 42, -1.0, 0.5, 10);
+          // Combo neutre feu, trois silhouettes non interchangeables :
+          // 1 jab = avant droit court, torse droit, arrière à la joue ;
+          // 2 cross = arrière long vrillé, torse plongé/roté, avant
+          // rentré au menton, jambe arrière tendue en pivot ;
+          // 3 crochet = coude avant plié haut en arc latéral, poing
+          // à hauteur de tête, arrière à la joue, torse roté inverse.
+          const fin = anim.combo >= (anim.chainLength ?? 3) - 1;
+          const alt = anim.combo === 1 && !fin;
+          const ext = clamp(s, 0, 1), wind = clamp(-s, 0, 1);
+          if (fin) {
+            pose.roll = -0.22 * ext + 0.10 * wind;
+            pose.hip = [2 + ext * 5 - wind * 3, -45];
+            pose.chest = [8 + ext * 6 - wind * 5, -69];
+            pose.head = [12 + ext * 5 - wind * 4, -82];
+            // Chamber bas-côté en anticipation, arc haut au pic.
+            pose.armF = [[10, -67],
+              [16 - wind * 8 + ext * 26, -50 - ext * 22],
+              [14 - wind * 10 + ext * 52, -56 - ext * 20]];
+            pose.armB = [[8, -67], [13, -54], [19, -63]]; // joue
+            pose.legF = [[3, -45], [17, -23], [20, 0]];
+            pose.legB = [[1, -45], [-13, -24], [-19, -2]];
+            pose.swoosh = mkSwoosh(18, -72, 45, -1.9, 0.35, 10);
+          } else if (alt) {
+            pose.roll = 0.20 * ext - 0.08 * wind;
+            pose.hip = [3 + ext * 6 - wind * 4, -45];
+            pose.chest = [10 + ext * 8 - wind * 6, -68];
+            pose.head = [15 + ext * 7 - wind * 5, -80];
+            pose.armB = [[9, -66],
+              [20 - wind * 10 + ext * 26, -66],
+              [24 - wind * 12 + ext * 52, -64]];
+            pose.armF = [[11, -66], [15 - ext * 3, -55], [20 - ext * 4, -64]]; // menton
+            pose.legF = [[3, -45], [16, -23], [19, 0]];
+            pose.legB = [[1, -45], [-12 - ext * 6, -26], [-17 - ext * 9, -4]];
+            pose.swoosh = mkSwoosh(30, -64, 48, -0.55, 0.4, 10);
+          } else {
+            pose.roll = 0.05 * ext;
+            pose.hip = [2 + ext * 3 - wind * 2, -46];
+            pose.chest = [7 + ext * 4 - wind * 3, -70];
+            pose.head = [11 + ext * 4 - wind * 3, -83];
+            pose.armF = [[9, -68],
+              [20 - wind * 7 + ext * 20, -67],
+              [22 - wind * 8 + ext * 42, -67]];
+            pose.armB = [[7, -68], [12, -54], [18, -62]]; // joue
+            pose.legF = airborne ? [[3, -46], [14, -29], [11, -12]] : [[3, -46], [14, -24], [17, 0]];
+            pose.legB = airborne ? [[1, -46], [-11, -31], [-16, -16]] : [[1, -46], [-10, -24], [-14, 0]];
+            pose.swoosh = mkSwoosh(26, -67, 40, -0.45, 0.35, 8);
+          }
         }
+      } else if (kind === 'crochetplongeant') {
+        // Feu avant : crochet plongeant de boxe — coude haut, poing qui
+        // descend en diagonale, torse plongé, garde arrière à la joue.
+        pose.roll = 0.20 * Math.max(0, s);
+        pose.hip = [2 + s * 5, -44];
+        pose.chest = [9 + s * 8, -67];
+        pose.head = [14 + s * 8, -79];
+        pose.armF = [[11, -65], [30 + s * 22, -86 + s * 10], [34 + s * 38, -74 + s * 22]];
+        pose.armB = [[9, -65], [12, -52], [18, -62]];
+        pose.legF = [[3, -44], [16, -23], [21, 0]];
+        pose.legB = [[1, -44], [-13, -25], [-20, -3]];
+        pose.swoosh = mkSwoosh(34, -70, 44, -1.15, 0.35, 11);
+      } else if (kind === 'doublecoude') {
+        // Feu aérienne haut : deux coudes levés en V, mains rentrées
+        // près de la tête — les coudes sont les points meneurs.
+        pose.bob = -Math.max(0, s) * 6;
+        pose.hip = [s * 2, -47];
+        pose.chest = [3 + s * 3, -72];
+        pose.head = [5 + s * 3, -85];
+        pose.armF = [[5, -70], [30 + s * 10, -104 - s * 16], [14, -94 - s * 8]];
+        pose.armB = [[3, -70], [-26 - s * 10, -102 - s * 16], [-10, -92 - s * 8]];
+        pose.legF = [[1, -47], [15, -32], [18, -15]];
+        pose.legB = [[-1, -47], [-14, -34], [-19, -19]];
+        pose.swoosh = mkSwoosh(0, -96, 52, -2.8, -0.35, 11);
+      } else if (kind === 'crochetcheville') {
+        // Eau bas : crochet de cheville — jambe basse tendue, pied
+        // crocheté qui tire, ruban d'appui au ras du sol.
+        pose.hip = [-3 + s * 4, -32];
+        pose.chest = [5 + s * 5, -50];
+        pose.head = [10 + s * 5, -62];
+        pose.legF = [[-1, -32], [20 + s * 16, -20], [34 + s * 30, -6]];
+        pose.toeF = [pose.legF[2][0] - 3, -13];
+        pose.heelF = [pose.legF[2][0] + 4, -2];
+        pose.legB = [[-4, -32], [-15, -17], [-16, -2]];
+        pose.armF = [[7, -48], [20 + s * 8, -30], [30 + s * 14, -12]];
+        pose.armB = [[5, -48], [-8 - s * 4, -38], [-18, -30]];
+        pose.swoosh = mkSwoosh(24, -16, 42, 0.85, -0.25, 10);
+      } else if (kind === 'ruban') {
+        // Eau aérienne avant : ruban S horizontal, bras en vague,
+        // jambes traînantes en S inverse.
+        const wave = Math.sin(clamp(anim.progress, 0, 1) * Math.PI * 2) * 8;
+        pose.roll = 0.16 * Math.max(0, s);
+        pose.hip = [s * 4, -47];
+        pose.chest = [6 + s * 6, -71];
+        pose.head = [10 + s * 6, -84];
+        pose.armF = [[8, -69], [28 + s * 20, -56 + wave], [42 + s * 34, -70 - wave]];
+        pose.armB = [[6, -69], [-10 - s * 6, -80 - wave * 0.6], [-24 - s * 8, -68]];
+        pose.legF = [[1, -47], [10, -30], [4, -13]];
+        pose.legB = [[-1, -47], [-14, -33], [-24, -20]];
+        pose.swoosh = mkSwoosh(30, -66, 50, -0.8, 0.55, 11);
+      } else if (kind === 'masseavantbras') {
+        // Terre neutre : masses d'avant-bras — avant-bras horizontal
+        // comme une masse facettée, coude bas, appuis ancrés larges.
+        pose.squashX = 1.1;
+        pose.hip = [1 + s * 3, -42];
+        pose.chest = [5 + s * 5, -67];
+        pose.head = [7 + s * 4, -80];
+        const liftM = anim.phase === 'startup' ? 1 : Math.max(0, 1 - Math.max(0, s) * 1.5);
+        pose.armF = [[7, -65], [20 + s * 18, -88 + (1 - liftM) * 30],
+          [28 + s * 38, -104 + (1 - liftM) * 56]];
+        pose.armB = [[5, -65], [-8, -48], [-20, -18]];
+        pose.legF = airborne ? [[2, -42], [14, -28], [11, -12]] : [[2, -42], [17, -21], [21, 0]];
+        pose.legB = airborne ? [[0, -42], [-12, -30], [-17, -16]] : [[0, -42], [-15, -21], [-21, 0]];
+        pose.swoosh = mkSwoosh(30, -72, 48, -1.7, -0.1, 12);
+      } else if (kind === 'blocoblique') {
+        // Terre haut : bloc oblique soulevé à deux bras au-dessus et
+        // devant, hanche basse ancrée, tête rentrée sous le bloc.
+        pose.bob = Math.min(0, s) * 4;
+        pose.hip = [s * 2, -41];
+        pose.chest = [2 + s * 4, -65];
+        pose.head = [-4 + s * 2, -78];
+        pose.armF = [[4, -63], [26 + s * 10, -92 - s * 18], [42 + s * 14, -118 - s * 22]];
+        pose.armB = [[2, -63], [16 + s * 6, -104 - s * 18], [26 + s * 10, -132 - s * 24]];
+        pose.legF = [[1, -41], [17, -21], [21, 0]];
+        pose.legB = [[-1, -41], [-16, -21], [-21, 0]];
+        pose.swoosh = mkSwoosh(16, -104, 52, -2.5, -0.15, 13);
+      } else if (kind === 'dalledessus') {
+        // Terre aérienne haut : dalle portée au-dessus de la tête à
+        // deux mains écartées, jambes repliées sous la masse.
+        pose.bob = -Math.max(0, s) * 4;
+        pose.hip = [0, -45];
+        pose.chest = [2, -70];
+        pose.head = [4, -82];
+        pose.armF = [[4, -68], [30, -104 - s * 12], [40, -132 - s * 14]];
+        pose.armB = [[2, -68], [-28, -104 - s * 12], [-40, -132 - s * 14]];
+        pose.legF = [[1, -45], [14, -30], [9, -15]];
+        pose.legB = [[-1, -45], [-13, -32], [-17, -18]];
+        pose.swoosh = mkSwoosh(0, -126, 48, -2.65, -0.5, 9);
+      } else if (kind === 'enclume') {
+        // Terre aérienne bas : enclume — bloc compact, poings joints
+        // vers le bas, genoux hauts, aucun membre déployé.
+        pose.roll = 0.18 * Math.max(0, s);
+        pose.squashX = 1.08;
+        pose.hip = [0, -52];
+        pose.chest = [4 + s * 3, -75];
+        pose.head = [8 + s * 3, -86];
+        pose.armF = [[6, -73], [14, -48 + s * 10], [14, -22 + s * 14]];
+        pose.armB = [[4, -73], [6, -46 + s * 10], [6, -20 + s * 14]];
+        pose.legF = [[0, -52], [16, -42], [12, -32]];
+        pose.legB = [[-2, -52], [-14, -44], [-10, -34]];
+        pose.swoosh = mkSwoosh(8, -30, 40, 0.25, 1.85, 13);
+      } else if (kind === 'paschasses') {
+        // Air neutre : pas chassés — coups de pied bas alternés,
+        // finale en saut pied haut ; bras en contrepoids, jamais les
+        // paumes. Le pied mène, le corps reste léger sur pointes.
+        const fin = anim.combo >= (anim.chainLength ?? 3) - 1;
+        const second = anim.combo === 1;
+        pose.bob = -Math.max(0, s) * (fin ? 8 : 4);
+        pose.hip = [s * 3, -52];
+        pose.chest = [2 + s * 3, -76];
+        pose.head = [4 + s * 3, -89];
+        const kickF = [[1, -52], [20 + s * 10, -50], [34 + s * 18, -44]];
+        const stepB = [[-1, -52], [-10, -29], [-14, -5]];
+        const kickB = [[-1, -52], [18 + s * 12, -58], [32 + s * 20, -58]];
+        const stepF = [[1, -52], [11, -29], [14, -5]];
+        pose.legF = second ? stepF : kickF;
+        pose.legB = second ? kickB : stepB;
+        const foot = second ? pose.legB[2] : pose.legF[2];
+        pose.toeF = [foot[0] + 7, foot[1] + 1];
+        pose.heelF = [foot[0] - 2, foot[1] - 3];
+        pose.armF = [[6, -70], [16, -84], [26, -76]];
+        pose.armB = [[4, -70], [-12 - s * 6, -60], [-22 - s * 8, -68]];
+        pose.swoosh = mkSwoosh(24, -48, 32, -1.1, 0.2, 7);
+      } else if (kind === 'fouetteglisse') {
+        // Air avant : fouetté glissé du pied — glissade basse, jambe
+        // tendue qui fouette, torse rejeté, bras en ailes.
+        pose.roll = -0.32 * Math.max(0, s);
+        pose.hip = [-2 + s * 5, -30];
+        pose.chest = [10 + s * 5, -48];
+        pose.head = [18 + s * 5, -56];
+        pose.legF = [[0, -30], [28 + s * 22, -38], [48 + s * 34, -42]];
+        pose.toeF = [pose.legF[2][0] + 8, pose.legF[2][1] + 1];
+        pose.heelF = [pose.legF[2][0] - 2, pose.legF[2][1] - 3];
+        pose.legB = [[-2, -30], [-18, -18], [-34, -6]];
+        pose.armF = [[12, -46], [24, -34], [34, -40]];
+        pose.armB = [[10, -46], [-8 - s * 6, -34], [-24 - s * 8, -28]];
+        pose.swoosh = mkSwoosh(42, -46, 48, -0.35, 0.25, 7);
+      } else if (kind === 'flipkick') {
+        // Air haut : flip-kick inversé — pied au-dessus de la tête,
+        // torse renversé en arrière, jambe d'appui en ciseaux bas.
+        const k = Math.max(0, s);
+        pose.roll = anim.phase === 'startup' ? -0.15 * anim.charge
+          : anim.phase === 'active' ? -1.05 : -0.25;
+        pose.bob = anim.phase === 'active' ? -16 : -8 * k;
+        pose.hip = [s * 2, -50];
+        pose.chest = [-2 - k * 6, -72];
+        pose.head = [-6 - k * 8, -82];
+        pose.legF = [[1, -50], [20 + s * 12, -92 - k * 22], [16 + s * 16, -126 - k * 18]];
+        pose.toeF = [pose.legF[2][0] + 3, pose.legF[2][1] - 7];
+        pose.heelF = [pose.legF[2][0] - 3, pose.legF[2][1] + 2];
+        pose.legB = [[-1, -50], [-8, -30], [-14, -18]];
+        pose.armF = [[-2, -70], [-14, -58], [-20, -66]];
+        pose.armB = [[-4, -70], [4, -56], [10, -46]];
+        pose.swoosh = mkSwoosh(0, -88, 58, -2.35, -1.05, 7);
+      } else if (kind === 'feinterasante') {
+        // Air bas : feinte rasante en glisse — corps très bas presque
+        // horizontal, jambe tendue au ras du sol, main qui frôle.
+        pose.roll = 0.24 * Math.max(0, s);
+        pose.hip = [-4 + s * 5, -25];
+        pose.chest = [8 + s * 7, -40];
+        pose.head = [15 + s * 7, -50];
+        pose.legF = [[-2, -25], [24 + s * 20, -14], [42 + s * 30, -4]];
+        pose.toeF = [pose.legF[2][0] + 7, -2];
+        pose.heelF = [pose.legF[2][0] - 2, -4];
+        pose.legB = [[-5, -25], [-16, -14], [-13, -3]];
+        pose.armF = [[10, -38], [24 + s * 8, -22], [36 + s * 12, -8]];
+        pose.armB = [[8, -38], [-6, -28], [-16, -36]];
+        pose.swoosh = mkSwoosh(30, -14, 44, 0.8, -0.2, 9);
+      } else if (kind === 'volplane') {
+        // Air aérienne avant : vol plané horizontal, jambes en
+        // ciseaux avant/arrière, bras en ailes swept.
+        pose.roll = 0.55 * Math.max(0, s);
+        pose.hip = [s * 4, -47];
+        pose.chest = [14 + s * 7, -62];
+        pose.head = [26 + s * 7, -64];
+        pose.legF = [[1, -47], [24 + s * 10, -52], [38 + s * 14, -40]];
+        pose.toeF = [pose.legF[2][0] + 8, pose.legF[2][1]];
+        pose.heelF = [pose.legF[2][0] - 2, pose.legF[2][1] - 3];
+        pose.legB = [[-1, -47], [-20, -46], [-42, -44]];
+        pose.armF = [[15, -60], [0, -58], [-28, -58]];
+        pose.armB = [[13, -60], [-2, -48], [-24, -48]];
+        pose.swoosh = mkSwoosh(34, -44, 42, -0.55, 0.35, 7);
+      } else if (kind === 'ciseaux') {
+        // Air aérienne arrière : ciseaux de jambes derrière, torse
+        // projeté en avant, bras en flèche avant.
+        pose.lean = 0.14 * Math.max(0, s);
+        pose.hip = [s * 4, -48];
+        pose.chest = [8 + s * 6, -71];
+        pose.head = [13 + s * 6, -84];
+        pose.legB = [[-1, -48], [-34 - s * 18, -50], [-52 - s * 22, -50]];
+        pose.toeB = [pose.legB[2][0] - 8, pose.legB[2][1]];
+        pose.heelB = [pose.legB[2][0] + 2, pose.legB[2][1] - 3];
+        pose.legF = [[1, -48], [-20 - s * 10, -72], [-34 - s * 14, -90]];
+        pose.armF = [[10, -69], [24 + s * 8, -64], [36 + s * 10, -70]];
+        pose.armB = [[8, -69], [20 + s * 8, -78], [32 + s * 10, -80]];
+        pose.swoosh = mkSwoosh(-40, -66, 38, 2.75, 3.65, 7);
+      } else if (kind === 'rotorjambes') {
+        // Air aérienne haut : rotor de jambes — jambes écartées en
+        // rotation au-dessus, bras bas en stabilisateurs.
+        const rot = Math.sin(clamp(anim.progress, 0, 1) * Math.PI * 2);
+        pose.bob = -Math.max(0, s) * 6;
+        pose.hip = [0, -47];
+        pose.chest = [2, -72];
+        pose.head = [4, -85];
+        pose.legF = [[1, -47], [20 * rot + 4, -88], [34 * rot + 6, -122]];
+        pose.legB = [[-1, -47], [-20 * rot - 4, -80], [-34 * rot - 6, -106]];
+        pose.armF = [[4, -70], [16, -56], [24, -52]];
+        pose.armB = [[2, -70], [-14, -54], [-24, -52]];
+        pose.swoosh = mkSwoosh(0, -104, 52, -2.6, -1.2, 7);
+      } else if (kind === 'pochevide') {
+        // Air aérienne bas : poche vide — genoux repliés à la
+        // poitrine, paumes qui pressent vers le bas, tête rentrée.
+        pose.squashY = 0.94;
+        pose.hip = [0, -54];
+        pose.chest = [5 + s * 3, -76];
+        pose.head = [9 + s * 3, -87];
+        pose.legF = [[1, -54], [18, -44], [12, -30]];
+        pose.legB = [[-1, -54], [-12, -42], [-6, -28]];
+        pose.armF = [[7, -74], [22, -54], [28, -32 + s * 8]];
+        pose.armB = [[5, -74], [-8, -54], [-14, -30 + s * 8]];
+        pose.swoosh = mkSwoosh(6, -28, 42, 0.3, 1.85, 11);
+      } else if (kind === 'uppercutflash') {
+        // Foudre haut : uppercut flash vertical brisé — coude décalé
+        // en angle sec, poing au sommet, appuis en fente.
+        pose.bob = -Math.max(0, s) * 7;
+        pose.hip = [s * 3, -45];
+        pose.chest = [5 + s * 4, -70];
+        pose.head = [8 + s * 4, -83];
+        pose.armF = [[7, -68], [28 + s * 8, -98 - s * 14], [18 + s * 8, -132 - s * 18]];
+        pose.armB = [[5, -68], [-10 - s * 6, -52], [-18 - s * 8, -60]];
+        pose.legF = [[2, -45], [15, -23], [18, -2]];
+        pose.legB = [[0, -45], [-13, -24], [-18, -3]];
+        pose.swoosh = mkSwoosh(16, -106, 46, -2.35, -0.85, 7);
+      } else if (kind === 'talonafterimage') {
+        // Foudre aérienne arrière : talon tendu derrière, torse en
+        // flèche avant, afterimage portée par l'effet.
+        pose.lean = 0.16 * Math.max(0, s);
+        pose.hip = [s * 4, -47];
+        pose.chest = [8 + s * 7, -70];
+        pose.head = [13 + s * 7, -83];
+        pose.legB = [[-1, -47], [-30 - s * 20, -54], [-46 - s * 28, -60]];
+        pose.toeB = [pose.legB[2][0] - 8, pose.legB[2][1]];
+        pose.heelB = [pose.legB[2][0] + 2, pose.legB[2][1] - 3];
+        pose.legF = [[1, -47], [14, -31], [12, -13]];
+        pose.armF = [[10, -68], [24 + s * 8, -62], [36 + s * 10, -68]];
+        pose.armB = [[8, -68], [18 + s * 8, -78], [30 + s * 10, -76]];
+        pose.swoosh = mkSwoosh(-34, -58, 46, 2.55, 3.85, 9);
+      } else if (kind === 'piquepointe') {
+        // Glace neutre : piques de pointe droites alternées, torse de
+        // profil figé, appuis joints — aucun arc.
+        pose.hip = [1 + s * 2, -47];
+        pose.chest = [4 + s * 3, -72];
+        pose.head = [6 + s * 3, -85];
+        pose.armF = [[7, -70], [28 + s * 20, -67], [46 + s * 28, -66]];
+        pose.armB = [[5, -70], [12, -80], [20, -74]];
+        pose.legF = airborne ? [[2, -47], [11, -30], [8, -13]] : [[2, -47], [11, -24], [12, 0]];
+        pose.legB = airborne ? [[0, -47], [-8, -31], [-12, -16]] : [[0, -47], [-8, -24], [-10, 0]];
+        pose.crystals = [{ x: pose.armF[2][0], y: pose.armF[2][1], angle: -2, len: 26, wid: 7 }];
+        pose.swoosh = mkSwoosh(36, -66, 42, -0.45, 0.35, 7);
+      } else if (kind === 'eclatseventailsol') {
+        // Glace haut : éclats en éventail dressés du sol — accroupi,
+        // mains qui raclent puis se relèvent, cristaux en éventail.
+        pose.hip = [-2 + s * 3, -36];
+        pose.chest = [5 + s * 4, -56];
+        pose.head = [9 + s * 4, -68];
+        pose.armF = [[7, -54], [24 + s * 10, -66 - s * 26], [34 + s * 14, -88 - s * 34]];
+        pose.armB = [[5, -54], [-10 - s * 6, -64 - s * 24], [-22 - s * 10, -82 - s * 32]];
+        pose.legF = [[0, -36], [16, -19], [17, -1]];
+        pose.legB = [[-3, -36], [-14, -18], [-18, -1]];
+        pose.crystals = [-36, -18, 0, 18, 36].map((ox, i) => ({
+          x: ox + s * 6, y: -2, angle: -90 + ox * 0.8,
+          len: 30 + Math.max(0, s) * 26 - Math.abs(i - 2) * 5, wid: 7 }));
+        pose.swoosh = mkSwoosh(0, -72, 54, -2.7, -0.4, 10);
+      } else if (kind === 'eclatepaule') {
+        // Glace aérienne avant : éclat d'épaule — épaule meneuse,
+        // cristal droit devant l'épaule, bras rentrés.
+        pose.roll = 0.14 * Math.max(0, s);
+        pose.hip = [s * 4, -47];
+        pose.chest = [10 + s * 8, -69];
+        pose.head = [13 + s * 7, -81];
+        pose.armF = [[12, -67], [24 + s * 10, -58], [30 + s * 12, -70]];
+        pose.armB = [[10, -67], [-6 - s * 6, -58], [-18 - s * 8, -66]];
+        pose.legF = [[1, -47], [11, -31], [9, -14]];
+        pose.legB = [[-1, -47], [-12, -33], [-18, -18]];
+        pose.crystals = [{ x: 20 + s * 14, y: -70, angle: -4, len: 38, wid: 10 },
+          { x: 16 + s * 12, y: -58, angle: 22, len: 20, wid: 7 }];
+        pose.swoosh = mkSwoosh(34, -66, 44, -0.7, 0.55, 10);
+      } else if (kind === 'bouclierplaque') {
+        // Glace aérienne arrière : bouclier plaque derrière —
+        // avant-bras vertical dans le dos, plaque de cristal fracturée.
+        pose.lean = 0.08 * Math.max(0, s);
+        pose.hip = [s * 3, -47];
+        pose.chest = [7 + s * 6, -71];
+        pose.head = [11 + s * 6, -84];
+        pose.armB = [[5, -69], [-26 - s * 16, -76], [-34 - s * 20, -52]];
+        pose.armF = [[9, -69], [22 + s * 8, -62], [32 + s * 10, -70]];
+        pose.legF = [[1, -47], [12, -31], [10, -14]];
+        pose.legB = [[-1, -47], [-11, -33], [-16, -18]];
+        pose.crystals = [{ x: -34 - s * 18, y: -88, angle: 178, len: 30, wid: 11 },
+          { x: -32 - s * 18, y: -64, angle: 196, len: 26, wid: 10 },
+          { x: -30 - s * 18, y: -42, angle: 214, len: 20, wid: 8 }];
+        pose.swoosh = mkSwoosh(-36, -64, 48, 2.45, 3.9, 11);
       } else if (kind.includes('up')) {
         pose.bob = -Math.max(0, s) * 7 + Math.min(0, s) * 4;
         pose.hip = [s * 2, -47];
@@ -2950,7 +3843,7 @@ function computePose(f, time) {
         pose.orb = {
           x: end[0] + 5 + Math.sin(time * 47) * 2.2 * tremble,
           y: end[1] + Math.cos(time * 53) * 2.2 * tremble,
-          r: 4 + 15 * easeOutCubic(anim.charge),
+          r: 3 + 8 * easeOutCubic(anim.charge),
           charge: anim.charge,
           variant: anim.chargeState === 'variant',
           full: anim.chargeState === 'full' || tremble > 0.6,
@@ -2972,6 +3865,7 @@ function computePose(f, time) {
       break;
     }
     case 'special': {
+      const kind = anim.poseKind || anim.kind;
       const charge = anim.charge;
       const released = anim.phase !== 'startup';
       const thrust = released ? strikeCurve(anim)
@@ -2981,7 +3875,7 @@ function computePose(f, time) {
       pose.squashY = 1 - charge * 0.07 + Math.max(0, thrust) * 0.04;
       pose.squashX = 1 + charge * 0.05;
       let hand;
-      if (anim.kind === 'rocher') {
+      if (kind === 'rocher') {
         // Rocher lancé : deux mains qui arrachent le bloc au sol puis
         // le projettent en cloche, corps qui se déplie.
         pose.hip = [-2 + thrust * 3, -42];
@@ -2992,7 +3886,7 @@ function computePose(f, time) {
         pose.armB = [[5, -64], [16 + thrust * 5, -58], [24 + thrust * 10, -66]];
         pose.legF = [[0, -42], [15, -22], [19, 0]];
         pose.legB = [[-3, -42], [-14, -23], [-20, 0]];
-      } else if (anim.kind === 'fortification') {
+      } else if (kind === 'fortification') {
         // Fortification : enraciné, appuis très larges, poings au sol
         // des deux côtés, torse ramassé sous la pierre compactée ;
         // à la relâche, le corps se redresse dans l'onde de choc.
@@ -3010,39 +3904,38 @@ function computePose(f, time) {
         if (released && swooshAlpha(anim) > 0.02) {
           pose.swoosh = { x: 0, y: -16, r: 52, a0: 0.1, a1: Math.PI - 0.1, alpha: swooshAlpha(anim), width: 12 };
         }
-      } else if (anim.kind === 'rouleau') {
+      } else if (kind === 'rouleau') {
         // Rouleau de granit : corps en boule compacte qui roule,
         // membres repliés, rotation continue pendant l'actif.
-        pose.roll = released ? (time * 9) % TAU : -0.4 * charge;
-        pose.squashX = 1.06;
-        pose.squashY = 0.94;
+        pose.roll = released ? clamp(anim.progress, 0, 1) * 5.2 : -0.4 * charge;
+        pose.squashX = 1.12;
+        pose.squashY = 0.92;
         pose.hip = [0, -40];
-        pose.chest = [8, -58];
-        pose.head = [16, -64];
-        hand = [24, -44];
-        pose.armF = [[9, -56], [20, -48], hand];
-        pose.armB = [[7, -56], [2, -42], [-8, -34]];
-        pose.legF = [[1, -40], [14, -28], [8, -14]];
-        pose.legB = [[-1, -40], [-10, -30], [-18, -20]];
-        if (released && swooshAlpha(anim) > 0.02) {
-          pose.swoosh = { x: 2, y: -42, r: 46, a0: -0.6, a1: 2.4, alpha: swooshAlpha(anim), width: 11 };
-        }
-      } else if (anim.kind === 'catapulte') {
+        pose.chest = [7, -57];
+        pose.head = [13, -62];
+        hand = [18, -38];
+        pose.armF = [[8, -55], [18, -46], hand];
+        pose.armB = [[6, -55], [0, -40], [-8, -32]];
+        pose.legF = [[1, -40], [12, -28], [5, -15]];
+        pose.legB = [[-1, -40], [-9, -30], [-15, -20]];
+        pose.swoosh = null;
+      } else if (kind === 'catapulte') {
         // Catapulte tectonique : accroupi sur la plaque pendant le
         // startup, puis corps étiré en diagonale, jambes tendues vers
         // la plaque qui reste derrière.
         const ext = Math.max(0, thrust);
-        pose.roll = -0.32 * ext;
-        pose.squashY = 0.9 + ext * 0.24;
-        pose.hip = [ext * 4, -38 - ext * 12];
-        pose.chest = [4 + ext * 6, -60 - ext * 15];
-        pose.head = [7 + ext * 7, -72 - ext * 16];
-        hand = [20 + ext * 10, -84 - ext * 22];
-        pose.armF = [[6, -58 - ext * 13], [16 + ext * 6, -76 - ext * 16], hand];
-        pose.armB = [[4, -58 - ext * 13], [-8, -72 - ext * 14], [-16, -60 - ext * 20]];
+        pose.roll = -0.22 * ext;
+        pose.squashX = 1.13;
+        pose.squashY = 0.94 + ext * 0.08;
+        pose.hip = [ext * 4, -40 - ext * 8];
+        pose.chest = [4 + ext * 6, -63 - ext * 9];
+        pose.head = [7 + ext * 7, -76 - ext * 10];
+        hand = [24 + ext * 8, -86 - ext * 14];
+        pose.armF = [[6, -61 - ext * 8], [20 + ext * 6, -78 - ext * 10], hand];
+        pose.armB = [[4, -61 - ext * 8], [-12, -74 - ext * 8], [-22, -62 - ext * 12]];
         pose.legF = [[1, -38 - ext * 12], [12, -20 - ext * 6], [16, -4 - ext * 2]];
         pose.legB = [[-1, -38 - ext * 12], [-10, -20 - ext * 6], [-16, -5 - ext * 2]];
-      } else if (anim.kind === 'piegefaille') {
+      } else if (kind === 'piegefaille') {
         // Piège de faille : accroupi bas, main qui trace la fissure
         // discrète au sol devant, regard vers la fissure.
         pose.hip = [-3, -33];
@@ -3053,7 +3946,7 @@ function computePose(f, time) {
         pose.armB = [[6, -50], [0, -36], [-8, -44]];
         pose.legF = [[-1, -33], [16, -18], [16, -2]];
         pose.legB = [[-4, -33], [-15, -18], [-19, -3]];
-      } else if (anim.kind === 'goutte') {
+      } else if (kind === 'goutte') {
         // Goutte lourde : deux mains qui portent la sphère puis la
         // lancent en cloche.
         pose.hip = [1 + thrust * 3, -46];
@@ -3064,7 +3957,7 @@ function computePose(f, time) {
         pose.armB = [[5, -69], [14 + thrust * 5, -78], [22 + thrust * 10, -80]];
         pose.legF = [[2, -46], [13, -24], [16, 0]];
         pose.legB = [[0, -46], [-11, -24], [-16, 0]];
-      } else if (anim.kind === 'trombe') {
+      } else if (kind === 'trombe') {
         // Trombe spiralée : bras en spirale autour d'un axe, torse vrillé.
         const spin = Math.sin(time * 10) * 8;
         pose.hip = [0, -46];
@@ -3075,7 +3968,7 @@ function computePose(f, time) {
         pose.armB = [[4, -70], [-14 - spin, -54], [-24 - spin, -70]];
         pose.legF = [[1, -46], [13, -24], [16, 0]];
         pose.legB = [[-1, -46], [-11, -24], [-16, 0]];
-      } else if (anim.kind === 'surf') {
+      } else if (kind === 'surf') {
         // Surf : debout de profil sur la vague, genoux souples, bras en
         // balancier, buste penché dans la glisse.
         pose.roll = 0.14 * Math.max(0, thrust);
@@ -3091,7 +3984,7 @@ function computePose(f, time) {
         if (released && swooshAlpha(anim) > 0.02) {
           pose.swoosh = { x: 4, y: -10, r: 44, a0: 0.15, a1: 1.5, alpha: swooshAlpha(anim), width: 10 };
         }
-      } else if (anim.kind === 'lasso') {
+      } else if (kind === 'lasso') {
         // Lasso de courant : bras avant levé en diagonale qui lance le
         // fouet, corps étiré vers l'ancre.
         pose.squashY = 1.08;
@@ -3103,7 +3996,7 @@ function computePose(f, time) {
         pose.armB = [[4, -73], [-10, -84], [-18, -72]];
         pose.legF = [[1, -49], [12, -31], [9, -13]];
         pose.legB = [[-1, -49], [-12, -33], [-17, -17]];
-      } else if (anim.kind === 'marelle') {
+      } else if (kind === 'marelle') {
         // Marelle liquide : accroupi, paumes plaquées au sol qui
         // étalent la flaque.
         pose.hip = [-2, -34];
@@ -3114,7 +4007,7 @@ function computePose(f, time) {
         pose.armB = [[7, -52], [16 + thrust * 3, -30], [26 + thrust * 5, -8]];
         pose.legF = [[0, -34], [17, -19], [15, 0]];
         pose.legB = [[-3, -34], [-13, -18], [-19, 0]];
-      } else if (anim.kind === 'souffle') {
+      } else if (kind === 'souffle') {
         // Souffle du dragon : appuis braqués, tête reculée, deux bras
         // tendus devant qui portent le cône.
         pose.hip = [-3, -45];
@@ -3125,31 +4018,36 @@ function computePose(f, time) {
         pose.armB = [[3, -68], [16 + thrust * 3, -74], [28 + thrust * 6, -72]];
         pose.legF = [[0, -45], [15, -23], [19, 0]];
         pose.legB = [[-4, -45], [-15, -24], [-21, 0]];
-      } else if (anim.kind === 'belier') {
+      } else if (kind === 'belier') {
         // Bélier pyrotechnique : corps en flèche horizontale, tête en
         // avant, bras rejetés en arrière par la propulsion.
-        pose.roll = 0.5 * Math.max(0, thrust);
+        // Bélier épaule : épaule avant en bélier, tête rentrée
+        // derrière, poings en garde de boxe, jambes en propulsion.
+        pose.roll = 0.38 * Math.max(0, thrust);
         pose.hip = [thrust * 4, -47];
-        pose.chest = [10 + thrust * 8, -66];
-        pose.head = [19 + thrust * 9, -72];
-        hand = [-22 - thrust * 8, -58];
-        pose.armF = [[11, -64], [-4 - thrust * 6, -54], hand];
-        pose.armB = [[9, -64], [-6 - thrust * 6, -72], [-20 - thrust * 8, -76]];
+        pose.chest = [12 + thrust * 9, -67];
+        pose.head = [16 + thrust * 8, -76];
+        hand = [26 + thrust * 12, -58];
+        pose.armF = [[14, -65], [24 + thrust * 9, -72], hand];
+        pose.armB = [[12, -65], [16 + thrust * 6, -52], [22 + thrust * 8, -62]];
         pose.legF = [[1, -47], [-10, -32], [-24, -20]];
         pose.legB = [[-1, -47], [-14, -38], [-28, -30]];
-      } else if (anim.kind === 'reacteur') {
-        // Réacteur inversé : corps étiré vertical, jambes tendues vers
-        // le bas (le souffle part sous les pieds), bras relevés.
-        pose.squashY = 1.12;
-        pose.hip = [0, -50];
-        pose.chest = [2, -76];
-        pose.head = [4, -90];
-        hand = [16, -108];
-        pose.armF = [[4, -74], [14, -92], hand];
-        pose.armB = [[2, -74], [-12, -90], [-18, -104]];
-        pose.legF = [[1, -50], [6, -28], [7, -4]];
-        pose.legB = [[-1, -50], [-6, -28], [-7, -5]];
-      } else if (anim.kind === 'meche') {
+      } else if (kind === 'reacteur') {
+        // Réacteur inversé : anticipation ramassée (genoux pliés,
+        // bras bas, braises sous les pieds), actif étiré vertical,
+        // bras rejetés vers le bas le long du souffle, jambes
+        // tendues pointées : la montée se lit au corps.
+        const up2 = anim.phase === 'startup' ? 0 : clamp(Math.max(0, thrust), 0, 1);
+        pose.squashY = 0.88 + up2 * 0.26;
+        pose.hip = [up2 * 3, -38 - up2 * 13];
+        pose.chest = [3 + up2 * 2, -58 - up2 * 19];
+        pose.head = [5 + up2 * 2, -70 - up2 * 21];
+        hand = [20 + up2 * 4, -38 - up2 * 8];
+        pose.armF = [[5, -56 - up2 * 19], [17, -46 - up2 * 10], hand];
+        pose.armB = [[3, -56 - up2 * 19], [-11, -44 - up2 * 10], [-19, -36 - up2 * 8]];
+        pose.legF = [[1, -38 - up2 * 13], [11 - up2 * 4, -20 - up2 * 8], [13 - up2 * 6, -3 - up2 * 2]];
+        pose.legB = [[-1, -38 - up2 * 13], [-11 + up2 * 4, -20 - up2 * 8], [-13 + up2 * 6, -3 - up2 * 2]];
+      } else if (kind === 'meche') {
         // Mèche incendiaire : accroupi, main avant posée au sol devant.
         pose.hip = [-2, -34];
         pose.chest = [7 + thrust * 4, -54];
@@ -3159,7 +4057,7 @@ function computePose(f, time) {
         pose.armB = [[7, -52], [2, -38], [-6, -46]];
         pose.legF = [[0, -34], [17, -19], [15, 0]];
         pose.legB = [[-3, -34], [-13, -18], [-19, 0]];
-      } else if (anim.kind === 'bullepression') {
+      } else if (kind === 'bullepression') {
         // Bulle de pression : deux paumes qui gonflent la sphère
         // devant, corps en retrait léger.
         pose.hip = [-2 + thrust * 2, -45];
@@ -3170,7 +4068,7 @@ function computePose(f, time) {
         pose.armB = [[4, -67], [18 + thrust * 5, -76], [28 + thrust * 8, -72]];
         pose.legF = [[1, -45], [13, -23], [16, 0]];
         pose.legB = [[-2, -45], [-12, -23], [-17, 0]];
-      } else if (anim.kind === 'cycloneaspirant') {
+      } else if (kind === 'cycloneaspirant') {
         // Cyclone aspirant : bras en spirale large autour de l'axe,
         // torse vrillé, appuis ancrés pendant l'aspiration.
         const spin = Math.sin(time * 11) * 10;
@@ -3186,7 +4084,7 @@ function computePose(f, time) {
         if (released && swooshAlpha(anim) > 0.02) {
           pose.swoosh = { x: 6, y: -62, r: 56, a0: -2.6, a1: 0.6, alpha: swooshAlpha(anim), width: 11 };
         }
-      } else if (anim.kind === 'courantporteur') {
+      } else if (kind === 'courantporteur') {
         // Courant porteur : corps en glissade horizontale, bras en
         // ailes, jambes traînantes dans le courant.
         pose.roll = 0.38 * Math.max(0, thrust);
@@ -3202,7 +4100,7 @@ function computePose(f, time) {
         if (released && swooshAlpha(anim) > 0.02) {
           pose.swoosh = { x: -6, y: -44, r: 50, a0: 2.6, a1: 4.2, alpha: swooshAlpha(anim), width: 10 };
         }
-      } else if (anim.kind === 'sphererebondissante') {
+      } else if (kind === 'sphererebondissante') {
         // Sphère rebondissante : accroupi sur la bulle puis corps
         // étiré en diagonale, jambes tendues vers la bulle éclatée.
         const ext = Math.max(0, thrust);
@@ -3216,7 +4114,7 @@ function computePose(f, time) {
         pose.armB = [[4, -56 - ext * 14], [-9, -70 - ext * 14], [-17, -58 - ext * 22]];
         pose.legF = [[1, -36 - ext * 14], [11, -18 - ext * 7], [14, -3 - ext * 3]];
         pose.legB = [[-1, -36 - ext * 14], [-10, -18 - ext * 7], [-15, -4 - ext * 3]];
-      } else if (anim.kind === 'deviationcirculaire') {
+      } else if (kind === 'deviationcirculaire') {
         // Déviation circulaire : bras en moulinet circulaire devant,
         // posture de parade brève, appuis légers sur pointes.
         const circ = Math.sin(clamp(anim.progress, 0, 1) * Math.PI * 2);
@@ -3231,19 +4129,19 @@ function computePose(f, time) {
         if (released && swooshAlpha(anim) > 0.02) {
           pose.swoosh = { x: 14, y: -64, r: 46, a0: -2.4, a1: 1.2, alpha: swooshAlpha(anim), width: 10 };
         }
-      } else if (anim.kind === 'eclatgrele') {
+      } else if (kind === 'eclatgrele') {
         // Éclat de grêle : main avant qui lance le cristal en cloche,
         // corps en retrait, regard vers la trajectoire rebondissante.
         pose.hip = [-2 + thrust * 3, -46];
         pose.chest = [5 + thrust * 5, -71];
         pose.head = [9 + thrust * 5, -84];
-        hand = [28 + thrust * 12, -80 - thrust * 10];
-        pose.armF = [[7, -69], [18 + thrust * 6, -84], hand];
+        hand = [34 + thrust * 14, -68];
+        pose.armF = [[7, -69], [22 + thrust * 8, -68], hand];
         pose.armB = [[5, -69], [-6, -56], [-15, -64]];
         pose.legF = [[2, -46], [13, -24], [16, 0]];
         pose.legB = [[0, -46], [-11, -24], [-17, -2]];
-        pose.crystals = [{ x: hand[0], y: hand[1], angle: -24, len: 24, wid: 8 }];
-      } else if (anim.kind === 'prisoncristalline') {
+        pose.crystals = [{ x: hand[0], y: hand[1], angle: 0, len: 30, wid: 6 }];
+      } else if (kind === 'prisoncristalline') {
         // Prison cristalline : deux mains qui portent le gros
         // cristal-cage, appuis braqués sous son poids ; l'orbe de
         // charge dit si la prison est prête (variante).
@@ -3256,10 +4154,12 @@ function computePose(f, time) {
         pose.armB = [[4, -67], [18 + thrust * 5, -78], [28 + thrust * 10, -76]];
         pose.legF = [[1, -44], [15, -23], [19, 0]];
         pose.legB = [[-2, -44], [-13, -23], [-20, -2]];
-        pose.crystals = [{ x: hand[0] + 4, y: -71, angle: -6, len: 30, wid: 13 },
-          { x: hand[0] + 2, y: -84, angle: -52, len: 20, wid: 8 },
-          { x: hand[0] + 2, y: -58, angle: 40, len: 20, wid: 8 }];
-      } else if (anim.kind === 'patinbanquise') {
+        pose.crystals = [{ x: hand[0] - 8, y: -92, angle: 90, len: 52, wid: 8 },
+          { x: hand[0] + 10, y: -92, angle: 90, len: 52, wid: 8 },
+          { x: hand[0] + 28, y: -92, angle: 90, len: 52, wid: 8 },
+          { x: hand[0] - 12, y: -94, angle: 0, len: 48, wid: 7 },
+          { x: hand[0] - 12, y: -42, angle: 0, len: 48, wid: 7 }];
+      } else if (kind === 'patinbanquise') {
         // Patin de banquise : glissade basse de profil, jambe avant
         // tendue lame au sol, jambe arrière en poussée, bras en
         // balancier de patineur, glace sous les pieds.
@@ -3277,7 +4177,7 @@ function computePose(f, time) {
         if (released && swooshAlpha(anim) > 0.02) {
           pose.swoosh = { x: -8, y: -12, r: 52, a0: 2.7, a1: 4.0, alpha: swooshAlpha(anim), width: 9 };
         }
-      } else if (anim.kind === 'rebondcristal') {
+      } else if (kind === 'rebondcristal') {
         // Rebond de cristal : talon qui brise le disque sous les
         // pieds, corps étiré en diagonale, jambe de frappe tendue
         // vers le disque qui reste derrière.
@@ -3294,7 +4194,7 @@ function computePose(f, time) {
         pose.legB = [[-1, -37 - ext * 13], [-11, -19 - ext * 6], [-17, -6 - ext * 3]];
         pose.crystals = [{ x: -14, y: -6, angle: 150, len: 20, wid: 7 },
           { x: 16, y: -4, angle: 30, len: 18, wid: 7 }];
-      } else if (anim.kind === 'plaquegelee') {
+      } else if (kind === 'plaquegelee') {
         // Plaque gelée : accroupi, deux paumes plaquées au sol qui
         // étalent la plaque rectangulaire, cristaux affleurants.
         pose.hip = [-2, -34];
@@ -3307,7 +4207,7 @@ function computePose(f, time) {
         pose.legB = [[-3, -34], [-13, -18], [-19, 0]];
         pose.crystals = [6, 30, 54].map((ox) => ({
           x: ox, y: -2, angle: -80, len: 15, wid: 6 }));
-      } else if (anim.kind === 'etincelletraqueuse') {
+      } else if (kind === 'etincelletraqueuse') {
         // Étincelle traqueuse : paume avant ouverte vers le haut qui
         // porte la sphère, corps en retrait, prêt à la laisser partir.
         pose.hip = [-2 + thrust * 2, -45];
@@ -3318,7 +4218,7 @@ function computePose(f, time) {
         pose.armB = [[4, -67], [-8, -56], [-16, -64]];
         pose.legF = [[1, -45], [13, -23], [16, 0]];
         pose.legB = [[-2, -45], [-12, -23], [-17, 0]];
-      } else if (anim.kind === 'surcharge') {
+      } else if (kind === 'surcharge') {
         // Surcharge : appuis braqués, deux mains en griffes tendues
         // vers la cible de l'arc, torse ramassé sous la tension ;
         // l'orbe de charge grossit entre les mains (télégraphe).
@@ -3334,7 +4234,7 @@ function computePose(f, time) {
         if (released && swooshAlpha(anim) > 0.02) {
           pose.swoosh = { x: 30, y: -68, r: 46, a0: -0.7, a1: 0.7, alpha: swooshAlpha(anim), width: 9 };
         }
-      } else if (anim.kind === 'doubleimpulsion') {
+      } else if (kind === 'doubleimpulsion') {
         // Double impulsion : flèche horizontale tendue, un bras en
         // pointe devant, jambes traînantes ; la fenêtre de choix se
         // lit au corps suspendu entre les deux impulsions.
@@ -3350,7 +4250,7 @@ function computePose(f, time) {
         if (released && swooshAlpha(anim) > 0.02) {
           pose.swoosh = { x: -8, y: -48, r: 50, a0: 2.7, a1: 4.1, alpha: swooshAlpha(anim), width: 9 };
         }
-      } else if (anim.kind === 'arcretour') {
+      } else if (kind === 'arcretour') {
         // Arc de retour : corps replié, bras croisés, genoux tuckés
         // pendant la disparition ; réapparition dans la même pose
         // ramassée, vulnérable le temps de se déplier.
@@ -3364,7 +4264,7 @@ function computePose(f, time) {
         pose.armB = [[3, -62], [12, -70], [20, -64]];
         pose.legF = [[1, -42], [14, -30], [8, -14]];
         pose.legB = [[-1, -42], [-8, -28], [-14, -12]];
-      } else if (anim.kind === 'paratonnerre') {
+      } else if (kind === 'paratonnerre') {
         // Paratonnerre : accroupi, main avant qui plante la balise
         // au sol devant, regard vers la pointe, bras arrière en
         // contrepoids prêt à repartir.
@@ -3376,7 +4276,173 @@ function computePose(f, time) {
         pose.armB = [[6, -50], [-6, -40], [-16, -48]];
         pose.legF = [[-1, -33], [16, -18], [16, -2]];
         pose.legB = [[-4, -33], [-15, -18], [-19, -3]];
-      } else if (anim.kind.includes('up')) {
+      } else if (kind === 'boule') {
+        // Feu spécial neutre : boule née au poing — garde de boxe,
+        // poing avant qui porte la boule, autre main à la joue.
+        pose.hip = [1 + thrust * 3, -45];
+        pose.chest = [7 + thrust * 6, -69];
+        pose.head = [11 + thrust * 6, -82];
+        hand = [30 + thrust * 16, -66];
+        pose.armF = [[9, -67], [20 + thrust * 8, -60], hand];
+        pose.armB = [[7, -67], [12, -54], [18, -62]];
+        pose.legF = [[2, -45], [15, -23], [19, 0]];
+        pose.legB = [[0, -45], [-12, -24], [-18, -2]];
+      } else if (kind === 'contregarde') {
+        // Contre-ignition : garde de boxe bras croisés en X serré
+        // devant le torse pendant startup + fenêtre active (aucun
+        // poing tendu, aucun carré), tête rentrée derrière ; la
+        // riposte ne s'ouvre qu'en recovery (explosion avant).
+        pose.squashX = 1.06;
+        const riposte = anim.phase === 'recovery'
+          ? clamp(1 - Math.abs(thrust) * 1.6, 0, 1) : 0;
+        pose.hip = [-2 + riposte * 5, -43];
+        pose.chest = [4 + riposte * 7, -67];
+        pose.head = [7 + riposte * 7, -79];
+        hand = [26 + riposte * 30, -58];
+        // Avant-bras en X devant le torse, longueurs de segments
+        // réalistes (l'IK ne doit pas déplier la garde).
+        pose.armF = [[6, -65], [23, -57 - riposte * 4], [29 + riposte * 30, -75 + riposte * 17]];
+        pose.armB = [[4, -65], [21, -73 + riposte * 8], [27 + riposte * 26, -55 - riposte * 3]];
+        pose.legF = [[1, -43], [16, -22], [20, 0]];
+        pose.legB = [[-2, -43], [-14, -22], [-20, -2]];
+      } else if (kind === 'noeudcapture') {
+        // Eau spécial chargé : nœud de capture — deux bras qui
+        // tirent le ruban en sens opposés, torse vrillé.
+        pose.hip = [thrust * 3, -45];
+        pose.chest = [5 + thrust * 5, -70];
+        pose.head = [8 + thrust * 5, -83];
+        hand = [34 + thrust * 14, -78];
+        pose.armF = [[7, -68], [24 + thrust * 8, -88], hand];
+        pose.armB = [[5, -68], [16 + thrust * 6, -50], [28 + thrust * 12, -46]];
+        pose.legF = [[2, -45], [14, -23], [17, 0]];
+        pose.legB = [[0, -45], [-12, -23], [-17, 0]];
+      } else if (kind === 'bulleflottaison') {
+        // Eau spécial haut : bulle de flottaison — paumes pressées
+        // vers le bas sur la bulle, jambes repliées, corps soulevé.
+        const ext = Math.max(0, thrust);
+        pose.bob = -6 * ext;
+        pose.hip = [ext * 3, -46 - ext * 6];
+        pose.chest = [4 + ext * 4, -70 - ext * 6];
+        pose.head = [7 + ext * 4, -83 - ext * 6];
+        hand = [26 + ext * 8, -40 - ext * 4];
+        pose.armF = [[6, -68 - ext * 6], [20 + ext * 5, -54 - ext * 5], hand];
+        pose.armB = [[4, -68 - ext * 6], [-10, -56 - ext * 5], [-18, -42 - ext * 4]];
+        pose.legF = [[1, -46 - ext * 6], [15, -32 - ext * 4], [10, -16 - ext * 3]];
+        pose.legB = [[-1, -46 - ext * 6], [-13, -33 - ext * 4], [-17, -18 - ext * 3]];
+      } else if (kind === 'detournement') {
+        // Détournement de courant : DEBOUT, torse vrillé, deux bras
+        // qui balayent une nappe en S à hauteur de jambes, pas
+        // traversant dans le courant (≠ crochet de cheville
+        // accroupi jambe tendue au ras du sol).
+        pose.roll = 0.14 * Math.max(0, thrust);
+        pose.hip = [thrust * 4, -45];
+        pose.chest = [6 + thrust * 6, -69];
+        pose.head = [10 + thrust * 6, -82];
+        hand = [36 + thrust * 14, -34];
+        pose.armF = [[8, -67], [26 + thrust * 8, -52], hand];
+        pose.armB = [[6, -67], [-6 - thrust * 4, -50], [-18, -34]];
+        pose.legF = [[1, -45], [18 + thrust * 8, -26], [24 + thrust * 12, -4]];
+        pose.legB = [[-1, -45], [-13, -25], [-18, -3]];
+      } else if (kind === 'gardeplaque') {
+        // Terre spécial neutre : garde plaque avant — avant-bras
+        // vertical comme une plaque, autre poing ancré au sol.
+        pose.squashX = 1.08;
+        pose.hip = [0, -42];
+        pose.chest = [5 + thrust * 4, -66];
+        pose.head = [7 + thrust * 3, -78];
+        hand = [32 + thrust * 10, -52];
+        pose.armF = [[7, -64], [28 + thrust * 8, -78], hand];
+        pose.armB = [[5, -64], [-8, -38], [-18, -8]];
+        pose.legF = [[1, -42], [17, -21], [21, 0]];
+        pose.legB = [[-1, -42], [-16, -21], [-22, 0]];
+      } else if (kind === 'poingfaille') {
+        // Terre spécial chargé : poing dans la faille — accroupi,
+        // poing avant au sol, blocs successifs devant.
+        pose.squashX = 1.1;
+        pose.hip = [-2, -36];
+        pose.chest = [6 + thrust * 5, -58];
+        pose.head = [10 + thrust * 5, -70];
+        hand = [32 + thrust * 12, -6];
+        pose.armF = [[8, -56], [22 + thrust * 7, -32], hand];
+        pose.armB = [[6, -56], [-10, -34], [-20, -10]];
+        pose.legF = [[0, -36], [17, -19], [20, -1]];
+        pose.legB = [[-3, -36], [-15, -18], [-21, -2]];
+      } else if (kind === 'mur') {
+        // Terre spécial bas : mur — deux paumes qui dressent les
+        // plaques devant, appuis très larges ancrés.
+        pose.squashX = 1.1;
+        pose.hip = [-2, -41];
+        pose.chest = [5 + thrust * 5, -65];
+        pose.head = [8 + thrust * 4, -77];
+        hand = [34 + thrust * 12, -58];
+        pose.armF = [[7, -63], [24 + thrust * 8, -72], hand];
+        pose.armB = [[5, -63], [22 + thrust * 8, -50], [32 + thrust * 12, -44]];
+        pose.legF = [[1, -41], [18, -20], [22, 0]];
+        pose.legB = [[-2, -41], [-16, -20], [-22, 0]];
+      } else if (kind === 'pasfantome') {
+        // Air spécial neutre : pas fantôme — fente basse en avant,
+        // silhouette laissée derrière par l'effet, bras en ailes.
+        pose.roll = 0.22 * Math.max(0, thrust);
+        pose.hip = [thrust * 5, -42];
+        pose.chest = [8 + thrust * 7, -65];
+        pose.head = [14 + thrust * 7, -77];
+        hand = [34 + thrust * 12, -56];
+        pose.armF = [[10, -63], [24 + thrust * 8, -52], hand];
+        pose.armB = [[8, -63], [-10 - thrust * 6, -74], [-26 - thrust * 8, -68]];
+        pose.legF = [[1, -42], [20 + thrust * 10, -26], [28 + thrust * 14, -5]];
+        pose.legB = [[-1, -42], [-14, -28], [-26, -14]];
+      } else if (kind === 'vortex') {
+        // Air spécial chargé : vortex — bras en spirale autour de
+        // l'axe devant, appuis légers sur pointes.
+        const spin = Math.sin(time * 12) * 10;
+        pose.hip = [0, -45];
+        pose.chest = [4, -70];
+        pose.head = [6, -83];
+        hand = [32 + spin, -82];
+        pose.armF = [[6, -68], [26 + spin, -96], hand];
+        pose.armB = [[4, -68], [18 - spin, -46], [30 - spin, -54]];
+        pose.legF = [[1, -45], [14, -23], [16, -3]];
+        pose.legB = [[-1, -45], [-12, -23], [-15, -4]];
+        pose.swoosh = null;
+      } else if (kind === 'decrochage') {
+        // Air spécial bas : décrochage en glisse diagonale — corps
+        // incliné, jambe avant tendue en diagonale basse.
+        pose.roll = -0.3 * Math.max(0, thrust);
+        pose.hip = [-thrust * 6, -44];
+        pose.chest = [-2 + thrust * 2, -68];
+        pose.head = [2 + thrust * 2, -80];
+        hand = [-30 - thrust * 6, -78];
+        pose.armF = [[0, -66], [-16 - thrust * 5, -76], hand];
+        pose.armB = [[-2, -66], [-14 - thrust * 5, -58], [-26 - thrust * 6, -54]];
+        pose.legF = [[1, -44], [20 + thrust * 8, -30], [38 + thrust * 10, -16]];
+        pose.toeF = [pose.legF[2][0] + 7, pose.legF[2][1] + 2];
+        pose.heelF = [pose.legF[2][0] - 2, pose.legF[2][1] - 3];
+        pose.legB = [[-1, -44], [-16, -36], [-30, -30]];
+      } else if (kind === 'verrouillage') {
+        // Foudre spécial neutre : verrouillage — doigts tendus en
+        // visée directe, autre main en appui au coude. Pas de boule.
+        pose.hip = [thrust * 3, -45];
+        pose.chest = [7 + thrust * 6, -70];
+        pose.head = [12 + thrust * 6, -83];
+        hand = [42 + thrust * 20, -68];
+        pose.armF = [[9, -68], [28 + thrust * 12, -68], hand];
+        pose.armB = [[7, -68], [18 + thrust * 6, -54], [26 + thrust * 10, -60]];
+        pose.legF = [[2, -45], [15, -23], [19, -2]];
+        pose.legB = [[0, -45], [-13, -24], [-19, -4]];
+      } else if (kind === 'execution') {
+        // Foudre spécial chargé : exécution — deux bras levés puis
+        // décharge descendante vers les marques.
+        const k = Math.max(0, thrust);
+        pose.bob = -5 * k;
+        pose.hip = [thrust * 3, -44];
+        pose.chest = [5 + thrust * 5, -68];
+        pose.head = [8 + thrust * 5, -81];
+        hand = [36 + thrust * 16, -96 + k * 30];
+        pose.armF = [[7, -66], [24 + thrust * 9, -92 + k * 14], hand];
+        pose.armB = [[5, -66], [18 + thrust * 8, -100 + k * 16], [30 + thrust * 14, -104 + k * 34]];
+        pose.legF = [[1, -44], [16, -22], [20, -1]];
+        pose.legB = [[-1, -44], [-14, -22], [-20, -2]];
+      } else if (kind.includes('up')) {
         pose.hip = [0, -48];
         pose.chest = [2, -75];
         pose.head = [4, -88];
@@ -3385,7 +4451,7 @@ function computePose(f, time) {
         pose.armB = [[1, -73], [-6, -90], [3, -100]];
         pose.legF = [[1, -48], [12, -31], [8, -13]];
         pose.legB = [[-1, -48], [-12, -33], [-16, -17]];
-      } else if (anim.kind.includes('down')) {
+      } else if (kind.includes('down')) {
         pose.hip = [0, -39 - charge * 3];
         pose.chest = [4 + thrust * 4, -62];
         pose.head = [7 + thrust * 4, -74];
@@ -3413,9 +4479,14 @@ function computePose(f, time) {
       const variant = anim.chargeState === 'variant';
       const tremble = !released && charge > 0.85 ? (charge - 0.85) / 0.15 : 0;
       const orbR = released
-        ? Math.max(2.5, 15 * (1 - clamp((anim.progress - anim.startFrac) / Math.max(0.01, anim.endFrac - anim.startFrac), 0, 1)))
-        : (4 + 13 * easeOutCubic(charge)) * (variant ? 1.3 : 1);
-      pose.orb = {
+        ? Math.max(2, 10 * (1 - clamp((anim.progress - anim.startFrac) / Math.max(0.01, anim.endFrac - anim.startFrac), 0, 1)))
+        : (3 + 8 * easeOutCubic(charge)) * (variant ? 1.15 : 1);
+      // Pas d'orbe sur les gardes/récupérations/courants : la forme
+      // de l'action suffit, une boule parasite masquait la garde.
+      pose.orb = ['contregarde', 'reacteur', 'bulleflottaison', 'surf',
+        'detournement', 'lasso', 'noeudcapture', 'pasfantome', 'vortex',
+        'decrochage', 'courantporteur', 'sphererebondissante',
+        'gardeplaque', 'poingfaille', 'mur'].includes(kind) ? null : {
         x: hand[0] + 6 + Math.sin(time * 47) * 2.2 * tremble,
         y: hand[1] + Math.cos(time * 53) * 2.2 * tremble,
         r: orbR,
@@ -3446,8 +4517,9 @@ function computePose(f, time) {
           pose.hip = [r * 4, -44];
           pose.chest = [7 + r * 7, -68];
           pose.head = [12 + r * 7, -81];
-          pose.armF = [[9 + r * 6, -66], [20 + r * 16, -60], [30 + r * 32, -64]];
-          pose.armB = [[7 + r * 6, -66], [4, -50], [10, -44]];
+          // Saisie au coude : coude meneur replié, main qui verrouille.
+          pose.armF = [[9 + r * 6, -66], [30 + r * 26, -62], [24 + r * 22, -48]];
+          pose.armB = [[7 + r * 6, -66], [12, -54], [18, -62]];
           pose.legF = [[3, -44], [15 + Math.max(0, r) * 4, -23], [20 + Math.max(0, r) * 5, 0]];
           pose.legB = [[1, -44], [-12, -24], [-19, -2]];
           break;
@@ -3469,8 +4541,9 @@ function computePose(f, time) {
           pose.hip = [r * 3, -40];
           pose.chest = [6 + r * 6, -63];
           pose.head = [9 + r * 5, -75];
-          pose.armF = [[8 + r * 6, -61], [18 + r * 16, -52], [24 + r * 36, -50]];
-          pose.armB = [[6 + r * 6, -61], [15 + r * 15, -66], [22 + r * 34, -62]];
+          // Soulève la plaque du sol : mains basses sous la cible.
+          pose.armF = [[8 + r * 6, -61], [20 + r * 16, -40], [28 + r * 34, -30]];
+          pose.armB = [[6 + r * 6, -61], [16 + r * 15, -44], [24 + r * 32, -36]];
           pose.legF = [[2, -40], [17, -20], [21, 0]];
           pose.legB = [[-1, -40], [-15, -20], [-21, 0]];
           break;
@@ -3480,8 +4553,9 @@ function computePose(f, time) {
           pose.hip = [-4 + r * 3, -48];
           pose.chest = [2 + r * 5, -72];
           pose.head = [5 + r * 5, -85];
-          pose.armF = [[4 + r * 5, -70], [18 + r * 12, -90], [28 + r * 32, -76]];
-          pose.armB = [[2 + r * 5, -70], [14 + r * 12, -52], [24 + r * 30, -58]];
+          // Contourne : pas de côté, bras qui passe autour.
+          pose.armF = [[4 + r * 5, -70], [22 + r * 14, -92], [34 + r * 30, -72]];
+          pose.armB = [[2 + r * 5, -70], [10 + r * 10, -50], [20 + r * 26, -54]];
           pose.legF = [[0, -48], [15, -27], [18, -4]];
           pose.legB = [[-2, -48], [-12, -28], [-16, -8]];
           break;
@@ -3500,8 +4574,11 @@ function computePose(f, time) {
           pose.hip = [r * 2, -46];
           pose.chest = [4 + r * 5, -71];
           pose.head = [6 + r * 5, -84];
-          pose.armF = [[6 + r * 5, -69], [18 + r * 16, -67], [26 + r * 34, -66]];
-          pose.armB = [[4 + r * 5, -69], [16 + r * 16, -74], [24 + r * 34, -74]];
+          // Menotte : deux mains au même poignet, anneau de cristal.
+          pose.armF = [[6 + r * 5, -69], [20 + r * 16, -64], [28 + r * 34, -62]];
+          pose.armB = [[4 + r * 5, -69], [18 + r * 16, -74], [27 + r * 34, -70]];
+          pose.crystals = [{ x: 30 + r * 34, y: -72, angle: -70, len: 18, wid: 6 },
+            { x: 30 + r * 34, y: -58, angle: 70, len: 18, wid: 6 }];
           pose.legF = [[2, -46], [12, -24], [14, 0]];
           pose.legB = [[0, -46], [-10, -24], [-12, 0]];
           break;
@@ -3787,6 +4864,20 @@ function computePose(f, time) {
       break;
     }
     case 'ult': {
+      if (f.element === 'feu' && anim.phase === 'startup') {
+        // Phénix en charge : ramassé bas, bras repliés en ailes
+        // fermées dans le dos, prêt à jaillir horizontalement.
+        pose.squashY = 0.9;
+        pose.hip = [-3, -40];
+        pose.chest = [6, -60];
+        pose.head = [11, -71];
+        pose.armF = [[8, -58], [-4, -72], [-20, -62]];
+        pose.armB = [[6, -58], [-8, -46], [-22, -50]];
+        pose.legF = [[0, -40], [16, -22], [18, -2]];
+        pose.legB = [[-3, -40], [-14, -20], [-19, -3]];
+        pose.aura = 0.8;
+        break;
+      }
       if (f.element === 'feu' && Math.hypot(vx, vy) > 600) {
         // Phénix en vol : corps en comète horizontale, bras en ailes
         // rejetées, jambes traînantes, incliné selon la trajectoire.
@@ -3802,7 +4893,7 @@ function computePose(f, time) {
         pose.aura = 1;
         break;
       }
-      if (anim.kind === 'rupture') {
+      if ((anim.poseKind || anim.kind) === 'rupture') {
         // Rupture tectonique : poings qui frappent le sol, corps
         // ramassé, sol fracturé autour ; tremblement pendant les plaques.
         const p3 = anim.progress;
@@ -3818,10 +4909,10 @@ function computePose(f, time) {
         pose.legF = [[0, -38], [17, -20], [20, -2]];
         pose.legB = [[-2, -38], [-16, -20], [-21, -2]];
         pose.aura = 1;
-        pose.orb = { x: 4, y: -14, r: 6 + 13 * slam, charge: slam };
+        // Pas d'orbe d'ultime : pose + effet portent la lecture.
         break;
       }
-      if (anim.kind === 'ouragan') {
+      if ((anim.poseKind || anim.kind) === 'ouragan') {
         // Ouragan : bras en spirale qui entretiennent le cyclone,
         // corps soulevé et vrillé, orientation lue sur l'axe.
         const p3 = anim.progress;
@@ -3840,7 +4931,7 @@ function computePose(f, time) {
         pose.swoosh = { x: 4, y: -70, r: 62, a0: -2.7, a1: 0.8, alpha: 0.8, width: 12 };
         break;
       }
-      if (anim.kind === 'razdemaree') {
+      if ((anim.poseKind || anim.kind) === 'razdemaree') {
         // Raz-de-marée : bras levés qui soulèvent la vague puis la
         // poussent dans la direction choisie.
         const p2 = anim.progress;
@@ -3856,7 +4947,7 @@ function computePose(f, time) {
         pose.aura = 1;
         break;
       }
-      if (anim.kind === 'glacier') {
+      if ((anim.poseKind || anim.kind) === 'glacier') {
         // Glacier : bras levés qui arrachent la vague du sol puis la
         // poussent devant, appuis larges, cristaux dressés autour.
         const p5 = anim.progress;
@@ -3875,7 +4966,7 @@ function computePose(f, time) {
         pose.swoosh = { x: 18, y: -40, r: 62, a0: -1.2, a1: 0.9, alpha: 0.8, width: 12 };
         break;
       }
-      if (anim.kind === 'reseauorage') {
+      if ((anim.poseKind || anim.kind) === 'reseauorage') {
         // Réseau d'orage : bras levés en V qui tiennent le réseau,
         // appuis larges, tête relevée ; tremblement pendant la
         // télégraphie, orbe au-dessus des mains.
@@ -3891,7 +4982,7 @@ function computePose(f, time) {
         pose.legF = [[1, -46], [16, -23], [20, -1]];
         pose.legB = [[-1, -46], [-15, -23], [-20, -1]];
         pose.aura = 1;
-        pose.orb = { x: 2, y: -128, r: 7 + 15 * lift, charge: lift };
+        // Pas d'orbe d'ultime : pose + effet portent la lecture.
         break;
       }
       const p = anim.progress;
@@ -3907,7 +4998,7 @@ function computePose(f, time) {
       pose.legF = [[1, -50], [7, -27], [6, -5]];
       pose.legB = [[-1, -50], [-7, -27], [-6, -6]];
       pose.aura = 1;
-      pose.orb = { x: 0, y: -114, r: 8 + 17 * easeOutCubic(rise), charge: rise };
+        // Pas d'orbe d'ultime : pose + effet portent la lecture.
       break;
     }
     case 'dead': {
@@ -4063,14 +5154,16 @@ function drawGhostLimb(ctx, pts, color, width) {
 // fist + fistR (poing rond), foot {toe, heel} (pied identifiable
 // talon->pointe dans la continuité du tibia), edge (cerclage flash).
 // Profil d'épaisseur du bras en fractions du diamètre de tête
-// (D = 28 px) : épaule 0,26, biceps 0,24, coude pincé 0,17,
-// avant-bras 0,20, poignet 0,13, poing fuselé intégré 0,30.
-// L'effilement et le pincement du coude portent la lecture en
-// silhouette pleine ; le poing est la terminaison fuselée du membre,
-// plus un disque séparé. Multiplié par le gabarit d'élément (thick)
-// et par le facteur poing propre à l'élément.
+// (D = 28 px), forme effilée du 26 décembre adaptée au papier :
+// épaule 0,28, biceps 0,25, coude pincé 0,19, avant-bras 0,21,
+// poignet 0,17, main 0,29. Aucun étranglement : le poignet ne
+// s'effondre plus avant la main (ancien 0,13 -> goutte détachée),
+// la main est la terminaison du membre, centre quasi sur le point
+// main, fermeture courte (capK 0,18) au lieu de la pointe douce.
+// Multiplié par le gabarit d'élément (thick) et par le facteur
+// poing propre à l'élément.
 const HEAD_D = 28;
-const ARM_PROFILE = [0.26, 0.24, 0.17, 0.20, 0.13, 0.30];
+const ARM_PROFILE = [0.28, 0.25, 0.19, 0.21, 0.17, 0.29];
 function drawArm(ctx, pts, coreColor, width, opts = {}) {
   const [root, elbow, hand] = pts;
   const thick = width / 9.4; // width arrive à 9,4*thick (appel historique)
@@ -4085,8 +5178,8 @@ function drawArm(ctx, pts, coreColor, width, opts = {}) {
   const fistD = (opts.fistR ? opts.fistR * 2 : ARM_PROFILE[5] * HEAD_D * thick);
   const dirX = hand[0] - elbow[0], dirY = hand[1] - elbow[1];
   const dirL = Math.hypot(dirX, dirY) || 1;
-  const fistC = [hand[0] + (dirX / dirL) * fistD * 0.34,
-    hand[1] + (dirY / dirL) * fistD * 0.34];
+  const fistC = [hand[0] + (dirX / dirL) * fistD * 0.16,
+    hand[1] + (dirY / dirL) * fistD * 0.16];
   const P = [
     root,
     [lerp(root[0], elbow[0], 0.48), lerp(root[1], elbow[1], 0.48)],
@@ -4100,17 +5193,18 @@ function drawArm(ctx, pts, coreColor, width, opts = {}) {
     const thin = (i === 1 || i === 3) ? speedThin : 1;
     return frac * HEAD_D * thick * thin * zoomComp;
   });
-  // Ligne crème de séparation : le bras avant qui croise le torse est
-  // d'abord dessiné en crème élargi de 3,4 px (1,7 px par bord, dans
-  // la fourchette 1,5-2 px), puis en encre par-dessus : le liseré
-  // papier détache le bras de la masse noire du torse sans contour
-  // vectoriel. Du biceps au poing (l'épaule reste fondue au torse).
+  // Ligne crème de séparation : l'avant-bras qui croise le torse est
+  // d'abord dessiné en crème élargi de 3,4 px (1,7 px par bord), puis
+  // en encre par-dessus. Le liseré commence au coude seulement :
+  // l'épaule et le haut du bras restent une masse noire continue
+  // avec le torse (l'ancien départ au biceps sectionnait la racine
+  // et faisait flotter le bras). Fermeture crème quasi plate.
   if (opts.separation && !opts.edge) {
-    solidPath(ctx, P.slice(1), W.slice(1).map((w) => w + 3.4));
+    solidPath(ctx, P.slice(2), W.slice(2).map((w) => w + 3.4), 0.12);
     ctx.fillStyle = PAPER_HI;
     ctx.fill();
   }
-  solidPath(ctx, P, W);
+  solidPath(ctx, P, W, 0.18);
   ctx.fillStyle = coreColor;
   ctx.fill();
   if (opts.edge) {
@@ -4144,9 +5238,41 @@ function drawLimb(ctx, pts, coreColor, width, opts = {}) {
       ctx.stroke();
     }
   } else if (opts.foot && opts.foot.toe && opts.foot.heel) {
+    // Pied semelle orientée : l'axe talon->pointe EST la semelle, la
+    // masse du pied monte du côté de la cheville (jamais sous l'axe,
+    // donc jamais sous le sol en appui), pointe arrondie large dans
+    // l'axe du tibia en coup de pied, talon court. Remplace l'ancien
+    // membre fuselé centré sur la semelle (moitié sous le sol, pointe
+    // prolongée en goutte).
     const ankleW = widths[n - 1];
-    solidLimb(ctx, [opts.foot.heel, end, opts.foot.toe],
-      [ankleW * 0.92, ankleW, ankleW * 0.58], coreColor, opts.edge);
+    const heel = opts.foot.heel, toe = opts.foot.toe;
+    let ux = toe[0] - heel[0], uy = toe[1] - heel[1];
+    const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+    let nx = -uy, ny = ux;
+    if ((end[0] - heel[0]) * nx + (end[1] - heel[1]) * ny < 0) { nx = -nx; ny = -ny; }
+    const hTop = ankleW * 1.02, tTop = ankleW * 0.52;
+    const instep = [lerp(heel[0], toe[0], 0.42) + nx * hTop,
+      lerp(heel[1], toe[1], 0.42) + ny * hTop];
+    ctx.beginPath();
+    ctx.moveTo(heel[0], heel[1]);
+    ctx.lineTo(toe[0], toe[1]);
+    ctx.quadraticCurveTo(toe[0] + ux * ankleW * 0.34 + nx * tTop * 0.55,
+      toe[1] + uy * ankleW * 0.34 + ny * tTop * 0.55,
+      toe[0] - ux * ankleW * 0.18 + nx * tTop,
+      toe[1] - uy * ankleW * 0.18 + ny * tTop);
+    ctx.quadraticCurveTo(instep[0], instep[1],
+      heel[0] + nx * hTop * 0.92, heel[1] + ny * hTop * 0.92);
+    ctx.quadraticCurveTo(heel[0] - ux * ankleW * 0.30 + nx * hTop * 0.45,
+      heel[1] - uy * ankleW * 0.30 + ny * hTop * 0.45,
+      heel[0], heel[1]);
+    ctx.closePath();
+    ctx.fillStyle = coreColor;
+    ctx.fill();
+    if (opts.edge) {
+      ctx.strokeStyle = opts.edge;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
   }
 }
 // Smear croissant effilé du prototype : de l'extrémité précédente à
@@ -4435,12 +5561,12 @@ function spinePoints(pose, localVx) {
 // s'intègre avec dt, jamais remise à zéro au changement d'état.
 const BREATH_RATE = { feu: 2.9, eau: 2.0, terre: 1.6, air: 2.4, foudre: 3.3, glace: 1.8 };
 
-// Espaces négatifs forcés bras/torse (garde et course) : la main
-// cible, puis le coude après IK, sont repoussés hors de l'axe du
-// torse jusqu'à un écart de surface d'au moins 0,12 D (3,4 px)
-// entre le bord du torse et le bord du bras. Sans cela les bras
-// collés au torse disparaissent en silhouette pleine. Purement
-// visuel : cibles de pose seulement, gameplay inchangé.
+// Écart bras/torse minimal (garde et course) : la main cible, puis
+// le coude après IK, sont repoussés hors de l'axe du torse jusqu'à
+// un écart de surface de 0,02 D seulement. C'est le liseré crème
+// qui sépare le bras avant du torse, pas le vide : l'ancien écart
+// forcé de 0,12 D décollait le bras (flottant). Purement visuel :
+// cibles de pose seulement, gameplay inchangé.
 function armClearancePush(pose, pt, sideSign, thick, maxPush) {
   const A = pose.hip, B = pose.chest;
   const abx = B[0] - A[0], aby = B[1] - A[1];
@@ -4449,8 +5575,8 @@ function armClearancePush(pose, pt, sideSign, thick, maxPush) {
   const cx = A[0] + abx * k, cy = A[1] + aby * k;
   let dx = pt[0] - cx, dy = pt[1] - cy;
   let dist = Math.hypot(dx, dy);
-  // Demi-largeur torse (~7,2*thick) + demi-bras (~3) + écart 0,12 D.
-  const minDist = 7.2 * thick + 5.2 + 0.12 * HEAD_D; // +2,2 de marge (IK/blend reperdent ~2 px)
+  // Demi-largeur torse (~7,2*thick) + demi-bras (~3) + écart 0,02 D.
+  const minDist = 7.2 * thick + 3.0 + 0.02 * HEAD_D;
   if (dist >= minDist) return pt;
   if (dist < 0.01) { dx = sideSign; dy = 0.25; dist = Math.hypot(dx, dy); }
   // Direction biaisée vers le côté du bras : quand le point traverse
@@ -4835,8 +5961,8 @@ function refinePoseV3(pose, f, cache, dt) {
     pose.armB[0] = [pose.armB[0][0] - 1.3, pose.armB[0][1] + 1.9];
     const guardOrRun = state === 'idle' || state === 'run';
     if (guardOrRun) {
-      pose.armF[2] = armClearancePush(pose, pose.armF[2], 1, thick, 13);
-      pose.armB[2] = armClearancePush(pose, pose.armB[2], -1, thick, 13);
+      pose.armF[2] = armClearancePush(pose, pose.armF[2], 1, thick, 5);
+      pose.armB[2] = armClearancePush(pose, pose.armB[2], -1, thick, 5);
     }
     const prevF = cache.lastPose && cache.lastPose.armF ? cache.lastPose.armF[1] : null;
     const prevB = cache.lastPose && cache.lastPose.armB ? cache.lastPose.armB[1] : null;
@@ -4870,12 +5996,12 @@ function refinePoseV3(pose, f, cache, dt) {
           }
         }
       }
-      pose.armF[1] = armClearancePush(pose, pose.armF[1], 1, thick, 11);
-      pose.armB[1] = armClearancePush(pose, pose.armB[1], -1, thick, 11);
+      pose.armF[1] = armClearancePush(pose, pose.armF[1], 1, thick, 4);
+      pose.armB[1] = armClearancePush(pose, pose.armB[1], -1, thick, 4);
       cache.elbowSmooth.armF = [...pose.armF[1]];
       cache.elbowSmooth.armB = [...pose.armB[1]];
-      pose.armF[2] = armClearancePush(pose, pose.armF[2], 1, thick, 10);
-      pose.armB[2] = armClearancePush(pose, pose.armB[2], -1, thick, 10);
+      pose.armF[2] = armClearancePush(pose, pose.armF[2], 1, thick, 4);
+      pose.armB[2] = armClearancePush(pose, pose.armB[2], -1, thick, 4);
     } else {
       pose.armF = ikLimb(pose.armF, [-0.45, 1], null, 0.97, prevF);
       pose.armB = ikLimb(pose.armB, [-0.45, 1], null, 0.97, prevB);
@@ -5482,6 +6608,15 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
     ctx.lineWidth = 1.6;
     line(ctx, x - 8, y - 100, x - 8 + 20 * crackK, y - 100 + 34 * crackK);
     line(ctx, x + 14, y - 78, x + 14 - 18 * crackK, y - 78 + 28 * crackK);
+    // Barres de cage : verticales + deux horizontales, gel visible.
+    ctx.strokeStyle = 'rgba(20,60,90,0.92)';
+    ctx.lineWidth = 3.4;
+    for (const dx of [-20, -7, 7, 20]) line(ctx, x + dx, y - 104, x + dx, y);
+    line(ctx, x - 26, y - 78, x + 26, y - 78);
+    line(ctx, x - 27, y - 34, x + 27, y - 34);
+    ctx.strokeStyle = rgba(CREAM, 0.9);
+    ctx.lineWidth = 1.6;
+    for (const dx of [-20, -7, 7, 20]) line(ctx, x + dx - 2, y - 104, x + dx - 2, y);
     // Éclats de givre au sommet.
     ctx.fillStyle = rgba('#9cc8de', 0.95);
     for (let i = 0; i < 5; i++) {
@@ -5512,22 +6647,50 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
     ctx.restore();
   }
   if (num(f.marked, 0) > 0) {
-    // Marqué : anneau électrique jaune + étincelles autour du torse.
+    // Marqué : quatre crochets brisés autour du corps + éclair plein
+    // au-dessus de la tête. Aucun anneau fermé, lisible en silhouette.
     ctx.save();
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.strokeStyle = 'rgba(184,134,11,0.95)';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.ellipse(x, y - 52, 30, 44, 0, 0, TAU);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(184,134,11,0.95)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 4; i++) {
-      const a = t * 3.2 + i * (TAU / 4);
-      const sx = x + Math.cos(a) * 30;
-      const sy = y - 52 + Math.sin(a) * 44;
-      line(ctx, sx, sy, sx + (hash(Math.floor(t * 24) + i * 31) - 0.5) * 16,
-        sy + (hash(Math.floor(t * 24) + i * 37) - 0.5) * 16);
+    const colsM = colorsOf({ element: 'foudre' });
+    const pulseM = 1 + Math.sin(t * 12) * 0.06;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const cx = x + sx * 34 * pulseM, cy = y - 52 + sy * 46 * pulseM;
+      ctx.strokeStyle = rgba(INK, 0.9);
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(cx - sx * 15, cy);
+      ctx.lineTo(cx - sx * 4, cy + sy * 5);
+      ctx.lineTo(cx, cy + sy * 16);
+      ctx.stroke();
+      ctx.strokeStyle = rgba(colsM.color, 0.98);
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    grammarMark(ctx, 'foudre', x, head[1] - 30, Math.PI / 2, 20,
+      colsM, 0.98, t, 171);
+    const totalM = Math.max(0.1, num(f.markedTotal, f.marked));
+    const fracM = clamp(num(f.marked, 0) / totalM, 0, 1);
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = rgba(i / 5 < fracM ? colsM.color : colsM.color2,
+        i / 5 < fracM ? 0.98 : 0.3);
+      ctx.beginPath();
+      ctx.arc(x + (i - 2) * 11, head[1] - 52, 3.4, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = rgba(INK, 0.75);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (num(f.freezeGauge, 0) > 0 && frozen <= 0) {
+    // Jauge de gel sur le corps : cristaux qui montent des pieds,
+    // nombre proportionnel à la jauge (100 = gel).
+    ctx.save();
+    const colsG = colorsOf({ element: 'glace' });
+    const nG = Math.max(1, Math.round(clamp(f.freezeGauge, 0, 100) / 20));
+    for (let i = 0; i < nG; i++) {
+      grammarMark(ctx, 'glace', x + (i - (nG - 1) / 2) * 13,
+        y - 8 - (i % 2) * 7, -Math.PI / 2, 11 + i * 1.5,
+        colsG, 0.95, t, 181 + i);
     }
     ctx.restore();
   }
@@ -5574,15 +6737,15 @@ function drawDynamicShadow(ctx, x, y, alpha) {
   const plat = platformBelow(x, y);
   if (!plat) return;
   const k = clamp(plat.height / 430, 0, 1);
-  const rx = lerp(31, 12, k);
-  const a = alpha * lerp(0.46, 0.07, k);
+  const rx = lerp(28, 13, k);
+  const a = alpha * lerp(0.42, 0.13, k);
   if (a < 0.015) return;
   const sx = x + plat.height * 0.07; // lumière légèrement décalée
   ctx.save();
   for (const [scale, mul] of [[1.35, 0.45], [1, 0.75], [0.68, 1]]) {
     ctx.fillStyle = `rgba(19,18,16,${a * mul})`;
     ctx.beginPath();
-    ctx.ellipse(sx, plat.top + 6, rx * scale, rx * 0.24 * scale, 0, 0, TAU);
+    ctx.ellipse(sx, plat.top + 2.5, rx * scale, rx * 0.22 * scale, 0, 0, TAU);
     ctx.fill();
   }
   ctx.restore();
@@ -5686,9 +6849,6 @@ function drawKoFlash(ctx, center, stateTime, cols) {
   const p = clamp(stateTime / 0.55, 0, 1);
   if (p >= 1) return;
   ctx.save();
-  drawSprite(ctx, 'impact', da1Frame(p), center[0], center[1],
-    110 + p * 90, { alpha: 0.65 * (1 - p * 0.55), capW: 200,
-      tone: cols.color, tone2: cols.color2 });
   const flashA = (1 - p) * 0.85;
   ctx.fillStyle = rgba(CREAM, flashA * 0.55);
   ctx.beginPath();
@@ -5782,13 +6942,8 @@ function drawDiIndicator(ctx, f, center, cols, accent) {
 function drawShieldShape(ctx, element, center, r, facing, cols, t) {
   ctx.save();
   ctx.lineJoin = 'round';
-  // Sprite postérisé de la famille derrière la
-  // frontière pleine (rayon moteur inchangé, forme = fonction).
-  const fam = DA1_FAMILY[element];
-  if (fam) {
-    drawSprite(ctx, fam, 0, center[0], center[1], r * 1.7,
-      { alpha: 0.34, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
-  }
+  // Forme code par grammaire derrière la frontière pleine
+  // (rayon moteur inchangé, forme = fonction, corps visible).
   ctx.strokeStyle = rgba(INK, 0.55);
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -5961,15 +7116,40 @@ function drawShieldShape(ctx, element, center, r, facing, cols, t) {
 }
 
 // Main de grab par élément, dessinée à la main meneuse (monde).
-function drawGrabFx(ctx, element, hand, facing, cols, t, active) {
+function drawGrabFx(ctx, element, hand, facing, cols, t, active, range = 58) {
   ctx.save();
   ctx.lineJoin = 'round';
-  const fam = DA1_FAMILY[element];
-  if (fam) {
-    drawSprite(ctx, fam, active ? 1 : 0, hand[0] + facing * 16, hand[1],
-      active ? 118 : 88, { alpha: active ? 0.68 : 0.52, flip: facing < 0,
-        tone: cols.color, tone2: cols.color2 });
+  // Portée exacte du grab : un trait de grammaire de la main au bord
+  // de saisie + un tick vertical au bord. Aucun arc de cercle : il se
+  // confondait avec le front de dash et le bouclier.
+  if (element === 'eau') {
+    // Ruban S qui enroule la cible, boucle au bout de la portée.
+    grammarPath(ctx, element,
+      [hand, [hand[0] + facing * range * 0.35, hand[1] - 18],
+       [hand[0] + facing * range * 0.7, hand[1] + 12],
+       [hand[0] + facing * range, hand[1] - 8]],
+      cols, active ? 0.95 : 0.6, 4.6, t, 7);
+    ctx.strokeStyle = rgba(cols.color, active ? 0.9 : 0.55);
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.ellipse(hand[0] + facing * range, hand[1] - 6, 13, 18, 0.3, 0, TAU);
+    ctx.stroke();
+  } else if (element === 'feu') {
+    grammarPath(ctx, element,
+      [hand, [hand[0] + facing * range * 0.55, hand[1] - 10],
+       [hand[0] + facing * range, hand[1] - 2]],
+      cols, active ? 0.9 : 0.55, 4, t, 7);
+  } else {
+    grammarPath(ctx, element,
+      [hand, [hand[0] + facing * range * 0.55, hand[1] - 4],
+       [hand[0] + facing * range, hand[1]]],
+      cols, active ? 0.9 : 0.55, 3.2, t, 7);
+    grammarMark(ctx, element, hand[0] + facing * range, hand[1],
+      facing > 0 ? 0 : Math.PI, active ? 13 : 10, cols,
+      active ? 0.9 : 0.55, t, 67);
   }
+  grammarMark(ctx, element, hand[0] + facing * 14, hand[1],
+    facing > 0 ? 0 : Math.PI, active ? 15 : 11, cols, active ? 0.95 : 0.6, t, 7);
   ctx.globalCompositeOperation = 'multiply';
   const a = active ? 0.95 : 0.6;
   if (element === 'feu') {
@@ -6006,8 +7186,8 @@ function drawGrabFx(ctx, element, hand, facing, cols, t, active) {
     }
   } else if (element === 'terre') {
     ctx.fillStyle = rgba(cols.color, a * 0.9);
-    ctx.strokeStyle = rgba(cols.color2, a);
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = rgba(CREAM, a);
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     const pts = [[-8, -10], [6, -14], [16, -4], [13, 9], [-2, 13], [-12, 4]];
     pts.forEach(([dx, dy], i) => {
@@ -6019,13 +7199,11 @@ function drawGrabFx(ctx, element, hand, facing, cols, t, active) {
     ctx.stroke();
     line(ctx, hand[0] - facing * 6, hand[1] - 8, hand[0] + facing * 8, hand[1] + 6);
   } else if (element === 'air') {
+    // Aspiration vers la main : chevrons ouverts, aucun anneau.
     for (let i = 0; i < 3; i++) {
-      ctx.strokeStyle = rgba(i ? cols.color : cols.color2, a - i * 0.2);
-      ctx.lineWidth = 2.8 - i * 0.6;
-      ctx.beginPath();
-      const a0 = -t * 7 + i * TAU / 3;
-      ctx.arc(hand[0] + facing * 14, hand[1], 24 - i * 6, a0, a0 + Math.PI * 1.3);
-      ctx.stroke();
+      grammarMark(ctx, 'air', hand[0] + facing * (20 + i * 16),
+        hand[1] + (i - 1) * 7, facing > 0 ? Math.PI : 0,
+        13 - i * 2, cols, a * (0.95 - i * 0.2), t, 61 + i);
     }
   } else if (element === 'foudre') {
     const step = Math.floor(t * 20);
@@ -6066,12 +7244,11 @@ function drawDodgeFx(ctx, element, center, groundY, dirX, cols, t, p) {
   ctx.save();
   ctx.lineJoin = 'round';
   const fade = Math.sin(clamp(p, 0, 1) * Math.PI);
-  const fam = DA1_FAMILY[element];
-  if (fam) {
-    drawSprite(ctx, fam, da1Frame(p), center[0] - dirX * 40, center[1],
-      104, { alpha: 0.42 * fade, flip: dirX < 0,
-        tone: cols.color, tone2: cols.color2 });
-  }
+  // Traînée de grammaire derrière le corps, opposée au déplacement.
+  grammarPath(ctx, element,
+    [[center[0] - dirX * 96, center[1] + 16], [center[0] - dirX * 52, center[1] - 6],
+     [center[0] - dirX * 14, center[1] + 8]],
+    cols, 0.55 * fade, 5, t, 3);
   if (element === 'feu') {
     ctx.globalCompositeOperation = 'multiply';
     for (let i = 0; i < 14; i++) {
@@ -6332,12 +7509,10 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
   ctx.lineJoin = 'round';
 
   if (layer === 'back') {
-    const fam = DA1_FAMILY[spawn.element];
-    if (fam) {
-      drawSprite(ctx, fam, da1Frame(p), x, y - 44, 112,
-        { alpha: 0.45 * spawn.fxAlpha, tone: cols.color, tone2: cols.color2 });
-      ctx.globalAlpha = spawn.fxAlpha;
-    }
+    // Marque de grammaire derrière le corps, jamais d'image agrandie.
+    grammarMark(ctx, spawn.element, x, y - 46, -Math.PI / 2, 34,
+      cols, 0.4 * spawn.fxAlpha, t, seed);
+    ctx.globalAlpha = spawn.fxAlpha;
     if (spawn.phase === 'anticipation') {
       // Anticipation sans pointillé : ellipse pleine fine élément.
       ctx.strokeStyle = rgba(cols.color, 0.65);
@@ -6680,21 +7855,17 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
 }
 
 
-// Budget visuel 1v1 doublé : palier du coup lu sur l'état et la
-// durée totale réelle du moteur (attackTiming), jamais sur la frame
-// data modifiée. 0 jab, 1 moyen, 2 lourd, 3 spécial, 4 ultime.
-// Longueurs cibles du smear en hauteurs de personnage (H ~97 px) :
-// jab 1,2 H, moyen 1,8 H, lourd ~3,1 H (jusqu'à ~35 % de la largeur
-// avec traînée et débris), spécial ~4,4 H, ultime ~7,8 H (~59 % de
-// 1280). Le bord externe du croissant reste le rayon du coup
-// (emprise hitbox) : la longueur vient du balayage étendu, de
-// l'épaisseur, du sprite dilué et des débris, pas d'un rayon faux.
+// Paliers d'intensité du smear (jab, moyen, lourd, spécial, ultime) :
+// épaisseur, alpha et spark croissent, mais la PORTÉE vient toujours
+// de la boîte moteur du coup (f.attack.def.box) ou du swoosh de pose
+// pour les spéciaux sans boîte — jamais d'un balayage étendu ni d'une
+// image agrandie. Le bord externe dessiné est le bord de la hitbox.
 const SMEAR_TIERS = [
-  { len: 116, width: 17, spriteAlpha: 0.62, fillAlpha: 0.60, glyphs: 5, glyphSize: 6.5, spark: 24 },
-  { len: 175, width: 25, spriteAlpha: 0.58, fillAlpha: 0.56, glyphs: 7, glyphSize: 8.5, spark: 36 },
-  { len: 300, width: 40, spriteAlpha: 0.52, fillAlpha: 0.50, glyphs: 9, glyphSize: 11.5, spark: 54 },
-  { len: 430, width: 54, spriteAlpha: 0.48, fillAlpha: 0.45, glyphs: 11, glyphSize: 14.5, spark: 74 },
-  { len: 760, width: 76, spriteAlpha: 0.44, fillAlpha: 0.40, glyphs: 13, glyphSize: 18, spark: 112 },
+  { thick: 0.8, fillAlpha: 0.26, glyphs: 3, glyphSize: 5.5, spark: 16 },
+  { thick: 1.0, fillAlpha: 0.28, glyphs: 4, glyphSize: 6.5, spark: 20 },
+  { thick: 1.2, fillAlpha: 0.30, glyphs: 5, glyphSize: 8, spark: 26 },
+  { thick: 1.35, fillAlpha: 0.30, glyphs: 6, glyphSize: 9, spark: 32 },
+  { thick: 1.5, fillAlpha: 0.30, glyphs: 7, glyphSize: 11, spark: 40 },
 ];
 function attackTierOf(anim, state) {
   if (state === 'ult') return 4;
@@ -6702,6 +7873,47 @@ function attackTierOf(anim, state) {
   if (state === 'grab' || state === 'throw') return 1;
   const total = num(anim && anim.total, 0.3);
   return total <= 0.34 ? 0 : total <= 0.50 ? 1 : 2;
+}
+
+// Boîte de mêlée monde depuis la définition moteur (lecture seule) :
+// même géométrie que meleeBoxGeometry côté game.js. dirClass dit où
+// frappe le coup : forward / back / up / low / dive.
+function meleeBoxWorld(f) {
+  const at = f && f.attack;
+  const def = at && at.def;
+  if (!def) return null;
+  const facing = f.facing < 0 ? -1 : 1;
+  if (Array.isArray(def.box)) {
+    const [bx, by, bw, bh] = def.box;
+    const x = facing > 0 ? f.x + bx : f.x - bx - bw;
+    const y = f.y + by;
+    let dirClass = 'forward';
+    if (def.diveVel) dirClass = 'dive';
+    else if (by <= -120) dirClass = 'up';
+    else if (bx + bw <= 2) dirClass = 'back';
+    else if (by >= -52) dirClass = 'low';
+    return { x, y, w: bw, h: bh, dirClass, facing };
+  }
+  if (def.noHit) return null;
+  if (at.dashHit || def.kind === 'dash' || def.kind === 'doubleDash') {
+    return {
+      x: facing > 0 ? f.x - 6 : f.x - 54, y: f.y - 92, w: 60, h: 92,
+      dirClass: 'dash', facing,
+    };
+  }
+  return null;
+}
+
+// Point du bord dangereux et direction du coup, depuis la boîte.
+function strikeEdge(box) {
+  if (!box) return null;
+  const { x, y, w, h, dirClass, facing } = box;
+  if (dirClass === 'up') return { tip: [x + w / 2, y], angle: -Math.PI / 2 };
+  if (dirClass === 'dive') return { tip: [x + w / 2, y + h], angle: Math.PI / 2 };
+  if (dirClass === 'back') {
+    return { tip: [facing > 0 ? x : x + w, y + h / 2], angle: facing > 0 ? Math.PI : 0 };
+  }
+  return { tip: [facing > 0 ? x + w : x, y + h / 2], angle: facing > 0 ? 0 : Math.PI };
 }
 
 // Spark d'impact au point de contact, orienté dans le sens du coup
@@ -6744,262 +7956,562 @@ function drawContactSpark(ctx, cx, cy, angle, size, cols, alpha) {
   ctx.restore();
 }
 
-// Couche 1, anticipation : pendant le startup, glyphes élémentaires
-// qui convergent vers la main meneuse en se resserrant avec la
-// charge, chevrons orientés vers l'avant. Rien n'est ajouté au
-// startup moteur : c'est la lecture du wind-up existant.
-function drawAttackAnticipation(ctx, pose, toWorld, facing, cols, element, anim, tier, t) {
+// Anticipation dans le startup existant (aucune latence ajoutée) :
+// la matière de l'élément converge vers le membre meneur en se
+// resserrant, et un coin de direction dit où le coup va frapper.
+// Six écritures : éclats diagonaux (feu), rubans S (eau), blocs qui
+// montent du sol hanche basse (terre), chevrons rentrants (air),
+// zigzags en marches (foudre), lignes droites figées (glace).
+function drawAttackAnticipation(ctx, pose, toWorld, facing, cols, element, anim, tier, t, f) {
+  // Anticipation dans le startup existant, compacte : une marque de
+  // grammaire au membre meneur (<= 30 px) + deux traits courts vers la
+  // direction du coup. Rien ne converge depuis un grand rayon, rien
+  // ne masque la silhouette ; la pose porte l'anticipation.
   if (!anim || anim.phase !== 'startup') return;
   const lead = pose.leadLimb && pose[pose.leadLimb] ? pose[pose.leadLimb][2] : pose.armF[2];
   const c = toWorld(lead);
-  const k = clamp(num(anim.charge, 0.4), 0, 1);
-  const tierK = 1 + tier * 0.35;
-  const radius = (58 - 26 * k) * tierK;
+  const k = clamp(anim.progress / Math.max(0.01, anim.startFrac), 0, 1);
   const alpha = 0.25 + 0.55 * k;
-  ctx.save();
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * TAU + t * (2.2 + tier) * facing;
-    drawElementGlyph(ctx, element,
-      c[0] + Math.cos(a) * radius, c[1] + Math.sin(a) * radius * 0.82,
-      (5 + 5 * k) * tierK, a + Math.PI, cols, alpha * 0.8, i * 19);
-  }
-  // Chevrons de charge pointés dans le sens du coup, devant la main.
-  ctx.strokeStyle = rgba(cols.color, alpha);
-  ctx.lineWidth = 2.6 + tier * 0.7;
-  ctx.lineCap = 'round';
-  for (let i = 0; i < 2; i++) {
-    const bx = c[0] + facing * (20 + i * 16) * tierK * (1.25 - 0.45 * k);
-    const by = c[1];
-    const s = (9 + i * 3) * tierK;
-    ctx.beginPath();
-    ctx.moveTo(bx - facing * s * 0.7, by - s);
-    ctx.lineTo(bx + facing * s * 0.5, by);
-    ctx.lineTo(bx - facing * s * 0.7, by + s);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-// Smear d'attaque en cinq couches, derrière le corps : forme
-// principale (croissant + sprite postérisé), traînée (échos du
-// croissant en arrière du balayage), formes dures par élément
-// (facettes terre/glace, chevrons Bézier air, zigzag sec foudre,
-// sprites explosion/vague feu/eau agrandis), débris de dissipation
-// le long de l'arc. Le spark de contact est dessiné après le corps
-// (drawAttackSpark). Bord externe du croissant = rayon du coup.
-function drawAttackSmear(ctx, pose, toWorld, facing, cols, element, t, tier = 1) {
-  const sw = pose.swoosh;
-  if (!sw) return;
-  const swAlpha = clamp(num(sw.alpha, 0.8), 0, 1);
-  if (swAlpha <= 0.02) return;
-  const spec = SMEAR_TIERS[clamp(tier, 0, 4)];
-  const c = toWorld([sw.x, sw.y]);
-  const a0raw = facing > 0 ? sw.a0 : Math.PI - sw.a0;
-  const a1raw = facing > 0 ? sw.a1 : Math.PI - sw.a1;
-  const anti = (sw.a1 < sw.a0) !== (facing < 0);
-  const dir = anti ? -1 : 1;
-  let sweep = (a1raw - a0raw) * dir;
-  while (sweep < 0) sweep += TAU;
-  while (sweep > TAU) sweep -= TAU;
-  // Balayage étendu vers la longueur cible du palier : 65 % de
-  // l'extension en arrière (traînée), 35 % en avant (follow-through),
-  // plafond 3,4 rad pour ne pas enrouler le personnage.
-  const targetSweep = clamp(spec.len / Math.max(18, sw.r), sweep, 3.4);
-  const extra = Math.max(0, targetSweep - sweep);
-  const a0 = a0raw - dir * extra * 0.65;
-  const a1 = a1raw + dir * extra * 0.35;
-  sweep = targetSweep;
-  const midA = (a0 + a1) / 2;
-  const swFam = element === 'air' ? 'slash' : (DA1_FAMILY[element] || 'slash');
-  // Sprite postérisé deux tons cerclé noir, taille du palier
-  // (feu/eau : explosion/vague encore agrandies), alpha dilué
-  // décroissant avec la taille : pic bref, jamais un voile durable.
-  const spriteW = spec.len * (element === 'feu' || element === 'eau' ? 1.18 : 1);
-  drawSprite(ctx, swFam, 1,
-    c[0] + Math.cos(midA) * sw.r * 0.72, c[1] + Math.sin(midA) * sw.r * 0.72,
-    spriteW, { alpha: spec.spriteAlpha * swAlpha, rot: midA + (anti ? -0.5 : 0.5),
-      flip: facing < 0, tone: cols.color, tone2: cols.color2 });
-  const width = clamp(Math.max(num(sw.width, 9) * 1.7, spec.width), 10, 84);
-  const steps = 16;
-  const crescent = (wMul, rOff, angOff = 0) => {
-    ctx.beginPath();
-    for (let i = 0; i <= steps; i++) {
-      const frac = i / steps;
-      const a = a0 + angOff + dir * sweep * frac;
-      const rr = sw.r + rOff;
-      const px = c[0] + Math.cos(a) * rr, py = c[1] + Math.sin(a) * rr;
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  const box = f ? meleeBoxWorld(f) : null;
+  const edge = strikeEdge(box);
+  const dirAngle = edge ? edge.angle : (facing > 0 ? 0 : Math.PI);
+  // Cues d'anticipation propres à l'attaque (feu/eau) : la forme
+  // annonce le coup précis, pas un coin générique.
+  if (f && (element === 'feu' || element === 'eau')) {
+    const slot = anim.slot || '';
+    const fx0 = num(f.x, c[0]), fy0 = num(f.y, c[1] + 60);
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const A = 0.35 + 0.6 * k;
+    if (element === 'feu' && slot === 'jab') {
+      // 1 trait court (jab), 2 traits vrillés (cross), arc latéral
+      // ample (crochet) : le pas du combo se lit dès l'anticipation.
+      if (anim.combo === 2) {
+        grammarPath(ctx, 'feu',
+          [[c[0] - facing * 26, c[1] + 18], [c[0] - facing * 34, c[1] - 12],
+           [c[0] - facing * 8, c[1] - 30]], cols, A, 4.5, t, 21);
+      } else {
+        const n = anim.combo === 1 ? 2 : 1;
+        for (let i = 0; i < n; i++) {
+          grammarPath(ctx, 'feu',
+            [[c[0] + facing * 8, c[1] - 8 + i * 14],
+             [c[0] + facing * (24 + 14 * k), c[1] - 10 + i * 14]],
+            cols, A, 3.6, t, 21 + i);
+        }
+      }
+    } else if (element === 'feu' && slot === 'specialUp') {
+      // Braises qui convergent SOUS les pieds + chevrons bas :
+      // le souffle partira vers le bas, le corps montera.
+      for (let i = -2; i <= 2; i++) {
+        grammarMark(ctx, 'feu', fx0 + i * 15, fy0 + 4 - Math.abs(i) * 2,
+          Math.PI / 2, 6 + 7 * k, cols, A, t, 31 + i);
+      }
+    } else if (element === 'feu' && slot === 'specialDown') {
+      // X de garde devant le torse.
+      grammarPath(ctx, 'feu',
+        [[fx0 + facing * 16, fy0 - 82], [fx0 + facing * 34, fy0 - 52]],
+        cols, A, 4, t, 33);
+      grammarPath(ctx, 'feu',
+        [[fx0 + facing * 16, fy0 - 52], [fx0 + facing * 34, fy0 - 82]],
+        cols, A, 4, t, 34);
+    } else if (element === 'feu' && slot === 'ult') {
+      // Ailes repliées qui se chargent dans le dos.
+      for (const side of [-1, 1]) {
+        grammarPath(ctx, 'feu',
+          [[fx0 - facing * 10, fy0 - 66],
+           [fx0 - facing * (30 + 16 * k), fy0 - 66 + side * 22],
+           [fx0 - facing * (44 + 20 * k), fy0 - 60 + side * 30]],
+          cols, A, 4.5, t, 35 + side);
+      }
+    } else if (element === 'eau') {
+      const S = (pts, w = 4) => grammarPath(ctx, 'eau', pts, cols, A, w, t, 41);
+      if (slot === 'forward') { // fouet enroulé derrière la main
+        S([[c[0] - facing * 34, c[1] + 16], [c[0] - facing * 14, c[1] - 14],
+           [c[0] + facing * 4, c[1] + 8], [c[0] + facing * 16, c[1] - 8]]);
+      } else if (slot === 'up') { // petite boucle basse qui va monter
+        const pts = [];
+        for (let i = 0; i <= 8; i++) {
+          const a = (i / 8) * TAU;
+          pts.push([fx0 + Math.cos(a) * 20, fy0 - 96 + Math.sin(a) * 13]);
+        }
+        S(pts, 4.2);
+      } else if (slot === 'airUp') { // gouttes sous les mains écartées
+        for (const dx of [-30, -10, 12, 32]) {
+          grammarMark(ctx, 'eau', fx0 + dx, fy0 - 92 - Math.abs(dx) * 0.3,
+            -Math.PI / 2, 5 + 6 * k, cols, A, t, 43 + dx);
+        }
+      } else if (slot === 'down') { // S ras du sol vers la cheville
+        S([[fx0 + facing * 6, fy0 - 8], [fx0 + facing * 30, fy0 - 20],
+           [fx0 + facing * 52, fy0 - 6], [fx0 + facing * 70, fy0 - 16]]);
+      } else if (slot === 'specialDown') { // nappe S hauteur jambes
+        S([[fx0 - facing * 30, fy0 - 26], [fx0, fy0 - 40],
+           [fx0 + facing * 34, fy0 - 24], [fx0 + facing * 62, fy0 - 38]], 5);
+      } else if (slot === 'specialNeutral') { // boucle de lasso à la main
+        const pts = [];
+        for (let i = 0; i <= 8; i++) {
+          const a = (i / 8) * TAU;
+          pts.push([c[0] + Math.cos(a) * (13 + 5 * k), c[1] - 8 + Math.sin(a) * 10]);
+        }
+        S(pts, 4.2);
+      } else if (slot === 'specialCharged') { // spirale rentrante
+        suctionVectors(ctx, 'eau', fx0 + facing * 66, fy0 - 60,
+          34 + 18 * k, cols, A, t, true);
+      } else if (slot === 'specialForward') { // crête derrière les pieds
+        S([[fx0 - facing * 52, fy0 - 4], [fx0 - facing * 30, fy0 - 26],
+           [fx0 - facing * 8, fy0 - 6], [fx0 + facing * 14, fy0 - 20]], 5);
+      } else if (slot === 'specialUp') { // bulle qui gonfle sous les pieds
+        ctx.strokeStyle = rgba(cols.color, A);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(fx0, fy0 + 2, 20 + 22 * k, 9 + 8 * k, 0, 0, TAU);
+        ctx.stroke();
+      } else if (slot === 'jab') { // paume S courte, alternance
+        const side = anim.combo === 1 ? -1 : 1;
+        S([[c[0] - facing * 16, c[1] + 12 * side], [c[0] + facing * 6, c[1] - 10 * side],
+           [c[0] + facing * 26, c[1] + 6 * side]]);
+      } else if (slot === 'air') {
+        S([[c[0] - facing * 30, c[1] + 14], [c[0], c[1] - 14],
+           [c[0] + facing * 30, c[1] + 10]]);
+      } else if (slot === 'airBack') {
+        S([[c[0] + facing * 24, c[1] + 12], [c[0] - facing * 4, c[1] - 14],
+           [c[0] - facing * 32, c[1] + 8]]);
+      } else if (slot === 'airDown') {
+        grammarMark(ctx, 'eau', fx0, fy0 - 30, Math.PI / 2, 8 + 8 * k, cols, A, t, 47);
+      } else if (slot === 'ult') {
+        S([[fx0 - facing * 60, fy0 - 6], [fx0 - facing * 34, fy0 - 34],
+           [fx0 - facing * 6, fy0 - 8], [fx0 + facing * 24, fy0 - 28]], 5.5);
+      }
     }
-    for (let i = steps; i >= 0; i--) {
-      const frac = i / steps;
-      const a = a0 + angOff + dir * sweep * frac;
-      const thick = width * wMul * Math.pow(Math.sin(Math.PI * clamp(frac, 0.02, 0.98)), 0.65);
-      const rr = Math.max(4, sw.r + rOff - thick);
-      ctx.lineTo(c[0] + Math.cos(a) * rr, c[1] + Math.sin(a) * rr);
-    }
-    ctx.closePath();
-  };
-  // Couche traînée : échos en arrière du balayage, de plus en plus
-  // pâles et rentrés (le second seulement sur les gros paliers).
-  crescent(0.72, -width * 0.55, -dir * 0.38);
-  ctx.fillStyle = rgba(cols.color2, spec.fillAlpha * 0.38 * swAlpha);
-  ctx.fill();
-  if (tier >= 2) {
-    crescent(0.5, -width * 0.95, -dir * 0.72);
-    ctx.fillStyle = rgba(cols.color2, spec.fillAlpha * 0.22 * swAlpha);
-    ctx.fill();
+    ctx.restore();
+    return; // cue spécifique posé, pas de coin générique par-dessus
   }
-  // Forme principale : croissant fuselé, bord externe = rayon coup.
-  crescent(1, 0);
-  ctx.fillStyle = rgba(cols.color, spec.fillAlpha * swAlpha);
-  ctx.fill();
-  ctx.strokeStyle = rgba(INK, 0.88 * swAlpha);
-  ctx.lineWidth = 2.6;
-  ctx.stroke();
-  crescent(0.45, -width * 0.32);
-  ctx.fillStyle = rgba(CREAM, 0.88 * swAlpha);
-  ctx.fill();
-  // Formes dures par élément, orientées dans le sens du coup.
+  if (f && ['air', 'terre', 'foudre', 'glace'].includes(element)) {
+    const slot = anim.slot || '';
+    const fx0 = num(f.x, c[0]), fy0 = num(f.y, c[1] + 60);
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const A = 0.4 + 0.6 * k;
+    const G = (pts, w = 4.2) => grammarPath(ctx, element, pts, cols, A, w, t, 91);
+    if (element === 'terre' && slot === 'specialNeutral') {
+      const gx = fx0 + facing * (30 + 8 * k);
+      ctx.fillStyle = rgba(cols.color, 0.92);
+      ctx.strokeStyle = rgba(INK, 0.9); ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(gx, fy0 - 104); ctx.lineTo(gx + facing * 18, fy0 - 88);
+      ctx.lineTo(gx + facing * 15, fy0 - 18); ctx.lineTo(gx, fy0 - 4);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = rgba(CREAM, 0.92); ctx.lineWidth = 2;
+      line(ctx, gx + facing * 3, fy0 - 100, gx + facing * 16, fy0 - 86);
+    } else if (element === 'terre' && slot === 'specialDown') {
+      for (const dx of [58, 82, 108]) grammarMark(ctx, 'terre', fx0 + facing * dx, fy0 - 6 - k * 10, -Math.PI / 2, 9 + 8 * k, cols, A, t, 93 + dx);
+      G([[fx0 + facing * 48, fy0 - 2], [fx0 + facing * 82, fy0 - 8], [fx0 + facing * 118, fy0 - 2]], 4);
+    } else if (element === 'terre' && slot === 'specialCharged') {
+      for (let i = 0; i < 3; i++) grammarMark(ctx, 'terre', fx0 + facing * (42 + i * 44), fy0 - 8 - k * (10 + i * 7), -Math.PI / 2, 11 + i * 3, cols, A, t, 95 + i);
+    } else if (element === 'air' && slot === 'specialNeutral') {
+      for (const dx of [28, 52, 76]) grammarMark(ctx, 'air', fx0 + facing * dx, fy0 - 54, facing > 0 ? 0 : Math.PI, 12 + 6 * k, cols, A, t, 97 + dx);
+    } else if (element === 'air' && slot === 'specialForward') {
+      G([[fx0 - facing * 44, fy0 - 10], [fx0, fy0 - 26], [fx0 + facing * 58, fy0 - 44]], 5);
+    } else if (element === 'air' && slot === 'specialDown') {
+      G([[fx0 + facing * 24, fy0 - 42], [fx0 - facing * 18, fy0 - 68], [fx0 - facing * 58, fy0 - 92]], 5);
+      grammarMark(ctx, 'air', fx0 - facing * 44, fy0 - 86, Math.atan2(-0.6, -facing), 14, cols, A, t, 99);
+    } else if (element === 'air' && slot === 'specialCharged') {
+      suctionVectors(ctx, 'air', fx0 + facing * 98, fy0 - 76, 42 + 20 * k, cols, A, t, true);
+    } else if (element === 'foudre' && slot === 'specialNeutral') {
+      G([[c[0], c[1]], [c[0] + facing * (90 + 160 * k), c[1]]], 4.5);
+      grammarMark(ctx, 'foudre', c[0] + facing * (104 + 160 * k), c[1], facing > 0 ? 0 : Math.PI, 15, cols, A, t, 101);
+    } else if (element === 'foudre' && slot === 'specialForward') {
+      G([[fx0 + facing * 18, fy0 - 62], [fx0 + facing * 82, fy0 - 62]], 4.5);
+      G([[fx0 + facing * 108, fy0 - 42], [fx0 + facing * 172, fy0 - 42]], 4.5);
+      grammarMark(ctx, 'foudre', fx0 + facing * 95, fy0 - 52, facing > 0 ? 0 : Math.PI, 13, cols, A, t, 103);
+    } else if (element === 'foudre' && slot === 'specialUp') {
+      G([[fx0, fy0 - 52], [fx0 + facing * 62, fy0 - 112], [fx0 + facing * 128, fy0 - 104]], 4.5);
+    } else if (element === 'foudre' && slot === 'specialDown') {
+      grammarMark(ctx, 'foudre', fx0 + facing * 40, fy0 - 38, -Math.PI / 2, 18 + 8 * k, cols, A, t, 105);
+      G([[fx0 + facing * 14, fy0 - 4], [fx0 + facing * 40, fy0 - 10], [fx0 + facing * 66, fy0 - 4]], 4);
+    } else if (element === 'glace' && slot === 'specialCharged') {
+      const gx = c[0] + facing * 26, gw = 44, gh = 58;
+      ctx.strokeStyle = rgba(cols.color, A); ctx.lineWidth = 3.4;
+      for (const fx of [-0.5, -0.17, 0.17, 0.5]) line(ctx, gx + fx * gw, c[1] - gh / 2, gx + fx * gw, c[1] + gh / 2);
+      line(ctx, gx - gw / 2, c[1] - gh / 2, gx + gw / 2, c[1] - gh / 2);
+      line(ctx, gx - gw / 2, c[1] + gh / 2, gx + gw / 2, c[1] + gh / 2);
+    } else if (element === 'glace' && slot === 'specialDown') {
+      ctx.fillStyle = rgba(cols.color, 0.30 * A);
+      ctx.strokeStyle = rgba(INK, 0.9 * A); ctx.lineWidth = 2.6;
+      const px = fx0 + facing * 40 - 185;
+      ctx.fillRect(px, fy0 - 7, 370, 9); ctx.strokeRect(px, fy0 - 7, 370, 9);
+    } else if (element === 'glace' && slot === 'specialNeutral') {
+      G([[c[0], c[1]], [c[0] + facing * (70 + 90 * k), c[1]]], 3.6);
+    } else if (element === 'glace' && slot === 'specialForward') {
+      ctx.fillStyle = rgba(cols.color, 0.34 * A);
+      ctx.strokeStyle = rgba(INK, 0.85 * A); ctx.lineWidth = 2.4;
+      ctx.fillRect(fx0 - 70, fy0 - 6, 140, 8); ctx.strokeRect(fx0 - 70, fy0 - 6, 140, 8);
+    } else {
+      grammarMark(ctx, element, c[0], c[1], dirAngle, 8 + 8 * k, cols, A, t, 107);
+    }
+    ctx.restore();
+    return;
+  }
+  const ux = Math.cos(dirAngle), uy = Math.sin(dirAngle);
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  if (element === 'terre' || element === 'glace') {
-    // Facettes : rayons droits du bord interne au bord externe,
-    // polygones d'éclats le long de l'arc, cerclés d'encre.
-    ctx.strokeStyle = rgba(INK, 0.65 * swAlpha);
-    ctx.lineWidth = 2;
-    for (let i = 1; i < 6; i++) {
-      const a = a0 + dir * sweep * (i / 6);
-      line(ctx,
-        c[0] + Math.cos(a) * Math.max(6, sw.r - width * 0.85),
-        c[1] + Math.sin(a) * Math.max(6, sw.r - width * 0.85),
-        c[0] + Math.cos(a) * sw.r, c[1] + Math.sin(a) * sw.r);
+  // Deux traits de direction courts, ouverts vers la cible.
+  const reach = 20 + 16 * k;
+  for (const side of [-1, 1]) {
+    const a = dirAngle + side * (0.38 - 0.16 * k);
+    grammarPath(ctx, element,
+      [[c[0] + ux * 6, c[1] + uy * 6],
+       [c[0] + Math.cos(a) * reach, c[1] + Math.sin(a) * reach]],
+      cols, alpha * 0.8, 2.8, t, side > 0 ? 2 : 5);
+  }
+  // Terre : deux blocs ancrés au sol sous l'appui, pas une gerbe.
+  if (element === 'terre' && f) {
+    const groundY = num(f.y, c[1] + 50);
+    for (const dx of [-16, 16]) {
+      grammarMark(ctx, element, c[0] + dx, groundY - 5 - k * 5,
+        -Math.PI / 2, 7 + k * 4, cols, alpha * 0.8, t, dx);
     }
-    for (let i = 0; i < 5; i++) {
-      const frac = 0.15 + (i / 4) * 0.7;
-      const a = a0 + dir * sweep * frac;
-      const rr = sw.r - width * 0.3;
-      const gx = c[0] + Math.cos(a) * rr, gy = c[1] + Math.sin(a) * rr;
-      const s = spec.glyphSize * (0.8 + hash(i * 131) * 0.7);
-      const ta = a + dir * Math.PI / 2;
-      ctx.fillStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.85 * swAlpha);
+  }
+  // Marque au membre meneur, orientée dans le sens du coup.
+  grammarMark(ctx, element, c[0] + ux * 8, c[1] + uy * 8, dirAngle,
+    6 + 8 * k, cols, alpha, t, 13);
+  ctx.restore();
+}
+
+// Estoc/ligne : coups dont la forme est une ligne (pointe, lance,
+// fouet, rafale, frappe d'arc) plutôt qu'un arc.
+const ESTOC_KINDS = new Set([
+  'pointecristal', 'lancedclair', 'fouet', 'rafaleconcentree',
+  'frappedarc', 'lame', 'eclatfrontal', 'piquepointe',
+  'piqurestatique', 'ruban', 'fouetteglisse', 'verrouillage', 'lasso',
+]);
+
+// Smear d'attaque procédural, derrière le corps. Archétype selon la
+// boîte moteur : arc mêlée (croissant dont le bord externe touche le
+// bord de la boîte), estoc/ligne (trait effilé main -> bord avant),
+// zone/sol (bande au ras du sol dans la boîte), dash voyageur
+// (bouclier de grammaire au bord avant de la boîte de dash),
+// plongeon (marque sous les pieds + traînée). Spéciaux sans boîte :
+// croissant de pose en grammaire, rayon authored, sans extension.
+function drawAttackSmear(ctx, pose, toWorld, facing, cols, element, t, tier = 1, f = null, anim = null) {
+  if (anim?.slot === 'grab') return; // saisie : pas d'arc de frappe
+  const sw = pose.swoosh;
+  const spec = SMEAR_TIERS[clamp(tier, 0, 4)];
+  const box = f ? meleeBoxWorld(f) : null;
+  const phase = anim ? anim.phase : 'active';
+  const swAlpha = sw ? clamp(num(sw.alpha, 0.8), 0, 1)
+    : (phase === 'active' && anim?.slot !== 'grab' ? 1 : 0);
+  if (swAlpha <= 0.02) return;
+  const lead = pose.leadLimb && pose[pose.leadLimb] ? pose[pose.leadLimb][2] : pose.armF[2];
+  const hand = toWorld(lead);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (box && box.dirClass === 'dash') {
+    // Dash voyageur : front de grammaire au bord avant exact de la
+    // boîte de dash (60x92), corps + traînée d'historique derrière.
+    const edge = strikeEdge(box);
+    grammarMark(ctx, element, edge.tip[0] - facing * 16, box.y + box.h / 2,
+      edge.angle, 24 * spec.thick, cols, 0.9 * swAlpha, t, 17);
+    if (element !== 'feu' && element !== 'eau') {
       ctx.strokeStyle = rgba(INK, 0.8 * swAlpha);
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(gx + Math.cos(ta) * s * 1.5, gy + Math.sin(ta) * s * 1.5);
-      ctx.lineTo(gx + Math.cos(a) * s * 0.7, gy + Math.sin(a) * s * 0.7);
-      ctx.lineTo(gx - Math.cos(ta) * s * 1.1, gy - Math.sin(ta) * s * 1.1);
-      ctx.lineTo(gx - Math.cos(a) * s * 0.6, gy - Math.sin(a) * s * 0.6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      ctx.lineWidth = 2.6;
+      line(ctx, edge.tip[0], box.y + 6, edge.tip[0], box.y + box.h - 6);
     }
-    if (element === 'terre') {
-      // Ondes de sol le long du balayage : anneaux elliptiques de
-      // poussière (alternance trait plein / nappe diluée) que la
-      // glace n'a pas — terre = facettes + ellipses, glace =
-      // facettes seules, foudre = zigzags secs.
-      for (let i = 0; i < 4; i++) {
-        const frac = 0.18 + (i / 3) * 0.64;
-        const a = a0 + dir * sweep * frac;
-        const rr = sw.r - width * 0.55;
-        const gx = c[0] + Math.cos(a) * rr, gy = c[1] + Math.sin(a) * rr;
-        const s = spec.glyphSize * (1.6 + frac * 1.1);
-        ctx.beginPath();
-        ctx.ellipse(gx, gy, s, s * 0.34, a + dir * Math.PI / 2, 0, TAU);
-        if (i % 2) {
-          ctx.fillStyle = rgba(cols.color2, 0.34 * swAlpha);
-          ctx.fill();
-        } else {
-          ctx.strokeStyle = rgba(cols.color, 0.62 * swAlpha);
-          ctx.lineWidth = 2.2;
-          ctx.stroke();
-        }
+    grammarPath(ctx, element,
+      [[box.x + box.w / 2 - facing * 30, box.y + 14],
+       [edge.tip[0] - facing * 22, box.y + box.h / 2],
+       [box.x + box.w / 2 - facing * 30, box.y + box.h - 14]],
+      cols, 0.7 * swAlpha, 4.5, t, 19);
+    ctx.restore();
+    return;
+  }
+
+  if (box && box.dirClass === 'dive' && element === 'eau') {
+    const edge = strikeEdge(box);
+    for (const side of [-1, 1]) {
+      grammarPath(ctx, 'eau',
+        [[edge.tip[0], edge.tip[1] - 6],
+         [edge.tip[0] + side * 30, edge.tip[1] - 30],
+         [edge.tip[0] + side * 58, edge.tip[1] - 12],
+         [edge.tip[0] + side * 76, edge.tip[1] - 34]],
+        cols, 0.95 * swAlpha, 6, t, 23 + side);
+    }
+    grammarMark(ctx, 'eau', edge.tip[0], edge.tip[1] - 22,
+      Math.PI / 2, 17, cols, 0.95 * swAlpha, t, 25);
+    ctx.restore();
+    return;
+  }
+  if (box && box.dirClass === 'dive') {
+    // Plongeon : pointe de grammaire sous les pieds, bord bas exact,
+    // éclats latéraux à l'impact (eau/terre/air) ou ligne derrière.
+    const edge = strikeEdge(box);
+    grammarMark(ctx, element, edge.tip[0], edge.tip[1] - box.h * 0.32,
+      Math.PI / 2, clamp(box.w * 0.52, 16, 34), cols, 0.95 * swAlpha, t, 23);
+    if (element !== 'feu' && element !== 'eau') {
+      ctx.strokeStyle = rgba(INK, 0.85 * swAlpha);
+      ctx.lineWidth = 2.6;
+      line(ctx, box.x, box.y + box.h, box.x + box.w, box.y + box.h);
+    }
+    grammarPath(ctx, element,
+      [[box.x - 8, box.y + box.h], [edge.tip[0], box.y + box.h - 8],
+       [box.x + box.w + 8, box.y + box.h]],
+      cols, 0.75 * swAlpha, 4, t, 29);
+    ctx.restore();
+    return;
+  }
+
+  if (box && box.dirClass === 'low') {
+    // Zone/sol : bande dans la boîte, au ras du sol, jamais à hauteur
+    // torse. Bord avant et bord bas = boîte exacte.
+    const edge = strikeEdge(box);
+    const yMid = box.y + box.h * 0.55;
+    const x0 = facing > 0 ? box.x : box.x + box.w;
+    const pts = [];
+    for (let i = 0; i <= 10; i++) {
+      const frac = i / 10;
+      pts.push([x0 + (edge.tip[0] - x0) * frac,
+        yMid - (element === 'eau'
+          ? Math.sin(frac * Math.PI * 2) * box.h * 0.34
+          : Math.sin(frac * Math.PI) * box.h * 0.22)]);
+    }
+    if (element === 'eau') {
+      const tip = pts[pts.length - 1];
+      pts.push([tip[0] + facing * 10, tip[1] - 12]);
+      pts.push([tip[0] - facing * 2, tip[1] - 20]);
+    }
+    ribbonBand(ctx, pts, box.h * 0.85, box.h * 0.3,
+      rgba(cols.color, spec.fillAlpha * swAlpha));
+    grammarPath(ctx, element, pts, cols, 0.95 * swAlpha, 4.2, t, 31);
+    grammarMark(ctx, element, edge.tip[0] - facing * 12, yMid - 4,
+      edge.angle, clamp(box.h * 0.62, 12, 24), cols, 0.95 * swAlpha, t, 37);
+    if (element !== 'feu' && element !== 'eau') {
+      ctx.strokeStyle = rgba(INK, 0.85 * swAlpha);
+      ctx.lineWidth = 2.6;
+      line(ctx, edge.tip[0], box.y, edge.tip[0], box.y + box.h);
+      line(ctx, box.x, box.y + box.h, box.x + box.w, box.y + box.h);
+    }
+    ctx.restore();
+    return;
+  }
+
+  const kind = anim ? anim.kind : '';
+  // Eau haut au sol : boucle S FERMÉE au-dessus de la tête qui
+  // soulève (≠ éventail). Eau aérienne haut : 5 jets S séparés en
+  // éventail, dégroupés, pointes écartées.
+  if (element === 'eau' && (kind === 'boucle' || kind === 'eventail')) {
+    const cx = f ? num(f.x, hand[0]) : hand[0];
+    const cy = (f ? num(f.y, hand[1] + 80) : hand[1] + 80) - 118;
+    if (kind === 'boucle') {
+      const pts = [];
+      for (let i = 0; i <= 14; i++) {
+        const a = -Math.PI * 0.35 + (i / 14) * Math.PI * 1.72;
+        pts.push([cx + Math.cos(a) * 36, cy + Math.sin(a) * 29 - (i / 14) * 8]);
+      }
+      ribbonBand(ctx, pts, 13, 13, rgba(cols.color, spec.fillAlpha * swAlpha));
+      grammarPath(ctx, 'eau', pts, cols, 0.95 * swAlpha, 5, t, 97);
+      grammarMark(ctx, 'eau', cx, cy - 36, -Math.PI / 2, 15, cols, 0.95 * swAlpha, t, 98);
+    } else {
+      for (let i = 0; i < 5; i++) {
+        const a = -Math.PI / 2 + (i - 2) * 0.42 * facing;
+        const len = 74 - Math.abs(i - 2) * 9;
+        const bx = cx + (i - 2) * 13 * facing, by = cy + 26;
+        const mx = bx + Math.cos(a) * len * 0.5 - Math.sin(a) * 12;
+        const my = by + Math.sin(a) * len * 0.5 + Math.cos(a) * 12;
+        const tx = bx + Math.cos(a) * len, ty = by + Math.sin(a) * len;
+        grammarPath(ctx, 'eau', [[bx, by], [mx, my], [tx, ty]],
+          cols, 0.95 * swAlpha, 5.5, t, 99 + i);
+        grammarMark(ctx, 'eau', tx, ty, a, 11, cols, 0.9 * swAlpha, t, 104 + i);
       }
     }
-  } else if (element === 'air') {
-    // Chevrons Bézier : arcs de pression emboîtés qui pointent dans
-    // le sens du balayage, bord externe sur le rayon du coup.
-    for (let i = 0; i < 4; i++) {
-      const frac = 0.2 + (i / 3) * 0.62;
-      const a = a0 + dir * sweep * frac;
-      const rr = sw.r - width * (0.18 + i * 0.16);
-      const gx = c[0] + Math.cos(a) * rr, gy = c[1] + Math.sin(a) * rr;
-      const ta = a + dir * Math.PI / 2;
-      const s = spec.glyphSize * (1.5 - i * 0.22);
-      ctx.strokeStyle = rgba(i % 2 ? cols.color : cols.color2, 0.9 * swAlpha);
-      ctx.lineWidth = 3.4 - i * 0.5;
-      ctx.beginPath();
-      ctx.moveTo(gx - Math.cos(ta) * s + Math.cos(a) * s * 0.8,
-        gy - Math.sin(ta) * s + Math.sin(a) * s * 0.8);
-      ctx.quadraticCurveTo(gx + Math.cos(ta) * s * 0.35, gy + Math.sin(ta) * s * 0.35,
-        gx - Math.cos(ta) * s - Math.cos(a) * s * 0.8,
-        gy - Math.sin(ta) * s - Math.sin(a) * s * 0.8);
-      ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (box && (ESTOC_KINDS.has(kind) || (box.dirClass === 'forward' && box.w / box.h >= 2.2))) {
+    // Estoc/ligne : trait effilé de la main au bord avant exact,
+    // écrit en grammaire (S du fouet, zigzag de la lance, chevrons
+    // de la rafale, facettes droites de la pointe).
+    const edge = strikeEdge(box);
+    const pts = [];
+    for (let i = 0; i <= 10; i++) {
+      const frac = i / 10;
+      pts.push([hand[0] + (edge.tip[0] - hand[0]) * frac,
+        hand[1] + (edge.tip[1] - hand[1]) * frac
+          + (element === 'eau'
+            ? Math.sin(frac * Math.PI * 2 - 0.6) * box.h * 0.62 * (1 - frac * 0.35)
+              - Math.sin(frac * Math.PI) * 14
+            : 0)]);
     }
-  } else if (element === 'foudre') {
-    // Zigzag sec le long de l'arc : treize segments droits par
-    // trait, cerclés noir, régénérés par pas discret, pointe au
-    // contact. Aucune ellipse, aucun remplissage : lineTo pur.
-    const stepT = Math.floor(t * 24);
-    for (const [wdt, style, rrOff] of [
-      [5.5, rgba(INK, 0.85 * swAlpha), -width * 0.42],
-      [3, rgba(cols.color2, 0.95 * swAlpha), -width * 0.42],
-      [2, rgba(cols.color, 0.8 * swAlpha), -width * 0.78],
-    ]) {
-      ctx.strokeStyle = style;
-      ctx.lineWidth = wdt;
-      ctx.beginPath();
-      const n = 13;
-      for (let i = 0; i <= n; i++) {
-        const frac = i / n;
-        const a = a0 + dir * sweep * frac;
-        const jitter = (i === 0 || i === n) ? 0
-          : (hash(stepT * 37 + i * 11) - 0.5) * width * 0.55;
-        const rr = sw.r + rrOff + jitter;
-        const px = c[0] + Math.cos(a) * rr, py = c[1] + Math.sin(a) * rr;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
+    if (element === 'eau') {
+      // Pointe recourbée en crochet vers l'arrière : elle accroche
+      // et TIRE, elle ne perce pas.
+      const tip = pts[pts.length - 1];
+      pts.push([tip[0] + facing * 12, tip[1] + 12]);
+      pts.push([tip[0] + facing * 2, tip[1] + 24]);
+      pts.push([tip[0] - facing * 12, tip[1] + 20]);
+    }
+    ribbonBand(ctx, pts, clamp(box.h * 0.8, 12, 34), 5,
+      rgba(cols.color, spec.fillAlpha * swAlpha));
+    grammarPath(ctx, element, pts, cols, 0.95 * swAlpha,
+      element === 'eau' ? 6.4 : element === 'foudre' ? 6.2
+        : element === 'glace' ? 5.4 : 4.4, t, 41);
+    grammarMark(ctx, element, edge.tip[0] - facing * 10, edge.tip[1],
+      edge.angle, clamp(box.h * 0.66, 13, 26), cols, 0.95 * swAlpha, t, 43);
+    if (element !== 'feu' && element !== 'eau') {
+      ctx.strokeStyle = rgba(INK, 0.85 * swAlpha);
+      ctx.lineWidth = 2.6;
+      line(ctx, edge.tip[0], box.y, edge.tip[0], box.y + box.h);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Arc mêlée (ou croissant de pose pour spéciaux/ultimes sans boîte).
+  let c, rOut, a0, a1, dir;
+  if (sw) {
+    c = toWorld([sw.x, sw.y]);
+    const a0raw = facing > 0 ? sw.a0 : Math.PI - sw.a0;
+    const a1raw = facing > 0 ? sw.a1 : Math.PI - sw.a1;
+    const anti = (sw.a1 < sw.a0) !== (facing < 0);
+    dir = anti ? -1 : 1;
+    let sweep = (a1raw - a0raw) * dir;
+    while (sweep < 0) sweep += TAU;
+    while (sweep > TAU) sweep -= TAU;
+    a0 = a0raw;
+    a1 = a0raw + dir * sweep;
+    rOut = sw.r;
+    if (box) {
+      // Bord externe calé sur le bord dangereux de la boîte.
+      const edge = strikeEdge(box);
+      rOut = clamp(Math.hypot(edge.tip[0] - c[0], edge.tip[1] - c[1]), 24, 190);
+    }
+  } else if (box) {
+    const edge = strikeEdge(box);
+    c = [f.x, f.y - 58];
+    rOut = clamp(Math.hypot(edge.tip[0] - c[0], edge.tip[1] - c[1]), 24, 190);
+    dir = facing > 0 ? 1 : -1;
+    a0 = edge.angle - dir * 0.75;
+    a1 = edge.angle + dir * 0.75;
+  } else {
+    ctx.restore();
+    return;
+  }
+  const cross = box ? (box.dirClass === 'up' ? box.w : box.h) : num(sw.width, 10) * 3;
+  const width = element === 'air'
+    ? Math.min(16, clamp(cross * 0.52 * spec.thick, 10, 34) * 0.45)
+    : clamp(cross * 0.52 * spec.thick, 10, 34);
+  const steps = 14;
+  const arcPts = [];
+  for (let i = 0; i <= steps; i++) {
+    const frac = i / steps;
+    const a = a0 + (a1 - a0) * frac;
+    arcPts.push([c[0] + Math.cos(a) * (rOut - width * 0.42),
+      c[1] + Math.sin(a) * (rOut - width * 0.42)]);
+  }
+  // Croissant fuselé : bord externe = portée, pointes effilées.
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const frac = i / steps;
+    const a = a0 + (a1 - a0) * frac;
+    const px = c[0] + Math.cos(a) * rOut, py = c[1] + Math.sin(a) * rOut;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  for (let i = steps; i >= 0; i--) {
+    const frac = i / steps;
+    const a = a0 + (a1 - a0) * frac;
+    const thick = width * Math.pow(Math.sin(Math.PI * clamp(frac, 0.02, 0.98)), 0.65);
+    const rr = Math.max(4, rOut - thick);
+    ctx.lineTo(c[0] + Math.cos(a) * rr, c[1] + Math.sin(a) * rr);
+  }
+  ctx.closePath();
+  ctx.fillStyle = rgba(cols.color,
+    spec.fillAlpha * swAlpha * (element === 'air' ? 0.45 : 1));
+  ctx.fill();
+  if (element !== 'eau') {
+    ctx.strokeStyle = rgba(INK, (element === 'air' ? 0.35 : 0.88) * swAlpha);
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  }
+  // Filet crème intérieur, décalé vers la traîne.
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const frac = i / steps;
+    const a = a0 + (a1 - a0) * frac;
+    const rr = rOut - width * 0.34;
+    const px = c[0] + Math.cos(a) * rr, py = c[1] + Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  if (element !== 'eau') {
+    ctx.strokeStyle = rgba(CREAM, 0.75 * swAlpha);
+    ctx.lineWidth = Math.max(2, width * 0.16);
+    ctx.stroke();
+  }
+  // Écriture de grammaire le long de l'arc : c'est elle qui distingue
+  // les six éléments au même input, en silhouette et en gris.
+  grammarPath(ctx, element, arcPts, cols, 0.95 * swAlpha,
+    clamp(width * 0.22, 3, 7), t, 47);
+  for (let i = 0; i < spec.glyphs; i++) {
+    const frac = 0.1 + (i / Math.max(1, spec.glyphs - 1)) * 0.82;
+    const a = a0 + (a1 - a0) * frac;
+    const rr = rOut - width * 0.45;
+    drawElementGlyph(ctx, element,
+      c[0] + Math.cos(a) * rr, c[1] + Math.sin(a) * rr,
+      spec.glyphSize * (0.6 + frac * 0.7), a + dir * Math.PI / 2,
+      cols, (0.4 + 0.55 * frac) * swAlpha, i * 13);
+  }
+  // Bord dangereux exact : segment du bord de boîte frappé.
+  if (box) {
+    const edge = strikeEdge(box);
+    if (element !== 'feu' && element !== 'eau') {
+      ctx.strokeStyle = rgba(INK, 0.9 * swAlpha);
+      ctx.lineWidth = 3;
+      if (box.dirClass === 'up') line(ctx, box.x, box.y, box.x + box.w, box.y);
+      else line(ctx, edge.tip[0], box.y, edge.tip[0], box.y + box.h);
+    }
+    // Finale d'enchaînement / multi-hit : burst de grammaire à la pointe.
+    if (kind.includes('final') || (f.attack?.def?.hits ?? 0) > 1) {
+      grammarMark(ctx, element, edge.tip[0], edge.tip[1], edge.angle,
+        clamp(cross * 0.5, 14, 30), cols, 0.95 * swAlpha, t, 53);
     }
   }
   ctx.restore();
-  // Dissipation : débris glyphes le long de l'arc, plus gros et
-  // plus denses vers le contact, éteints vers la traînée.
-  for (let i = 0; i < spec.glyphs; i++) {
-    const frac = 0.06 + (i / Math.max(1, spec.glyphs - 1)) * 0.88;
-    const a = a0 + dir * sweep * frac;
-    const rr = sw.r - width * (0.25 + hash(i * 179) * 0.45);
-    drawElementGlyph(ctx, element,
-      c[0] + Math.cos(a) * rr, c[1] + Math.sin(a) * rr,
-      spec.glyphSize * (0.55 + frac * 0.8) + hash(i * 181 + Math.floor(t * 12)) * 3,
-      a + dir * Math.PI / 2, cols, (0.35 + 0.6 * frac) * swAlpha, i * 13);
-  }
 }
 
-// Spark de contact dessiné après le corps, à l'extrémité avant du
-// balayage (point de contact), orienté tangentiellement dans le
-// sens du coup. Même géométrie étendue que drawAttackSmear.
-function drawAttackSpark(ctx, pose, toWorld, facing, cols, tier = 1) {
+// Spark + marque de grammaire à la pointe du coup, après le corps :
+// le contact se lit au bord exact de la boîte, orienté par le coup.
+function drawAttackSpark(ctx, pose, toWorld, facing, cols, tier = 1, f = null, anim = null, element = null, t = 0) {
+  if (anim?.slot === 'grab') return;
   const sw = pose.swoosh;
-  if (!sw) return;
-  const swAlpha = clamp(num(sw.alpha, 0.8), 0, 1);
+  const box = f ? meleeBoxWorld(f) : null;
+  const phase = anim ? anim.phase : 'active';
+  const swAlpha = sw ? clamp(num(sw.alpha, 0.8), 0, 1)
+    : (phase === 'active' && anim?.slot !== 'grab' ? 1 : 0);
   if (swAlpha <= 0.05) return;
   const spec = SMEAR_TIERS[clamp(tier, 0, 4)];
+  if (box) {
+    const edge = strikeEdge(box);
+    if (element) {
+      grammarMark(ctx, element, edge.tip[0], edge.tip[1], edge.angle,
+        clamp(spec.spark * 0.55, 10, 24), cols, 0.9 * swAlpha, t, 59);
+    }
+    drawContactSpark(ctx, edge.tip[0], edge.tip[1], edge.angle,
+      spec.spark * (element === 'eau' ? 0.38 : 0.6), cols, swAlpha);
+    return;
+  }
+  if (!sw) return;
   const c = toWorld([sw.x, sw.y]);
-  const a0raw = facing > 0 ? sw.a0 : Math.PI - sw.a0;
   const a1raw = facing > 0 ? sw.a1 : Math.PI - sw.a1;
+  const tipX = c[0] + Math.cos(a1raw) * sw.r;
+  const tipY = c[1] + Math.sin(a1raw) * sw.r;
   const anti = (sw.a1 < sw.a0) !== (facing < 0);
   const dir = anti ? -1 : 1;
-  let sweep = (a1raw - a0raw) * dir;
-  while (sweep < 0) sweep += TAU;
-  while (sweep > TAU) sweep -= TAU;
-  const extra = Math.max(0, clamp(spec.len / Math.max(18, sw.r), sweep, 3.4) - sweep);
-  const aEnd = a1raw + dir * extra * 0.35;
-  const tipX = c[0] + Math.cos(aEnd) * sw.r;
-  const tipY = c[1] + Math.sin(aEnd) * sw.r;
-  drawContactSpark(ctx, tipX, tipY, aEnd + dir * Math.PI / 2,
-    spec.spark, cols, swAlpha);
+  if (element) {
+    grammarMark(ctx, element, tipX, tipY, a1raw + dir * Math.PI / 2,
+      clamp(spec.spark * 0.55, 10, 24), cols, 0.9 * swAlpha, t, 61);
+  }
+  drawContactSpark(ctx, tipX, tipY, a1raw + dir * Math.PI / 2,
+    spec.spark * 0.6, cols, swAlpha);
 }
 
 export function drawStickman(ctx, f, time = 0) {
@@ -7018,22 +8530,27 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.lineCap = 'round';
     const gx = f.grapple.x, gy = f.grapple.y;
     const hx = x + facing * 18, hy = y - 82;
-    const mx = (hx + gx) / 2 + Math.sin(t * 7) * 7;
-    const my = (hy + gy) / 2 + Math.cos(t * 6) * 5;
-    // Corde pleine = active (jamais pointillée), pinceau indigo effilé.
-    ctx.strokeStyle = rgba(cols.color, 0.92);
-    ctx.lineWidth = 4.2;
+    // Corde en S double (fouet fluide, jamais un segment rigide) :
+    // deux ventres opposés, lag distal vers l'ancre.
+    const dxg = gx - hx, dyg = gy - hy;
+    const lg = Math.hypot(dxg, dyg) || 1;
+    const nx = -dyg / lg, ny = dxg / lg;
+    const amp = clamp(lg * 0.16, 12, 34);
+    const ropePts = [];
+    for (let i = 0; i <= 12; i++) {
+      const fr = i / 12;
+      const off = Math.sin(fr * Math.PI * 2 + t * 6) * amp * Math.sin(fr * Math.PI);
+      ropePts.push([hx + dxg * fr + nx * off, hy + dyg * fr + ny * off]);
+    }
+    grammarPath(ctx, 'eau', ropePts, cols, 0.95, 5, t, 5);
+    // Boucle qui serre à l'ancre / sur la cible capturée.
+    ctx.strokeStyle = rgba(cols.color, 0.9);
+    ctx.lineWidth = 3.4;
     ctx.beginPath();
-    ctx.moveTo(hx, hy);
-    ctx.quadraticCurveTo(mx, my, gx, gy);
+    ctx.ellipse(gx, gy, 17, 22, 0.3, 0, TAU);
     ctx.stroke();
-    ctx.strokeStyle = rgba(cols.color2, 0.85);
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(hx, hy);
-    ctx.quadraticCurveTo(mx, my - 3, gx, gy);
-    ctx.stroke();
-    drawSprite(ctx, 'vague', 0, gx, gy, 54, { alpha: 0.55, flip: gx < hx, tone: cols.color, tone2: cols.color2 });
+    grammarMark(ctx, 'eau', gx, gy, Math.atan2(gy - hy, gx - hx), 17,
+      cols, 0.8, t, 5);
     ctx.fillStyle = rgba(cols.color2, 0.95);
     for (let i = 0; i < 5; i++) {
       const a = t * 3 + i * (TAU / 5);
@@ -7045,7 +8562,6 @@ export function drawStickman(ctx, f, time = 0) {
   }
   const isP2 = f.label ? String(f.label).includes('2') : f.playerIndex === 1;
   const accent = PLAYER_ACCENTS[isP2 ? 1 : 0];
-  const label = f.label || (isP2 ? 'J2' : 'J1');
   const percent = num(f.percent, 0);
 
   // Transition douce entre états, durée différenciée selon la transition
@@ -7295,13 +8811,15 @@ export function drawStickman(ctx, f, time = 0) {
     alpha = Math.sin(t * 26) > 0 ? 1 : 0.32;
   }
   if (state === 'dead') alpha = clamp(1 - stateTime / 0.9, 0.12, 1);
+  if (f.element === 'air' && animNow.poseKind === 'pasfantome'
+      && animNow.phase === 'active') alpha = Math.min(alpha, 0.72);
   ctx.globalAlpha = alpha;
 
   const center = toWorld([0, -46]);
 
   // Ombre portée dynamique sur la plateforme sous les pieds (pas en
   // aperçu carte : le socle est dessiné par drawElementPreview).
-  if (!f.preview) drawDynamicShadow(ctx, x, y, alpha);
+  if (!f.preview || f.sheetPreview) drawDynamicShadow(ctx, x, y, alpha);
 
   // Couche arrière de l'apparition (colonne, tourbillon, éclair, fissure).
   if (spawn) {
@@ -7379,11 +8897,11 @@ export function drawStickman(ctx, f, time = 0) {
   // Aucun lavis dégradé : le combattant n'est jamais voilé.
   const dangerAura = percent >= 100 ? clamp((percent - 100) / 120, 0, 0.55) : 0;
   const aura = Math.max(pose.aura, dangerAura);
-  if (aura > 0.58) {
-    const r = 44 + 20 * aura;
+  if (aura > 0.62) {
+    const r = 38 + 10 * aura;
     ctx.save();
     for (let i = 0; i < 3; i++) {
-      ctx.strokeStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.38 * aura + 0.08);
+      ctx.strokeStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.24 * aura + 0.05);
       ctx.lineWidth = 3 - i * 0.6;
       const a0 = t * (state === 'ult' ? 2.6 : 0.9) * (i % 2 ? -1 : 1) + i * 2.1;
       ctx.beginPath();
@@ -7394,7 +8912,7 @@ export function drawStickman(ctx, f, time = 0) {
       const a = (i / 6) * TAU + t * (state === 'ult' ? 2.2 : 0.8);
       drawElementGlyph(ctx, f.element,
         center[0] + Math.cos(a) * r, center[1] + Math.sin(a) * r * 1.18,
-        5 + 3 * aura, a + Math.PI / 2, cols, 0.6 * aura + 0.12, i * 13);
+        4 + 2 * aura, a + Math.PI / 2, cols, 0.45 * aura + 0.08, i * 13);
     }
     ctx.restore();
   }
@@ -7472,7 +8990,7 @@ export function drawStickman(ctx, f, time = 0) {
   const edge = flash ? INK : null;
   const body = bodyOf(f.element);
   const T = body.thick;
-  // Poing fuselé intégré : diamètre 0,30 D modulé par le gabarit
+  // Main intégrée : diamètre 0,29 D modulé par le gabarit
   // d'élément (body.fist relatif à 6,8), meneur grossi à l'impact
   // tenu (1,22, sans dépasser l'emprise du coup).
   const fistBoost = animNow.phase === 'active'
@@ -7510,35 +9028,242 @@ export function drawStickman(ctx, f, time = 0) {
   // Attaque en cinq couches : anticipation (startup), smear derrière
   // le corps au palier 1v1, spark de contact après le corps.
   const atkTier = attackTierOf(animNow, state);
-  // Ultime sans swoosh de pose (phénix, rupture, raz-de-marée…) :
-  // grand arc générique au palier ultime pendant la phase active,
-  // l'effet moteur porte ensuite l'emprise réelle.
-  if (state === 'ult' && !pose.swoosh && animNow.phase === 'active') {
-    pose.swoosh = { x: 6, y: -62, r: 64, a0: -2.4, a1: 0.9, alpha: 0.85, width: 14 };
+  // Ultime : pas d'arc générique agrandi. Le startup porte le
+  // télégraphe de grammaire (anticipation), l'entité moteur
+  // (comète, vague, rupture, cyclone, réseau, glacier) porte la
+  // forme et l'emprise réelles pendant l'actif.
+  // Dash voyageur / plongeon / récupération : traînée d'historique
+  // réelle du combattant, écrite en grammaire, derrière le corps.
+  // La trajectoire entière se lit, la tête reste le corps.
+  {
+    const hist = trailPoints(f, x, y - 46, t, 0.26);
+    const speedNow2 = Math.hypot(num(f.vx, 0), num(f.vy, 0));
+    const ghostDash = (f.element === 'air' && animNow.poseKind === 'pasfantome'
+      || f.element === 'foudre' && animNow.phase === 'active'
+        && ['jab', 'forward', 'air', 'airBack', 'specialForward'].includes(animNow.slot))
+      && animNow.phase === 'active';
+    if (ghostDash && (!f.preview || f.sheetPreview)) {
+      for (let i = 3; i >= 1; i--) {
+        const off = -facing * i * (f.element === 'foudre' ? 30 : 34);
+        const shift = (pts) => mapPts(pts).map(([px, py]) => [px + off, py]);
+        ctx.globalAlpha = f.element === 'foudre'
+          ? [0, 0.36, 0.24, 0.14][i] : [0, 0.30, 0.20, 0.12][i];
+        const gc = rgba(f.element === 'foudre' ? cols.color2 : cols.color, 0.95);
+        drawGhostLimb(ctx, shift(pose.legB), gc, 10);
+        drawGhostLimb(ctx, shift(pose.armB), gc, 6.6);
+        drawGhostLimb(ctx, shift(pose.legF), gc, 10.4);
+        drawGhostLimb(ctx, shift(pose.armF), gc, 7);
+        const gh = shift([pose.head])[0];
+        ctx.fillStyle = gc;
+        ctx.beginPath();
+        ctx.arc(gh[0], gh[1], 12.5, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = alpha;
+    }
+    const travelling = (state === 'special' || state === 'ult'
+      || (state === 'attack' && f.attack?.def?.diveVel))
+      && speedNow2 > 330 && hist.length >= 3;
+    if (travelling && (!f.preview || f.sheetPreview)) {
+      ribbonBand(ctx, hist, 17, 3, rgba(cols.color, 0.22 * alpha));
+      grammarPath(ctx, f.element, hist, cols, 0.75 * alpha, 4.2, t, 67);
+      // Afterimages de la pose, décalées en arrière du déplacement :
+      // le dash se lit en silhouettes séparées, pas en masse fusionnée.
+      const sp = Math.hypot(num(f.vx, 0), num(f.vy, 0)) || 1;
+      const ux = num(f.vx, 0) / sp, uy = num(f.vy, 0) / sp;
+      for (let i = 2; i >= 1; i--) {
+        const off = [-ux * i * 26, -uy * i * 26];
+        const shift = (pts) => mapPts(pts).map(([px, py]) => [px + off[0], py + off[1]]);
+        ctx.globalAlpha = alpha * (i === 2 ? 0.13 : 0.22);
+        const gc = rgba(cols.color, 0.9);
+        drawGhostLimb(ctx, shift(pose.legB), gc, 10);
+        drawGhostLimb(ctx, shift(pose.armB), gc, 6.6);
+        drawGhostLimb(ctx, shift(pose.legF), gc, 10.4);
+        drawGhostLimb(ctx, shift(pose.armF), gc, 7);
+        const gh = shift([pose.head])[0];
+        ctx.fillStyle = gc;
+        ctx.beginPath();
+        ctx.arc(gh[0], gh[1], 12.5, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = alpha;
+      // Particules abandonnées sur le trajet passé, éteintes avec l'âge.
+      for (let i = 0; i < hist.length; i += 2) {
+        const ageK = i / Math.max(1, hist.length - 1);
+        drawElementGlyph(ctx, f.element, hist[i][0], hist[i][1] + 14,
+          4 + ageK * 5, Math.atan2(num(f.vy, 0), num(f.vx, 1)), cols,
+          0.65 * ageK * alpha, i * 7);
+      }
+      ctx.globalAlpha = alpha;
+    }
+    // Récupération : la logique propre à chaque élément sous les pieds
+    // pendant l'actif (impulsion feu, plaque terre, bulle air, disque
+    // glace ; lasso eau = ruban d'ancre, arc foudre = entité arc).
+    if (state === 'special' && animNow.phase === 'active' && (!f.preview || f.sheetPreview)) {
+      const kind = animNow.kind;
+      if (kind === 'reacteur') {
+        // Souffle plein vers le bas : trois langues de flamme
+        // effilées sous les pieds, longueur ~ rayon moteur (84),
+        // braises expulsées, lignes de montée le long du corps.
+        const r = num(f.attack?.def?.radius, 84);
+        ctx.save();
+        ctx.globalCompositeOperation = 'multiply';
+        for (let i = -2; i <= 2; i++) {
+          const len = r * (1.05 - Math.abs(i) * 0.16)
+            * (0.88 + 0.24 * Math.sin(t * 27 + i * 2.1));
+          ctx.fillStyle = rgba(i % 2 ? cols.color : cols.color2, 0.78 * alpha);
+          ctx.beginPath();
+          ctx.moveTo(x + i * 13 - 8, y - 2);
+          ctx.quadraticCurveTo(x + i * 17, y + len * 0.55, x + i * 21, y + len);
+          ctx.quadraticCurveTo(x + i * 13 + 8, y + len * 0.5, x + i * 13 + 8, y - 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.fillStyle = rgba(CREAM, 0.85 * alpha);
+        ctx.beginPath();
+        ctx.moveTo(x - 9, y - 2);
+        ctx.quadraticCurveTo(x, y + r * 0.5, x, y + r * 0.72);
+        ctx.quadraticCurveTo(x + 9, y + r * 0.45, x + 9, y - 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        ctx.globalAlpha = alpha;
+        for (const side of [-1, 1]) {
+          grammarPath(ctx, 'feu',
+            [[x + side * 30, y - 6], [x + side * 36, y - 52],
+             [x + side * 30, y - 96]], cols, 0.7 * alpha, 3.6, t, 71 + side);
+        }
+      } else if (f.element === 'eau' && (kind === 'goutte' || kind === 'bulleflottaison')) {
+        // Bulle de flottaison portée sous les pieds : ellipse
+        // translucide qui suit le corps, rubans S dedans.
+        ctx.save();
+        ctx.fillStyle = rgba(cols.color, 0.20 * alpha);
+        ctx.strokeStyle = rgba(cols.color, 0.9 * alpha);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(x, y + 4, 46, 22, 0, 0, TAU);
+        ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = rgba(cols.color2, 0.85 * alpha);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(x, y + 4, 36, 15, 0, 0.3, Math.PI * 1.25);
+        ctx.stroke();
+        ctx.fillStyle = rgba(CREAM, 0.9 * alpha);
+        ctx.beginPath();
+        ctx.arc(x - 24, y - 6, 4.5, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+        ctx.globalAlpha = alpha;
+        grammarPath(ctx, 'eau',
+          [[x - 34, y + 12], [x - 12, y + 2], [x + 12, y + 14], [x + 34, y + 4]],
+          cols, 0.8 * alpha, 3.4, t, 75);
+      } else if (f.element === 'eau' && kind === 'surf') {
+        // Vague S sous les pieds, crête avant relevée, écume séparée.
+        grammarPath(ctx, 'eau',
+          [[x - facing * 58, y - 2], [x - facing * 30, y - 20],
+           [x, y - 4], [x + facing * 34, y - 24], [x + facing * 58, y - 8]],
+          cols, 0.95 * alpha, 7, t, 77);
+        grammarPath(ctx, 'eau',
+          [[x - facing * 48, y + 4], [x - facing * 16, y - 8],
+           [x + facing * 20, y + 4], [x + facing * 50, y - 6]],
+          cols, 0.75 * alpha, 4.5, t, 78);
+      // Contre-ignition : rien pendant la garde ; l'explosion de
+      // riposte est l'entité moteur au déclenchement.
+      } else if (kind === 'sphererebondissante') {
+        for (const dx of [-22, 0, 22]) {
+          grammarMark(ctx, 'air', x + dx, y + 8, -Math.PI / 2, 17,
+            cols, 0.85 * alpha, t, 79 + dx);
+        }
+      } else if (kind === 'catapulte' || kind === 'rebondcristal') {
+        grammarMark(ctx, f.element, x, y + 4, -Math.PI / 2, 24, cols, 0.75 * alpha, t, 79);
+        ctx.strokeStyle = rgba(INK, 0.7 * alpha);
+        ctx.lineWidth = 2.4;
+        line(ctx, x - 30, y + 2, x + 30, y + 2);
+      } else if (kind === 'deviationcirculaire') {
+        // Décrochage : rupture de portance, chevrons obliques vers
+        // l'arrière-haut (le corps recule et chute), aucun anneau.
+        grammarPath(ctx, 'air',
+          [[x - facing * 72, y - 92], [x - facing * 38, y - 72],
+           [x - facing * 8, y - 54]], cols, 0.9 * alpha, 5, t, 81);
+        grammarMark(ctx, 'air', x - facing * 54, y - 84,
+          Math.atan2(-0.6, -facing), 16, cols, 0.9 * alpha, t, 82);
+      } else if (kind === 'doubleimpulsion') {
+        // Deux impulsions : deux lignes brisées horizontales séparées
+        // par un nœud, trajectoire rectiligne lisible.
+        grammarPath(ctx, 'foudre',
+          [[x - facing * 150, y - 72], [x - facing * 82, y - 72],
+           [x - facing * 76, y - 52], [x - facing * 8, y - 52]],
+          cols, 0.95 * alpha, 5, t, 83);
+        grammarMark(ctx, 'foudre', x - facing * 79, y - 62,
+          facing > 0 ? 0 : Math.PI, 16, cols, 0.95 * alpha, t, 84);
+      } else if (kind === 'arcretour') {
+        // Arc de retour : trajet électrique rectiligne brisé depuis
+        // le point de départ (arrière-bas) jusqu'au corps, flèche retour.
+        grammarPath(ctx, 'foudre',
+          [[x - facing * 150, y + 6], [x - facing * 96, y - 34],
+           [x - facing * 44, y - 30], [x, y - 52]],
+          cols, 0.95 * alpha, 5, t, 85);
+        grammarMark(ctx, 'foudre', x - facing * 18, y - 48,
+          facing > 0 ? -0.35 : Math.PI + 0.35, 17, cols, 0.95 * alpha, t, 86);
+      } else if (animNow.poseKind === 'gardeplaque') {
+        const gx = x + facing * 36;
+        ctx.save();
+        ctx.fillStyle = rgba(cols.color, 0.96 * alpha);
+        ctx.strokeStyle = rgba(INK, 0.92 * alpha); ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(gx, y - 108); ctx.lineTo(gx + facing * 22, y - 90);
+        ctx.lineTo(gx + facing * 18, y - 16); ctx.lineTo(gx, y - 2);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = rgba(CREAM, 0.94 * alpha); ctx.lineWidth = 2.4;
+        line(ctx, gx + facing * 4, y - 104, gx + facing * 19, y - 88);
+        line(ctx, gx + facing * 10, y - 88, gx + facing * 8, y - 20);
+        ctx.restore(); ctx.globalAlpha = alpha;
+      } else if (animNow.poseKind === 'mur') {
+        for (const dx of [58, 86, 114]) grammarMark(ctx, 'terre', x + facing * dx, y - 10, -Math.PI / 2, 15, cols, 0.9 * alpha, t, 111 + dx);
+      } else if (animNow.poseKind === 'verrouillage') {
+        grammarPath(ctx, 'foudre', [[x + facing * 44, y - 68], [x + facing * 300, y - 68]], cols, 0.96 * alpha, 5.5, t, 113);
+        grammarMark(ctx, 'foudre', x + facing * 312, y - 68, facing > 0 ? 0 : Math.PI, 18, cols, 0.96 * alpha, t, 114);
+      } else if (animNow.poseKind === 'execution') {
+        grammarPath(ctx, 'foudre', [[x + facing * 30, y - 84], [x + facing * 150, y - 70], [x + facing * 300, y - 58]], cols, 0.96 * alpha, 5.5, t, 115);
+      } else if (animNow.poseKind === 'prisoncristalline') {
+        const gx = x + facing * 58, gw = 52, gh = 68;
+        ctx.save();
+        ctx.fillStyle = rgba(cols.color, 0.20 * alpha);
+        ctx.fillRect(gx - gw / 2, y - 68 - gh / 2, gw, gh);
+        ctx.strokeStyle = rgba(INK, 0.9 * alpha); ctx.lineWidth = 3.2;
+        for (const fx of [-0.5, -0.17, 0.17, 0.5]) line(ctx, gx + fx * gw, y - 68 - gh / 2, gx + fx * gw, y - 68 + gh / 2);
+        line(ctx, gx - gw / 2, y - 68 - gh / 2, gx + gw / 2, y - 68 - gh / 2);
+        line(ctx, gx - gw / 2, y - 68 + gh / 2, gx + gw / 2, y - 68 + gh / 2);
+        ctx.restore(); ctx.globalAlpha = alpha;
+      }
+      ctx.globalAlpha = alpha;
+    }
   }
-  if (state === 'attack' || state === 'special' || state === 'ult') {
-    drawAttackAnticipation(ctx, pose, toWorld, facing, cols, f.element, animNow, atkTier, t);
+  if (state === 'attack' || state === 'special' || state === 'ult' || state === 'grab') {
+    drawAttackAnticipation(ctx, pose, toWorld, facing, cols, f.element, animNow, atkTier, t, f);
     ctx.globalAlpha = alpha;
   }
-  drawAttackSmear(ctx, pose, toWorld, facing, cols, f.element, t, atkTier);
+  drawAttackSmear(ctx, pose, toWorld, facing, cols, f.element, t, atkTier, f, animNow);
   ctx.globalAlpha = alpha;
 
   // Smear multi-membres : croissant d'extrémité du membre le plus
   // rapide (pointe au contact actuel) + fantômes pleins des deux
-  // membres les plus rapides, phase active seulement.
-  if (smear) {
+  // membres les plus rapides, phase active seulement. Pas sur grab :
+  // la saisie ne doit pas fusionner avec un arc de frappe.
+  if (smear && state !== 'grab' && state !== 'grabbed' && state !== 'hurt') {
     ctx.save();
     smear.limbs.forEach((limb, li) => {
       if (li === 0) {
         const from = mapPts([limb.prev[2]])[0];
         const to = mapPts([limb.now[2]])[0];
         drawTipCrescent(ctx, from, to,
-          clamp(limb.speed * 0.6, 8, 30), cols, 0.95);
+          clamp(limb.speed * 0.45, 7, 19), cols, 0.75);
       }
       for (let i = limb.ghosts; i >= 1; i--) {
         const k = i / (limb.ghosts + 1);
         const ghost = limb.prev.map((pt, j) => lerpPt(pt, limb.now[j], k));
-        ctx.globalAlpha = alpha * (i === limb.ghosts ? 0.20 : 0.32) * (li ? 0.55 : 1);
+        ctx.globalAlpha = alpha * (i === limb.ghosts ? 0.20 : 0.32) * (li ? 0.55 : 1)
+          * (f.element === 'eau' ? 0.55 : 1);
         drawGhostLimb(ctx, mapPts(ghost), rgba(cols.color, 0.9),
           (limb.key.startsWith('leg') ? 11.4 : 7.4) * T * (li ? 0.9 : 1));
       }
@@ -7554,10 +9279,11 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.globalAlpha = alpha;
   }
 
-  // Ordre prototype : jambe arrière, bras arrière anthracite franc
-  // #2e2c29, torse, pans du bandeau, jambe avant, tête, bras avant
-  // noir plein à liseré crème quand il croise le torse. Bras au
-  // profil effilé 0,26/0,24/0,17/0,20/0,13/0,30 D (drawArm).
+  // Ordre : jambe arrière, bras arrière anthracite franc #2e2c29,
+  // torse, masses d'attache (bassin, deltoïde avant), pans du
+  // bandeau, jambe avant, tête, bras avant noir plein à liseré
+  // crème après le coude quand il croise le torse. Bras au profil
+  // effilé 0,28/0,25/0,19/0,21/0,17/0,29 D (drawArm).
   const footOf = (toeKey, heelKey) => (pose[toeKey] && pose[heelKey]
     ? { toe: toWorld(pose[toeKey]), heel: toWorld(pose[heelKey]) } : null);
   drawLimb(ctx, mapPts(pose.legB), farColor, 11.4 * T,
@@ -7566,6 +9292,29 @@ export function drawStickman(ctx, f, time = 0) {
     { arm: true, speed: limbSpeeds.armB, edge, fistR: fistR('armB') * 0.92, screenScale });
   drawLimb(ctx, mapPts(pose.spine), torsoColor, 12.8 * T,
     { taper: 1.22, edge });
+  // Masses d'attache continues : bassin elliptique (0,62 x 0,42 D)
+  // soudant les racines de jambes au torse, deltoïde avant
+  // (0,38 x 0,46 D) orienté dans l'axe du haut du bras, soudant
+  // l'épaule au torse. Même aplat que le corps, aucun halo.
+  {
+    const pelvisA = Math.atan2(chest[1] - hip[1], chest[0] - hip[0]) + Math.PI / 2;
+    ctx.fillStyle = torsoColor;
+    ctx.beginPath();
+    ctx.ellipse(hip[0], hip[1], 8.8 * T, 6.0 * T, pelvisA, 0, TAU);
+    ctx.fill();
+    const rootW = mapPts([pose.armF[0]])[0];
+    const elbowW = mapPts([pose.armF[1]])[0];
+    const dA = Math.atan2(elbowW[1] - rootW[1], elbowW[0] - rootW[0]);
+    ctx.beginPath();
+    ctx.ellipse(rootW[0] + Math.cos(dA) * 2, rootW[1] + Math.sin(dA) * 2,
+      6.6 * T, 5.4 * T, dA, 0, TAU);
+    ctx.fill();
+    if (edge) {
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  }
   drawElementShoulders(ctx, f.element, chest, facing, cols);
   // Pans Verlet par-dessus le dos, derrière la tête.
   updateAndDrawBandana(ctx, cache, f, head, facing, cols.color, dt);
@@ -7606,7 +9355,7 @@ export function drawStickman(ctx, f, time = 0) {
     { arm: true, speed: limbSpeeds.armF, edge, fistR: fistR('armF'),
       separation: armCrossesTorso, screenScale });
   // Spark d'impact au contact, devant le corps, orienté sens du coup.
-  drawAttackSpark(ctx, pose, toWorld, facing, cols, atkTier);
+  drawAttackSpark(ctx, pose, toWorld, facing, cols, atkTier, f, animNow, f.element, t);
   ctx.globalAlpha = alpha;
 
   // Œil crème ovale vers l'avant ; plissé à l'impact, croix si
@@ -7664,10 +9413,11 @@ export function drawStickman(ctx, f, time = 0) {
   if (pose.orb) {
     const o = toWorld([pose.orb.x, pose.orb.y]);
     const flick = 1 + Math.sin(t * 31) * 0.13;
-    const r = pose.orb.r * flick;
-    const fam = DA1_FAMILY[f.element];
-    if (fam) drawSprite(ctx, fam, pose.orb.full ? 1 : 0, o[0], o[1],
-      r * 4.2, { alpha: 0.62, tone: cols.color, tone2: cols.color2 });
+    const r = Math.min(pose.orb.r, 12) * flick;
+    // Charge lisible par la grammaire : la marque grandit avec l'orbe,
+    // orientée vers l'avant, aucun sprite agrandi.
+    grammarMark(ctx, f.element, o[0], o[1], facing > 0 ? 0 : Math.PI,
+      r * 1.25, cols, 0.5, t, 9);
     // Noyau plat deux tons cerclé d'encre, rayon = charge lisible.
     ctx.fillStyle = rgba(cols.color, 0.9);
     ctx.beginPath();
@@ -7690,7 +9440,7 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.strokeStyle = rgba(cols.color2, 0.55 * chargeK);
     ctx.lineWidth = pose.orb.variant ? 2.8 : 2;
     for (let i = 0; i < (pose.orb.variant ? 3 : 2); i++) {
-      const ringR = r * (2.6 - chargeK * 0.9) + i * 7;
+      const ringR = r * (1.9 - chargeK * 0.5) + i * 5;
       // Anneau plein interrompu par rotation : charge active, pas futur.
       const a0 = (i ? 1 : -1) * t * 4 + i * 2.1;
       ctx.beginPath();
@@ -7702,7 +9452,7 @@ export function drawStickman(ctx, f, time = 0) {
     const spikes = pose.orb.variant ? 10 : 6;
     for (let i = 0; i < spikes; i++) {
       const a = (i / spikes) * TAU - t * 7;
-      const tip = pose.orb.variant ? 2.05 : 1.75;
+      const tip = pose.orb.variant ? 1.7 : 1.5;
       line(ctx,
         o[0] + Math.cos(a) * r * 1.25, o[1] + Math.sin(a) * r * 1.25,
         o[0] + Math.cos(a) * r * tip, o[1] + Math.sin(a) * r * tip);
@@ -7719,7 +9469,7 @@ export function drawStickman(ctx, f, time = 0) {
       ctx.strokeStyle = rgba(INK, 0.45 + 0.3 * Math.sin(t * 26));
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(o[0], o[1], r * 2.3, 0, TAU);
+      ctx.arc(o[0], o[1], r * 1.9, 0, TAU);
       ctx.stroke();
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -7729,7 +9479,7 @@ export function drawStickman(ctx, f, time = 0) {
   // arc, givre) à la main meneuse.
   if (state === 'grab') {
     drawGrabFx(ctx, f.element, toWorld(pose.armF[2]), facing, cols, t,
-      animNow.phase === 'active');
+      animNow.phase === 'active', num(f.attack?.def?.range, 58));
     ctx.globalAlpha = alpha;
   }
 
@@ -7763,15 +9513,16 @@ export function drawStickman(ctx, f, time = 0) {
   // Direction d'éjection corrigée par la DI, au-dessus du corps et des effets.
   if (state !== 'dead' && !f.preview) drawDiIndicator(ctx, f, center, cols, accent);
 
-  // Marqueur joueur au-dessus de la tête : triangle J1, losange J2 + libellé.
-  // Toujours opaque, même pendant le clignotement d'invulnérabilité.
-  // Supprimé en aperçu carte (silhouette seule).
+  // Marqueur joueur au-dessus de la tête : triangle J1, losange J2,
+  // sans texte (forme et couleur encodent l'identité, le HUD et
+  // l'anneau au sol confirment). Toujours opaque, même pendant le
+  // clignotement d'invulnérabilité. Supprimé en aperçu carte.
   if (state !== 'dead' && !f.preview) {
     ctx.globalAlpha = 1;
     const crouchAmtM = smoother01(clamp(num(f.crouchAmount, state === 'crouch' ? 1 : 0), 0, 1));
-    const my = y - lerp(108, 74, crouchAmtM) + Math.sin(t * 3.2 + (isP2 ? 1.6 : 0)) * 2.4;
-    // Marqueur nu : forme pleine + libellé à halo crème, aucun
-    // cartouche qui masque la crête ou le bandeau.
+    const my = y - lerp(118, 84, crouchAmtM) + Math.sin(t * 3.2 + (isP2 ? 1.6 : 0)) * 2.4;
+    // Marqueur nu : forme pleine seule, aucun cartouche ni texte
+    // qui masque la crête ou le bandeau.
     ctx.fillStyle = accent;
     ctx.strokeStyle = 'rgba(19,18,16,0.9)';
     ctx.lineWidth = 1.8;
@@ -7789,14 +9540,6 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.font = "700 11px Georgia, 'Times New Roman', serif";
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = 'rgba(250,245,234,0.9)';
-    ctx.strokeText(label, x, my - 10);
-    ctx.fillStyle = INK;
-    ctx.fillText(label, x, my - 10);
   }
 
   ctx.restore();
@@ -8004,244 +9747,198 @@ export function drawProjectile(ctx, p, time = 0) {
   const speed = Math.hypot(vx, vy);
   const angle = speed > 1 ? Math.atan2(vy, vx) : 0;
   const element = p.element || '';
+  // Naissance à la main : échelle 0,35 -> 1 sur les premières frames,
+  // jamais d'apparition à pleine taille. Âge moteur quand il existe.
+  const age = num(p.age, 1);
+  const birth = clamp(age / 0.07, 0, 1);
+  const birthK = 0.35 + 0.65 * easeOutBack(birth);
 
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Traînée derrière le projectile : longueur et densité selon la vitesse,
-  // gouttelettes/étincelles déterministes qui s'écartent du sillage.
-  if (speed > 30) {
-    ctx.globalCompositeOperation = 'multiply';
-    const trailN = 7 + Math.floor(clamp(speed / 260, 0, 7));
-    const stretch = clamp(speed / 900, 0.4, 1.9);
-    for (let i = 1; i <= trailN; i++) {
-      const d = i * r * 1.05 * stretch;
-      const wob = Math.sin(t * 22 + i * 1.9) * r * 0.22 * (i / trailN);
-      // Sillage signé (vague 6) : glyphe de l'élément décroissant
-      // plutôt qu'un disque coloré identique pour tous.
-      drawElementGlyph(ctx, element,
-        x - Math.cos(angle) * d - Math.sin(angle) * wob,
-        y - Math.sin(angle) * d + Math.cos(angle) * wob,
-        Math.max(2, r * 0.85 * (1 - i * 0.07)), angle, cols,
-        0.42 * (1 - i / (trailN + 1)), i * 7 + Math.floor(t * 18));
+  // Queue d'historique : trajet réel passé, bande effilée + écriture
+  // de grammaire + particules abandonnées qui restent dans le monde.
+  // Longueur visible = vitesse x fenêtre d'âge, opposée au déplacement.
+  const hist = trailPoints(p, x, y, t, element === 'foudre' ? 0.16 : 0.30);
+  if (hist.length >= 2 && speed > 30) {
+    ribbonBand(ctx, hist, r * 1.5 * birthK, 2, rgba(cols.color, 0.30));
+    grammarPath(ctx, element, hist, cols, 0.85, clamp(r * 0.34, 2.4, 7), t, 89);
+    for (let i = 0; i < hist.length; i += 2) {
+      const ageK = i / Math.max(1, hist.length - 1);
+      drawElementGlyph(ctx, element, hist[i][0], hist[i][1] + r * 0.7,
+        Math.max(2, r * 0.34 * ageK), angle, cols, 0.6 * ageK, i * 7 + 3);
     }
-    // Ligne de cœur du sillage.
-    ctx.strokeStyle = rgba(cols.color, 0.45);
-    ctx.lineWidth = Math.max(1.6, r * 0.34);
-    line(ctx, x, y, x - Math.cos(angle) * r * 5.2 * stretch, y - Math.sin(angle) * r * 5.2 * stretch);
-    ctx.globalCompositeOperation = 'source-over';
+  } else if (speed > 30) {
+    // Premier échantillon (tests, spawn) : queue courte synthétique
+    // opposée à la vitesse, remplacée par l'historique dès la frame 2.
+    const back = clamp(speed * 0.16, 30, 130);
+    const pts = [[x - Math.cos(angle) * back, y - Math.sin(angle) * back],
+      [x - Math.cos(angle) * back * 0.5, y - Math.sin(angle) * back * 0.5], [x, y]];
+    ribbonBand(ctx, pts, r * 1.5 * birthK, 2, rgba(cols.color, 0.30));
+    grammarPath(ctx, element, pts, cols, 0.85, clamp(r * 0.34, 2.4, 7), t, 89);
   }
 
   ctx.translate(x, y);
   ctx.rotate(angle);
-  const stretchK = clamp(speed / 2600, 0, 0.42);
-  ctx.scale(1 + stretchK, 1 - stretchK * 0.55);
-  // Sprite généré multiply : forme dominante calée sur le rayon moteur
-  // (cœur ≈ diamètre hitbox, éclaboussures au-delà), frame tenue qui
-  // alterne naissance/plein à pas discret. Repli code dessous.
-  const fam = DA1_FAMILY[element];
-  if (fam) {
-    const frame = Math.floor(t * 9) % 3 === 2 ? 0 : 1;
-    // Sprite borné sur le noyau code : à 4,6r l'éruption cristal se
-    // lisait détachée de sa trajectoire ; 3,1r garde le cœur lisible.
-    drawSprite(ctx, fam, frame, 0, 0, r * (element === 'glace' ? 3.1 : 3.7),
-      { alpha: element === 'glace' ? 0.62 : 0.76,
-        rot: element === 'foudre' ? Math.PI / 2 : 0,
-        tone: cols.color, tone2: cols.color2 });
-  }
+  ctx.scale(birthK, birthK);
+  const flick = 1 + Math.sin(t * 30 + x * 0.05) * 0.06;
 
+  // Tête : noyau opaque de rayon r = hitbox exacte, bord encre net
+  // côté avant. La grammaire dépasse à peine (<= 1,3 r) et reste
+  // secondaire : ce qui est dangereux est ce qui est opaque.
   if (element === 'terre') {
-    // Rocher facetté qui tourne, cerclé d'encre, éclats détachés,
-    // dans un anneau elliptique de poussière (onde de sol portée :
-    // nappe diluée + trait plein, jamais de zigzag).
+    // Rocher facetté qui culbute, facettes internes, poussière basse.
     ctx.fillStyle = rgba(cols.color2, 0.30);
     ctx.beginPath();
-    ctx.ellipse(0, r * 0.55, r * 1.55, r * 0.52, 0, 0, TAU);
+    ctx.ellipse(0, r * 0.72, r * 1.25, r * 0.4, 0, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = rgba(cols.color, 0.65);
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.ellipse(0, r * 0.55, r * 1.18, r * 0.38, 0, 0, TAU);
-    ctx.stroke();
+    ctx.save();
     ctx.rotate(t * 4.2);
     ctx.fillStyle = mix(cols.color, INK, 0.35);
-    ctx.strokeStyle = rgba(INK, 0.85);
+    ctx.strokeStyle = rgba(INK, 0.9);
     ctx.lineWidth = 2.6;
     ctx.beginPath();
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * TAU;
-      const rad = r * (0.95 + hash(i * 83) * 0.55);
-      const px = Math.cos(a) * rad;
-      const py = Math.sin(a) * rad;
+      const rad = r * (0.88 + hash(i * 83) * 0.18);
+      const px = Math.cos(a) * rad, py = Math.sin(a) * rad;
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = rgba(cols.color2, 0.75);
+    ctx.strokeStyle = rgba(cols.color2, 0.85);
     ctx.lineWidth = 2;
-    line(ctx, -r * 0.6, -r * 0.25, r * 0.35, r * 0.4);
-    line(ctx, -r * 0.2, r * 0.55, r * 0.55, -r * 0.3);
-    line(ctx, 0, 0, r * 0.8, r * 0.15);
+    line(ctx, -r * 0.55, -r * 0.25, r * 0.35, r * 0.4);
+    line(ctx, -r * 0.15, r * 0.55, r * 0.55, -r * 0.3);
+    ctx.restore();
   } else if (element === 'glace') {
-    // Éclat de glace pointu vers l'avant.
-    ctx.fillStyle = rgba(cols.color, 0.88);
-    ctx.strokeStyle = cols.color2;
-    ctx.lineWidth = 2;
+    // Éclat droit facetté, pointe avant dans le sens du trajet,
+    // corps contenu dans le rayon moteur.
+    ctx.fillStyle = rgba(cols.color, 0.94);
+    ctx.strokeStyle = rgba(INK, 0.85);
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(r * 1.7, 0);
-    ctx.lineTo(r * 0.2, -r * 0.62);
-    ctx.lineTo(-r * 1.15, -r * 0.3);
-    ctx.lineTo(-r * 0.75, 0);
-    ctx.lineTo(-r * 1.15, r * 0.3);
-    ctx.lineTo(r * 0.2, r * 0.62);
+    ctx.moveTo(r * 1.25, 0);
+    ctx.lineTo(r * 0.1, -r * 0.34);
+    ctx.lineTo(-r * 1.05, -r * 0.16);
+    ctx.lineTo(-r * 0.7, 0);
+    ctx.lineTo(-r * 1.05, r * 0.16);
+    ctx.lineTo(r * 0.1, r * 0.34);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(19,18,16,0.55)';
-    line(ctx, r * 1.45, 0, -r * 0.6, 0);
+    ctx.strokeStyle = rgba(CREAM, 0.9);
+    ctx.lineWidth = 1.8;
+    line(ctx, r * 1.15, 0, -r * 0.7, 0);
     if (p.def?.prison) {
-      // Prison cristalline : cage de pointes autour du noyau,
-      // d'autant plus fermée que la charge est forte.
+      // Prison cristalline : cage de barres droites autour du noyau,
+      // gel translucide dedans, taille = rayon moteur élargi par charge.
       const cage = clamp(num(p.def.prisonFreeze, 0) / 0.75, 0, 1);
-      ctx.fillStyle = rgba(cols.color2, 0.75);
-      for (let i = 0; i < 7; i++) {
-        const a = (i / 7) * TAU + t * 2.2;
-        const bx = Math.cos(a) * r * 1.05, by = Math.sin(a) * r * 1.05;
-        const tx = Math.cos(a) * r * (1.5 + cage * 0.7);
-        const ty = Math.sin(a) * r * (1.5 + cage * 0.7);
-        ctx.beginPath();
-        ctx.moveTo(bx - Math.sin(a) * r * 0.22, by + Math.cos(a) * r * 0.22);
-        ctx.lineTo(tx, ty);
-        ctx.lineTo(bx + Math.sin(a) * r * 0.22, by - Math.cos(a) * r * 0.22);
-        ctx.closePath();
-        ctx.fill();
+      const cw = r * (2.5 + cage * 0.7), ch = r * (3.1 + cage * 0.8);
+      ctx.fillStyle = rgba(cols.color, 0.20);
+      ctx.fillRect(-cw / 2, -ch / 2, cw, ch);
+      ctx.strokeStyle = rgba(INK, 0.85);
+      ctx.lineWidth = 3;
+      for (const fx of [-0.5, -0.17, 0.17, 0.5]) {
+        line(ctx, fx * cw, -ch / 2, fx * cw, ch / 2);
+      }
+      line(ctx, -cw / 2, -ch / 2, cw / 2, -ch / 2);
+      line(ctx, -cw / 2, 0, cw / 2, 0);
+      line(ctx, -cw / 2, ch / 2, cw / 2, ch / 2);
+      ctx.strokeStyle = rgba(CREAM, 0.9);
+      ctx.lineWidth = 1.5;
+      for (const fx of [-0.5, -0.17, 0.17, 0.5]) {
+        line(ctx, fx * cw - 2, -ch / 2, fx * cw - 2, ch / 2);
       }
     }
   } else if (element === 'air') {
-    // Lame de vent : croissant translucide + chevrons Bézier
-    // pointés dans le sens du trajet, cerclés d'encre diluée.
-    ctx.globalCompositeOperation = 'multiply';
+    // Lame de vent : chevrons de pression, bord avant = rayon moteur,
+    // aucun remplissage plein (l'air pousse sans masse).
     for (let i = 0; i < 3; i++) {
-      const bx = r * (0.9 - i * 0.85);
-      const s2 = r * (1.15 - i * 0.22);
+      const bx = r * (0.55 - i * 0.62);
+      const s2 = r * (1.0 - i * 0.18);
       ctx.strokeStyle = rgba(INK, 0.35);
-      ctx.lineWidth = 5.5 - i;
+      ctx.lineWidth = 5 - i;
       ctx.beginPath();
-      ctx.moveTo(bx - s2 * 0.55, -s2);
-      ctx.quadraticCurveTo(bx + s2 * 0.75, 0, bx - s2 * 0.55, s2);
+      ctx.arc(bx - s2 * 0.4, 0, s2, -1.1, 1.1);
       ctx.stroke();
       ctx.strokeStyle = rgba(i ? cols.color : cols.color2, 0.95);
-      ctx.lineWidth = 3.4 - i * 0.7;
+      ctx.lineWidth = 3.2 - i * 0.7;
       ctx.stroke();
     }
-    ctx.strokeStyle = rgba(cols.color2, 0.9);
-    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = rgba(cols.color, 0.55);
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(-r * 0.4, 0, r * 1.25, -1.15, 1.15);
+    ctx.arc(0, 0, r, -1.2, 1.2);
     ctx.stroke();
-    ctx.strokeStyle = rgba(cols.color, 0.5);
-    ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.arc(-r * 0.55, 0, r * 1.1, -0.95, 0.95);
-    ctx.stroke();
-    ctx.globalCompositeOperation = 'source-over';
   } else if (element === 'foudre') {
-    // Étincelle traqueuse : sphère électrique avec anneau de visée
-    // qui se resserre, par-dessus l'éclair dentelé.
-    if (p.def?.homing) {
-      ctx.fillStyle = rgba(cols.color2, 0.9);
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 1.05, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = rgba(INK, 0.8);
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      // Anneau de visée plein fin + graduations (aucun pointillé).
+    // Décharge directe : ligne brisée en flèche, noyau réduit au
+    // tiers du rayon moteur — jamais une boule. Le bord avant de la
+    // hitbox est la pointe de la ligne.
+    grammarMark(ctx, 'foudre', 0, 0, 0, r * 1.05, cols, 0.98, t, 97);
+    ctx.fillStyle = rgba(CREAM, 0.95);
+    ctx.beginPath();
+    ctx.arc(r * 0.55, 0, Math.max(2, r * 0.3), 0, TAU);
+    ctx.fill();
+    if (p.def?.homing || p.def?.mark) {
+      // Verrouillage : ticks de visée autour de la pointe.
       ctx.strokeStyle = rgba(cols.color, 0.9);
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 1.55, 0, TAU);
-      ctx.stroke();
       for (let i = 0; i < 4; i++) {
-        const a = t * 3.4 + i * Math.PI / 2;
-        line(ctx, Math.cos(a) * r * 1.42, Math.sin(a) * r * 1.42,
-          Math.cos(a) * r * 1.72, Math.sin(a) * r * 1.72);
+        const a = i * Math.PI / 2 + Math.PI / 4;
+        line(ctx, Math.cos(a) * r * 1.05, Math.sin(a) * r * 1.05,
+          Math.cos(a) * r * 1.35, Math.sin(a) * r * 1.35);
       }
     }
-    // Éclair dentelé sec, régénéré par pas discret : neuf segments
-    // droits cerclés noir sous le cœur or, pointe devant. Aucune
-    // ellipse ni remplissage : lineTo pur, opposé au rocher terre.
-    ctx.globalCompositeOperation = 'multiply';
-    const boltPts = [];
-    for (let i = 0; i <= 9; i++) {
-      boltPts.push([-r * 2.1 + (i / 9) * r * 4.2,
-        i === 0 || i === 9 ? 0
-          : (hash(Math.floor(t * 30) * 7 + i) - 0.5) * r * 1.9]);
-    }
-    for (const [wdt, style] of [
-      [8.5, rgba(INK, 0.8)], [5, rgba(cols.color, 0.55)], [3.2, cols.color2],
-    ]) {
-      ctx.strokeStyle = style;
-      ctx.lineWidth = wdt;
-      ctx.beginPath();
-      boltPts.forEach(([bx, by], i) => {
-        if (i === 0) ctx.moveTo(bx, by); else ctx.lineTo(bx, by);
-      });
-      ctx.stroke();
-    }
-    ctx.globalCompositeOperation = 'source-over';
   } else if (element === 'eau') {
-    // Goutte / jet condensé.
-    ctx.fillStyle = rgba(cols.color, 0.92);
+    // Goutte lourde : corps courbe en S, tête dense à l'avant,
+    // noyau contenu dans le rayon moteur, reflet décalé.
+    ctx.fillStyle = rgba(cols.color, 0.94);
     ctx.beginPath();
-    ctx.moveTo(r * 1.45, 0);
-    ctx.quadraticCurveTo(r * 0.3, -r * 0.95, -r * 0.9, -r * 0.45);
-    ctx.quadraticCurveTo(-r * 1.35, 0, -r * 0.9, r * 0.45);
-    ctx.quadraticCurveTo(r * 0.3, r * 0.95, r * 1.45, 0);
-    ctx.fill();
-    ctx.strokeStyle = rgba(INK, 0.8);
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = rgba(CREAM, 0.9);
-    ctx.beginPath();
-    ctx.arc(r * 0.45, -r * 0.34, r * 0.2, 0, TAU);
-    ctx.fill();
-  } else {
-    // Feu et repli générique : orbe incandescente qui palpite.
-    const flick = 1 + Math.sin(t * 34 + x * 0.08) * 0.14;
-    ctx.fillStyle = rgba(cols.color, 0.92);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 1.25 * flick, 0, TAU);
+    ctx.moveTo(r * 1.12, 0);
+    ctx.quadraticCurveTo(r * 0.35, -r * 0.92, -r * 0.62, -r * 0.52);
+    ctx.quadraticCurveTo(-r * 1.05, 0, -r * 0.62, r * 0.52);
+    ctx.quadraticCurveTo(r * 0.35, r * 0.92, r * 1.12, 0);
     ctx.fill();
     ctx.strokeStyle = rgba(INK, 0.85);
     ctx.lineWidth = 2.2;
     ctx.stroke();
-    ctx.fillStyle = rgba(cols.color2, 0.95);
+    ctx.strokeStyle = rgba(cols.color2, 0.85);
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.68 * flick, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = rgba(CREAM, 0.95);
+    ctx.moveTo(-r * 0.7, r * 0.3);
+    ctx.quadraticCurveTo(0, -r * 0.55, r * 0.72, -r * 0.18);
+    ctx.stroke();
+    ctx.fillStyle = rgba(CREAM, 0.92);
     ctx.beginPath();
-    ctx.arc(-r * 0.18, -r * 0.2, r * 0.26, 0, TAU);
+    ctx.arc(r * 0.42, -r * 0.34, r * 0.2, 0, TAU);
     ctx.fill();
-    // Langues de flamme vers l'arrière.
-    ctx.fillStyle = rgba(cols.color, 0.8);
-    for (let i = -1; i <= 1; i++) {
-      const len = r * (1.5 + 0.5 * Math.sin(t * 27 + i * 2.2));
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.5, i * r * 0.5);
-      ctx.quadraticCurveTo(-r - len * 0.5, i * r * 0.85, -r - len, i * r * 0.35);
-      ctx.quadraticCurveTo(-r - len * 0.4, i * r * 0.1, -r * 0.5, i * r * 0.18);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.globalCompositeOperation = 'source-over';
+  } else {
+    // Feu : noyau incandescent de rayon r, cœur crème décalé vers
+    // l'avant, éclats diagonaux courts derrière la tête.
+    ctx.fillStyle = rgba(cols.color, 0.96);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * flick, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = rgba(INK, 0.9);
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.fillStyle = rgba(cols.color2, 0.96);
+    ctx.beginPath();
+    ctx.arc(r * 0.14, 0, r * 0.62 * flick, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = rgba(CREAM, 0.96);
+    ctx.beginPath();
+    ctx.arc(r * 0.34, -r * 0.16, r * 0.28, 0, TAU);
+    ctx.fill();
+    grammarMark(ctx, 'feu', -r * 0.55, 0, 0, r * 0.85, cols, 0.85, t, 101);
   }
 
   ctx.restore();
 }
+
 
 // ---------------------------------------------------------------------------
 // Effets de zone / piliers / vagues / pièges
@@ -8267,11 +9964,9 @@ export function drawEffect(ctx, e, time = 0) {
   const fade = progress === null ? 1 : clamp(Math.min(progress / 0.12, (1 - progress) / 0.22), 0, 1);
   const grow = progress === null ? 1 : clamp(progress / 0.16, 0, 1);
   const facing = e.facing < 0 ? -1 : 1;
-  // Famille sprite de l'élément, frame tenue selon la progression.
-  // Forme dominante du sprite = emprise moteur (w/h/radius/range) ;
-  // Aucun pointillé en production ; plein = actif, fin pâle = à venir.
-  const fam = DA1_FAMILY[e.element];
-  const frame = da1Frame(progress);
+  // Vague 2 : forme code par archétype x grammaire, emprise moteur
+  // exacte (w/h/radius/range). Aucun pointillé en production ;
+  // plein = actif, fin pâle = télégraphe à venir.
 
   ctx.save();
   ctx.lineCap = 'round';
@@ -8287,48 +9982,22 @@ export function drawEffect(ctx, e, time = 0) {
   const fxBaseR = Math.max(30, num(e.radius,
     num(e.w, num(e.width, num(e.range, 200))) / 2));
   const fxAge = num(e.age, progress !== null ? progress * num(e.life, 1) : 999);
-  if (e.ult && fxAge <= 0.034) {
-    const flashK = 1 - fxAge / 0.034;
-    ctx.save();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = `rgba(250,245,234,${0.55 * flashK})`;
-    ctx.fillRect(x - 1100, y - 800, 2200, 1600);
-    ctx.fillStyle = `rgba(19,18,16,${0.15 * flashK})`;
-    for (let i = 0; i < 7; i++) {
-      const a = (facing > 0 ? 0 : Math.PI) + (i - 3) * 0.34;
-      const len = 760;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + Math.cos(a - 0.055) * len, y + Math.sin(a - 0.055) * len);
-      ctx.lineTo(x + Math.cos(a + 0.055) * len, y + Math.sin(a + 0.055) * len);
-      ctx.closePath();
-      ctx.fill();
-    }
-    drawContactSpark(ctx, x + facing * fxBaseR * 0.6, y,
-      facing > 0 ? 0 : Math.PI, 150, cols, flashK);
-    ctx.restore();
+  if (e.ult && fxAge <= 0.05) {
+    // Climax ultime bref (3 frames) : burst de grammaire borné à
+    // l'emprise de l'effet, jamais un voile plein écran durable.
+    const flashK = 1 - fxAge / 0.05;
+    grammarBurst(ctx, e.element, x, y, Math.min(fxBaseR, 90), cols,
+      flashK, t, 103, facing > 0 ? 0 : Math.PI);
+    drawContactSpark(ctx, x + facing * Math.min(fxBaseR, 90) * 0.6, y,
+      facing > 0 ? 0 : Math.PI, 40, cols, flashK);
     ctx.globalAlpha = fade;
-  } else if (progress !== null && progress < 0.16 && !e.telegraph) {
-    // Anticipation : chevrons qui convergent vers le centre de
-    // l'effet en se resserrant, orientés vers l'intérieur.
+  } else if (progress !== null && progress < 0.16 && !e.telegraph && e.element) {
+    // Anticipation : matière de grammaire qui converge vers le centre
+    // de l'effet pendant sa croissance, direction rentrante lisible.
     const k = progress / 0.16;
-    ctx.save();
-    ctx.strokeStyle = rgba(cols.color, (0.25 + 0.6 * k) * fade);
-    ctx.lineWidth = 3.2;
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * TAU + Math.PI / 4;
-      const rr = fxBaseR * (1.75 - 0.65 * k);
-      const cx = x + Math.cos(a) * rr, cy = y + Math.sin(a) * rr * 0.8;
-      const s = clamp(fxBaseR * 0.22, 10, 30);
-      const ux = -Math.cos(a), uy = -Math.sin(a);
-      const px = -uy, py = ux;
-      ctx.beginPath();
-      ctx.moveTo(cx - ux * s + px * s * 0.8, cy - uy * s + py * s * 0.8);
-      ctx.lineTo(cx + ux * s * 0.6, cy + uy * s * 0.6);
-      ctx.lineTo(cx - ux * s - px * s * 0.8, cy - uy * s - py * s * 0.8);
-      ctx.stroke();
-    }
-    ctx.restore();
+    suctionVectors(ctx, e.element, x, y, Math.min(fxBaseR, 80) * (1.15 - 0.35 * k),
+      cols, (0.2 + 0.4 * k) * fade, t, true);
+    ctx.globalAlpha = fade;
   }
   if (progress !== null && progress >= 0.10 && progress <= 0.42
       && !e.telegraph && kind !== 'arc' && kind !== 'reseau-orage') {
@@ -8342,7 +10011,7 @@ export function drawEffect(ctx, e, time = 0) {
     const sparkY = baseKind ? y - num(e.h, num(e.height, 120)) * 0.45 : y;
     drawContactSpark(ctx, x + facing * fxBaseR * 0.88, sparkY,
       facing > 0 ? 0 : Math.PI,
-      clamp(fxBaseR * (e.ult ? 0.95 : 0.58), 26, e.ult ? 190 : 118),
+      clamp(fxBaseR * 0.4, 18, e.ult ? 48 : 38),
       cols, sparkK * fade);
     ctx.globalAlpha = fade;
   }
@@ -8388,16 +10057,20 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.globalAlpha = fade;
       ctx.strokeStyle = rgba(cols.color, 0.9);
       ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(tx, ty, 34 + Math.sin(t * 16) * 4, 46 + Math.sin(t * 16) * 5, 0, 0, TAU);
-      ctx.stroke();
+      const tr = 30 + Math.sin(t * 16) * 3;
+      for (let i = 0; i < 4; i++) {
+        const a0 = i * Math.PI / 2 + 0.35;
+        ctx.beginPath();
+        ctx.ellipse(tx, ty, tr * 0.78, tr, 0, a0, a0 + 0.85);
+        ctx.stroke();
+      }
       ctx.fillStyle = rgba(cols.color2, 0.95);
       ctx.beginPath();
       ctx.arc(tx, ty, 3.5, 0, TAU);
       ctx.fill();
     } else {
       const [lx, ly] = pts[pts.length - 1];
-      drawSprite(ctx, 'eclair', frame, lx, ly, 176, { alpha: 0.66 * fade, tone: cols.color, tone2: cols.color2 });
+      grammarBurst(ctx, 'foudre', lx, ly, 40, cols, 0.85 * fade, t, 107);
       jag(baseW * 2.6, rgba(cols.color, 0.4), 0.85);
       jag(baseW * 1.4, rgba(cols.color2, 0.95), 1);
       jag(Math.max(1.4, baseW * 0.55), rgba(INK, 0.9), 1);
@@ -8415,8 +10088,45 @@ export function drawEffect(ctx, e, time = 0) {
     // Sol fracturé : fissures rayonnantes au sol sur toute la largeur
     // des plaques, lueur dans les failles, poussière qui monte.
     const w = num(e.w, 775);
-    drawSprite(ctx, 'rocher', frame, x, y - 26, w * 0.66,
-      { alpha: 0.50 * fade, squashY: 0.42, tone: cols.color, tone2: cols.color2 });
+    // Plaques soulevées en séquence (5 plaques, progression = temps) :
+    // masses facettées qui montent du sol puis retombent.
+    {
+      const count = Math.max(1, Math.round(num(e.count, 5)));
+      const prog = progress === null ? 0.5 : progress;
+      for (let i = 0; i < count; i++) {
+        const fx = x - w / 2 + ((i + 0.5) / count) * w;
+        const local = clamp(prog * count - i, 0, 1);
+        const rise = Math.sin(local * Math.PI) * 118;
+        if (rise > 4) {
+          const pw = w / count * 0.44;
+          ctx.fillStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.94 * fade);
+          ctx.strokeStyle = rgba(INK, 0.8 * fade);
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(fx - pw, y + 2);
+          ctx.lineTo(fx - pw * 0.72, y - rise);
+          ctx.lineTo(fx + pw * 0.55, y - rise - 10);
+          ctx.lineTo(fx + pw, y + 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.strokeStyle = rgba(CREAM, 0.9 * fade);
+          ctx.lineWidth = 2.6;
+          line(ctx, fx - pw * 0.72, y - rise, fx + pw * 0.55, y - rise - 10);
+          ctx.strokeStyle = 'rgba(20,12,5,0.55)';
+          ctx.lineWidth = 1.6;
+          line(ctx, fx - pw * 0.2, y - rise, fx + pw * 0.1, y - 4);
+          for (let j = 0; j < 3; j++) {
+            grammarMark(ctx, 'terre', fx + (j - 1) * pw * 0.7,
+              y - rise - 18 - hash(i * 457 + j) * 16, -Math.PI / 2,
+              9 + hash(i * 461 + j) * 6, cols, 0.9 * fade, t, i * 9 + j);
+          }
+        }
+      }
+      ctx.strokeStyle = rgba(INK, 0.85 * fade);
+      ctx.lineWidth = 3;
+      line(ctx, x - w / 2, y + 2, x + w / 2, y + 2);
+    }
     ctx.fillStyle = rgba(cols.color, 0.30);
     ctx.beginPath();
     ctx.ellipse(x, y + 3, w / 2, 11, 0, 0, TAU);
@@ -8447,11 +10157,19 @@ export function drawEffect(ctx, e, time = 0) {
     // les bords sont des traits de pinceau le long des limites.
     const range = num(e.range, num(e.w, 220));
     const halfH = 30 + range * 0.36;
-    drawSprite(ctx, fam || 'explosion', frame, x + facing * range * 0.78, y,
-      range * 1.02, { alpha: 0.44 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+    // Le cône ne passe jamais sous le sol : clip à la plateforme sous
+    // l'origine (bord bas du trapèze moteur tronqué au sol).
+    ctx.save();
+    const coneGround = platformBelow(x, y)?.top ?? 0;
+    if (coneGround !== null && coneGround > y - halfH) {
+      ctx.beginPath();
+      ctx.rect(x - range - 60, y - halfH - 60, range * 2 + 120,
+        coneGround + 2 - (y - halfH - 60));
+      ctx.clip();
+    }
     ctx.globalCompositeOperation = 'multiply';
     // Lavis dilué en forme de flamme (pointe effilée, pas de trapèze).
-    const grad = rgba(cols.color, 0.30); // aplat deux tons
+    const grad = rgba(cols.color, 0.16); // aplat deux tons
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(x, y - 9);
@@ -8477,11 +10195,7 @@ export function drawEffect(ctx, e, time = 0) {
         5.5 - Math.abs(lane) * 2.2, 0.7,
         rgba(i % 3 ? cols.color : cols.color2, 0.44 * fade), i * 17 + 9, 0);
     }
-    // Bords = limites exactes, en trait de pinceau effilé, pas en règle.
-    inkSegment(ctx, x, y - 10, x + facing * range, y - halfH * 0.55,
-      2.6, 0.8, rgba(INK, 0.55 * fade), 41, 0);
-    inkSegment(ctx, x, y + 10, x + facing * range, y + halfH * 0.55,
-      2.6, 0.8, rgba(INK, 0.55 * fade), 43, 0);
+    // Portée lue aux pointes des langues, aucun tick rectiligne.
     // Braises dans le cône.
     for (let i = 0; i < 14; i++) {
       const phase = (t * (1.6 + hash(i * 271)) + hash(i * 277)) % 1;
@@ -8495,39 +10209,44 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.fill();
     }
     ctx.globalCompositeOperation = 'source-over';
+    ctx.restore();
   } else if (kind === 'phenix') {
     // Comète phénix : orbe incandescente, ailes de flamme latérales,
     // queue de braises opposée à la trajectoire.
     const ang = Math.atan2(num(e.vy, 0), num(e.vx, facing));
     const r = num(e.radius, 56);
-    drawSprite(ctx, 'explosion', frame, x, y, r * 3.6,
-      { alpha: 0.58 * fade, rot: ang, tone: cols.color, tone2: cols.color2 });
+    // Queue d'historique de la comète, opposée au trajet réel.
+    const hist = trailPoints(e, x, y, t, 0.34);
+    if (hist.length >= 2) {
+      ribbonBand(ctx, hist, r * 0.72, 3, rgba(cols.color, 0.22 * fade));
+      grammarPath(ctx, 'feu', hist, cols, 0.85 * fade, 6, t, 109);
+    }
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(ang);
     ctx.globalCompositeOperation = 'multiply';
     const flap = Math.sin(t * 21) * 0.25;
     for (const side of [-1, 1]) {
-      ctx.fillStyle = rgba(cols.color, 0.75);
+      ctx.fillStyle = rgba(cols.color, 0.58);
       ctx.beginPath();
-      ctx.moveTo(r * 0.2, side * r * 0.3);
-      ctx.quadraticCurveTo(-r * 0.7, side * r * (1.5 + flap),
-        -r * 1.9, side * r * (1.15 + flap));
-      ctx.quadraticCurveTo(-r * 1.1, side * r * 0.55, -r * 0.5, side * r * 0.25);
+      ctx.moveTo(r * 0.2, side * r * 0.26);
+      ctx.quadraticCurveTo(-r * 0.45, side * r * (0.92 + flap),
+        -r * 1.12, side * r * (0.74 + flap));
+      ctx.quadraticCurveTo(-r * 0.68, side * r * 0.4, -r * 0.4, side * r * 0.2);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = rgba(cols.color2, 0.8);
+      ctx.fillStyle = rgba(cols.color2, 0.62);
       ctx.beginPath();
       ctx.moveTo(r * 0.1, side * r * 0.22);
-      ctx.quadraticCurveTo(-r * 0.6, side * r * (1.05 + flap),
-        -r * 1.35, side * r * (0.8 + flap));
-      ctx.quadraticCurveTo(-r * 0.8, side * r * 0.4, -r * 0.4, side * r * 0.15);
+      ctx.quadraticCurveTo(-r * 0.5, side * r * (0.92 + flap),
+        -r * 1.05, side * r * (0.7 + flap));
+      ctx.quadraticCurveTo(-r * 0.64, side * r * 0.38, -r * 0.4, side * r * 0.15);
       ctx.closePath();
       ctx.fill();
     }
     // Queue de flammes.
     for (let i = -2; i <= 2; i++) {
-      const len = r * (2.1 - Math.abs(i) * 0.32)
+      const len = r * (1.12 - Math.abs(i) * 0.2)
         * (0.85 + 0.3 * Math.sin(t * 26 + i * 1.9));
       ctx.fillStyle = rgba(i % 2 ? cols.color : cols.color2, 0.65);
       ctx.beginPath();
@@ -8537,12 +10256,26 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.closePath();
       ctx.fill();
     }
-    const grad = rgba(cols.color, 0.55); // aplat deux tons
-    ctx.fillStyle = grad;
-    ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 0;
+    // Comète : noyau dense réduit, le bord avant de l'ellipse moteur
+    // est marqué par un arc encre, pas par une orbe pleine.
+    ctx.strokeStyle = rgba(INK, 0.85);
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.ellipse(0, 0, r * 1.05, r * 0.72, 0, 0, TAU);
+    ctx.ellipse(0, 0, r, r * 0.82, 0, -1.15, 1.15);
+    ctx.stroke();
+    // Noyau réduit décalé à la tête de comète : le corps du
+    // combattant (dessiné après l'effet) reste entièrement visible.
+    ctx.fillStyle = rgba(cols.color, 0.92);
+    ctx.beginPath();
+    ctx.ellipse(r * 0.55, 0, r * 0.34, r * 0.3, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = rgba(cols.color2, 0.95);
+    ctx.beginPath();
+    ctx.ellipse(r * 0.62, 0, r * 0.19, r * 0.15, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = rgba(CREAM, 0.95);
+    ctx.beginPath();
+    ctx.arc(r * 0.62, -r * 0.09, r * 0.12, 0, TAU);
     ctx.fill();
     ctx.restore();
     ctx.globalCompositeOperation = 'source-over';
@@ -8573,8 +10306,13 @@ export function drawEffect(ctx, e, time = 0) {
       line(ctx, fx, fy + 20, fx + Math.sin(t * 9 + i) * 3, fy);
     }
     ctx.globalCompositeOperation = 'source-over';
-    if (fam) drawSprite(ctx, fam, frame, x, y - h * 0.52,
-      Math.max(w * 2.5, h * 0.92), { alpha: 0.62 * fade, tone: cols.color, tone2: cols.color2 });
+    if (e.element) {
+      for (let i = 0; i < 3; i++) {
+        const frac = 0.25 + i * 0.28;
+        grammarMark(ctx, e.element, x, y - h * frac, -Math.PI / 2,
+          clamp(w * 0.42, 12, 30), cols, 0.8 * fade, t, i * 11 + 5);
+      }
+    }
     // Bords verticaux pleins = largeur exacte de la colonne moteur.
     ctx.strokeStyle = rgba(INK, 0.5 * fade);
     ctx.lineWidth = 2.2;
@@ -8588,10 +10326,16 @@ export function drawEffect(ctx, e, time = 0) {
   } else if (kind.includes('wave') || kind.includes('vague') || kind.includes('tsunami')) {
     // Vague : (x, y) = base, crête orientée selon facing.
     const w = num(e.w, num(e.width, 170));
-    const h = num(e.h, num(e.height, 105)) * (0.4 + 0.6 * grow);
-    drawSprite(ctx, e.element === 'glace' ? 'cristal' : 'vague', frame,
-      x, y - h * 0.48, w * 1.62, { alpha: 0.62 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
-    const grad = rgba(cols.color, 0.30); // aplat deux tons
+    const hFull = num(e.h, num(e.height, 105));
+    const h = hFull * (0.4 + 0.6 * grow);
+    // Traînée d'historique au sol (vague/glacier voyageurs).
+    const hist = trailPoints(e, x, y, t, 0.4);
+    if (hist.length >= 2 && Math.abs(num(e.vx, 0)) > 30) {
+      grammarPath(ctx, e.element || 'eau',
+        hist.map(([hx, hy]) => [hx, hy - 6]), cols, 0.6 * fade, 5, t, 113);
+    }
+    // Front lu à la crête en S, aucun trait rectiligne (artefact).
+    const grad = rgba(cols.color, e.element === 'eau' ? 0.58 : 0.42);
     ctx.fillStyle = grad;
     ctx.shadowColor = cols.glow;
     ctx.shadowBlur = 0;
@@ -8625,6 +10369,16 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.ellipse(x, y + 3, w * 0.62, 9, 0, 0, TAU);
       ctx.fill();
     }
+    // Filets S internes : la masse est un ruban enroulé, pas un bloc.
+    if (e.element === 'eau') {
+      for (let i = 0; i < 3; i++) {
+        const yy = y - h * (0.3 + i * 0.24);
+        grammarPath(ctx, 'eau',
+          [[x - facing * w * 0.42, yy + 14], [x - facing * w * 0.12, yy - 12],
+           [x + facing * w * 0.2, yy + 12], [x + facing * w * 0.44, yy - 16]],
+          cols, 0.95 * fade, 7, t, 121 + i);
+      }
+    }
     // Écume sur la crête.
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = rgba(cols.color2, 0.9);
@@ -8639,8 +10393,13 @@ export function drawEffect(ctx, e, time = 0) {
   } else if (kind.includes('trap') || kind.includes('piege') || kind.includes('sol')) {
     // Piège au sol : nappe élémentaire + pics / flammes animés.
     const w = num(e.w, num(e.width, 150));
-    if (fam) drawSprite(ctx, fam, frame, x, y - 12, w * 1.3,
-      { alpha: 0.48 * fade, squashY: 0.4, tone: cols.color, tone2: cols.color2 });
+    if (e.element) {
+      grammarPath(ctx, e.element,
+        [[x - w / 2, y], [x, y - 10], [x + w / 2, y]], cols, 0.8 * fade, 4.4, t, 127);
+    }
+    ctx.strokeStyle = rgba(INK, 0.8 * fade);
+    ctx.lineWidth = 2.6;
+    line(ctx, x - w / 2, y + 3, x + w / 2, y + 3);
     ctx.fillStyle = rgba(cols.color, 0.32);
     ctx.beginPath();
     ctx.ellipse(x, y + 2, w / 2, 10, 0, 0, TAU);
@@ -8669,44 +10428,55 @@ export function drawEffect(ctx, e, time = 0) {
     const h = hFull * grow;
     const w = num(e.w, num(e.width, num(e.radius, 60) * 2)); // largeur = diamètre de la zone
     const baseY = y + hFull / 2; // y = centre de la zone, colonne centrée dessus
-    drawSprite(ctx, 'tornade', frame, x, y, Math.max(w * 1.65, h * 0.78),
-      { alpha: 0.62 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+    // Colonne de chevrons dans l'emprise exacte (largeur = diamètre
+    // moteur) ; aucun contour elliptique fermé (disque/bouclier).
+    suctionVectors(ctx, e.element || 'air', x, y, w * 0.42, cols, 0.85 * fade, t, true);
     ctx.globalCompositeOperation = 'multiply';
     for (let i = 0; i < 11; i++) {
       const f01 = i / 10;
       const ey = baseY - f01 * h;
       const ew = w * (0.32 + 0.68 * f01) * (0.9 + 0.1 * Math.sin(t * 8 + i));
-      ctx.strokeStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.16 + 0.5 * (1 - f01 * 0.55));
+      const ex = x + Math.sin(t * 5 + i * 0.9) * 7 * f01;
+      ctx.strokeStyle = rgba(INK, 0.55 * fade);
+      ctx.lineWidth = 7.7 - f01 * 2.5;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, ew / 2, ew * 0.14, 0, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = rgba(i % 2 ? cols.color2 : cols.color,
+        Math.max(0.62, 0.28 + 0.55 * (1 - f01 * 0.55)) * fade);
       ctx.lineWidth = 5.5 - f01 * 2.5;
       ctx.beginPath();
-      ctx.ellipse(x + Math.sin(t * 5 + i * 0.9) * 7 * f01, ey, ew / 2, ew * 0.14, 0, 0, TAU);
+      ctx.ellipse(ex, ey, ew / 2, ew * 0.14, 0, 0, TAU);
       ctx.stroke();
     }
     ctx.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < 5; i++) {
+      grammarMark(ctx, 'air', x + Math.sin(t * 6 + i * 1.7) * w * 0.16,
+        baseY - h * (0.12 + i * 0.19), -Math.PI / 2, 15, cols,
+        0.9 * fade, t, 141 + i);
+    }
   } else if (kind.includes('explosion') || kind.includes('ring') || kind.includes('anneau') || kind.includes('seisme') || kind.includes('shock')) {
     // Onde de choc expansée.
     const p = progress === null ? (t % 0.7) / 0.7 : progress;
     const maxR = num(e.radius, num(e.r, 130));
     const r = maxR * (0.15 + 0.85 * p);
-    // Sprite réduit, dilué et poussé vers l'avant : la masse rouge ne
-    // recouvre plus le combattant au centre, l'anneau code dit le rayon.
-    drawSprite(ctx, e.element === 'feu' ? 'explosion' : (fam || 'impact'),
-      da1Frame(p), x + facing * maxR * 0.26, y - maxR * 0.08, maxR * 2.2,
-      { alpha: 0.48 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+    // Burst de grammaire dont les pointes touchent le rayon moteur ;
+    // le centre reste lisible, le combattant n'est pas recouvert.
+    if (e.element) {
+      grammarBurst(ctx, e.element, x, y, maxR, cols,
+        0.9 * fade * (1 - p * 0.55), t, 131, e.fan ? (facing > 0 ? 0 : Math.PI) : null);
+    }
     ctx.globalCompositeOperation = 'multiply';
-    ctx.strokeStyle = rgba(cols.color2, 0.55 * (1 - p));
-    ctx.lineWidth = 7 * (1 - p) + 1.5;
-    ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 0;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, TAU);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = rgba(cols.color, 0.30 * (1 - p));
-    ctx.lineWidth = 16 * (1 - p) + 2;
-    ctx.beginPath();
-    ctx.arc(x, y, r * 0.82, 0, TAU);
-    ctx.stroke();
+    // Front d'explosion en arcs interrompus au rayon moteur, jamais
+    // de disque plein qui avale les deux combattants.
+    ctx.strokeStyle = rgba(cols.color2, 0.7 * (1 - p));
+    ctx.lineWidth = 5 * (1 - p) + 1.5;
+    for (let i = 0; i < 5; i++) {
+      const a0 = i * TAU / 5 + hash(i * 31) * 0.3;
+      ctx.beginPath();
+      ctx.arc(x, y, r, a0, a0 + 0.72);
+      ctx.stroke();
+    }
     if (e.fan) {
       // Éventail final du Phénix : cinq langues de flamme en éventail
       // vers l'avant, dans l'ellipse d'explosion moteur.
@@ -8755,17 +10525,26 @@ export function drawEffect(ctx, e, time = 0) {
     rr(ctx, 0, -thick * 0.18, len, thick * 0.36, thick * 0.18);
     ctx.fill();
     ctx.restore();
-    if (fam) drawSprite(ctx, fam, frame,
-      x + Math.cos(ang) * len, y + Math.sin(ang) * len, thick * 4.4,
-      { alpha: 0.64 * fade, rot: ang, tone: cols.color, tone2: cols.color2 });
+    if (e.element) {
+      grammarMark(ctx, e.element,
+        x + Math.cos(ang) * len, y + Math.sin(ang) * len, ang,
+        clamp(thick * 0.9, 14, 36), cols, 0.9 * fade, t, 137);
+    }
   } else if (kind.includes('slash') || kind.includes('lame')) {
     // Arc de lame.
     const r = num(e.radius, num(e.r, 74));
     const sweep = progress === null ? 0.6 : progress;
     const a0 = -1.25 + sweep * 0.7;
     const a1 = a0 + 1.5;
-    drawSprite(ctx, 'slash', da1Frame(sweep), x, y, r * 3.0,
-      { alpha: 0.64 * fade, rot: (a0 + a1) / 2 * facing, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+    if (e.element) {
+      const arcPts = [];
+      for (let i = 0; i <= 8; i++) {
+        const a = a0 + (a1 - a0) * (i / 8);
+        const aa = facing > 0 ? a : Math.PI - a;
+        arcPts.push([x + Math.cos(aa) * r, y + Math.sin(aa) * r]);
+      }
+      grammarPath(ctx, e.element, arcPts, cols, 0.9 * fade, 5, t, 139);
+    }
     ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = rgba(cols.color2, 0.9);
     ctx.lineWidth = 7;
@@ -8785,7 +10564,16 @@ export function drawEffect(ctx, e, time = 0) {
     // Zone de gel : voile glacé + cristaux.
     const r = num(e.radius, num(e.r, 150)) * grow;
     const ry = (num(e.h, num(e.height, r * 2)) / 2) * grow; // ellipse = zone moteur
-    drawSprite(ctx, 'cristal', frame, x, y, r * 2.5, { alpha: 0.52 * fade, tone: cols.color, tone2: cols.color2 });
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * TAU + t * 0.7;
+      grammarMark(ctx, 'glace', x + Math.cos(a) * r * 0.55, y + Math.sin(a) * ry * 0.55,
+        a, clamp(r * 0.3, 12, 34), cols, 0.8 * fade, t, i * 13 + 7);
+    }
+    ctx.strokeStyle = rgba(INK, 0.8 * fade);
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(x, y, num(e.radius, num(e.r, 150)), num(e.h, num(e.height, r * 2)) / 2, 0, 0, TAU);
+    ctx.stroke();
     const grad = rgba(cols.color, 0.22); // aplat deux tons
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -8811,8 +10599,12 @@ export function drawEffect(ctx, e, time = 0) {
     // moteur w×h, bords latéraux pleins = emprise, sprite en tête.
     const w = num(e.w, num(e.width, 260));
     const h = num(e.h, num(e.height, 240));
-    if (fam) drawSprite(ctx, fam, frame, x, y - h * 0.42, w * 0.95,
-      { alpha: 0.56 * fade, tone: cols.color, tone2: cols.color2 });
+    if (e.element) {
+      for (let i = 0; i < 4; i++) {
+        grammarMark(ctx, e.element, x - w / 2 + ((i + 0.5) / 4) * w, y - h * 0.42,
+          Math.PI / 2, clamp(w * 0.14, 14, 36), cols, 0.8 * fade, t, i * 17 + 11);
+      }
+    }
     ctx.strokeStyle = rgba(INK, 0.45 * fade);
     ctx.lineWidth = 2;
     line(ctx, x - w / 2, y - h / 2, x - w / 2, y + h / 2);
@@ -8831,8 +10623,10 @@ export function drawEffect(ctx, e, time = 0) {
     // Dôme (famille code) : arc d'encre plein = frontière, sprite
     // famille dilué dedans, base au sol.
     const r = num(e.radius, num(e.r, num(e.w, 220) / 2));
-    if (fam) drawSprite(ctx, fam, frame, x, y - r * 0.42, r * 2.2,
-      { alpha: 0.50 * fade, tone: cols.color, tone2: cols.color2 });
+    if (e.element) {
+      grammarMark(ctx, e.element, x, y - r * 0.45, -Math.PI / 2,
+        clamp(r * 0.5, 16, 44), cols, 0.75 * fade, t, 149);
+    }
     ctx.fillStyle = rgba(cols.color, 0.14 * fade);
     ctx.beginPath();
     ctx.arc(x, y, r, Math.PI, 0);
@@ -8879,9 +10673,29 @@ export function drawEffect(ctx, e, time = 0) {
     const r = num(e.radius, num(e.r, num(e.w, 190) / 2)) * (0.35 + 0.65 * grow);
     const ry = (num(e.h, num(e.height, num(e.radius, 95) * 2)) / 2) * (0.35 + 0.65 * grow);
     const pulse = 0.9 + 0.1 * Math.sin(t * 6);
-    if (fam) drawSprite(ctx, kind.includes('dash') ? 'slash' : fam, frame,
-      x, y, r * 2.7, { alpha: (progress === null ? 0.42 : 0.62) * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
-    const grad = rgba(cols.color, 0.26); // aplat deux tons
+    // Bord exact de la zone dès la première frame (le remplissage
+    // croît, la frontière dangereuse ne ment jamais), vecteurs de
+    // grammaire rentrants : nova/aspiration lisible.
+    {
+      const rFull = num(e.radius, num(e.r, num(e.w, 190) / 2));
+      const ryFull = num(e.h, num(e.height, num(e.radius, 95) * 2)) / 2;
+      // Bord dangereux en arcs interrompus sur l'ellipse moteur.
+      ctx.strokeStyle = rgba(INK, 0.8 * fade);
+      ctx.lineWidth = 2.8;
+      for (let i = 0; i < 6; i++) {
+        const a0 = i * TAU / 6 + 0.22;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rFull, ryFull, 0, a0, a0 + 0.62);
+        ctx.stroke();
+      }
+      if (e.element) {
+        suctionVectors(ctx, e.element, x, y, rFull * 0.6, cols,
+          0.45 * fade, t, true);
+        grammarMark(ctx, e.element, x, y, facing > 0 ? 0 : Math.PI,
+          clamp(rFull * 0.34, 12, 32), cols, 0.8 * fade, t, 151);
+      }
+    }
+    const grad = rgba(cols.color, 0.16); // aplat deux tons
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.ellipse(x, y, r * pulse, ry * pulse, 0, 0, TAU);
@@ -8911,29 +10725,8 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  // Motif signature (vague 6) : silhouette d'effet unique par élément
-  // par-dessus la forme de zone/cône/dash/ultime, alpha plafonné,
-  // sous les combattants — lisible sans masquer hitbox ni personnage.
-  // Arc électrique, rupture et phénix ont déjà leur silhouette propre.
-  if (e.element && kind !== 'arc' && kind !== 'reseau-orage'
-      && kind !== 'rupture' && kind !== 'phenix'
-      && !kind.includes('explosion') && !kind.includes('ring')
-      && !kind.includes('tornado') && !kind.includes('wave')
-      && !kind.includes('vague') && !kind.includes('pillar')
-      && !kind.includes('pilier') && !kind.includes('geyser')
-      && !(kind === 'cone' && e.element === 'feu')) {
-    const mw = num(e.w, num(e.width, num(e.range, num(e.radius, 95) * 2)));
-    const mh = num(e.h, num(e.height, num(e.radius, 70) * 1.5));
-    const baseKind = kind.includes('pillar') || kind.includes('pilier')
-      || kind.includes('geyser') || kind.includes('wave')
-      || kind.includes('vague') || kind.includes('tsunami')
-      || kind.includes('trap') || kind.includes('piege');
-    const mx = kind === 'cone' || kind.includes('beam') || kind.includes('rayon')
-      ? x + facing * mw * 0.45 : x;
-    drawElementMotif(ctx, e.element, mx, baseKind ? y - mh * 0.42 : y,
-      mw, Math.max(50, mh), cols, t, fade);
-  }
-
+  // Pas de motif superposé : la forme de l'action porte seule la
+  // lecture, aucune image dominante par-dessus la hitbox.
   // Couche d'impact commune : anneau d'onde qui s'étend à l'apparition,
   // braises/éclats élémentaires qui montent pendant la vie de l'effet.
   if (progress !== null && progress < 0.4) {
@@ -8945,7 +10738,7 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.strokeStyle = rgba(cols.color2, 0.9);
     ctx.lineWidth = 5 * (1 - rp) + 1.2;
     ctx.beginPath();
-    ctx.ellipse(x, y, baseR * (0.35 + rp * 1.15), baseR * (0.35 + rp * 1.15) * 0.42, 0, 0, TAU);
+    ctx.ellipse(x, y, Math.min(baseR, 90) * (0.3 + rp * 0.8), Math.min(baseR, 90) * (0.3 + rp * 0.8) * 0.42, 0, 0.3, Math.PI - 0.3);
     ctx.stroke();
     ctx.restore();
   }
@@ -8953,7 +10746,7 @@ export function drawEffect(ctx, e, time = 0) {
   ctx.globalCompositeOperation = 'multiply';
   const emberBaseY = kind.includes('pillar') || kind.includes('wave') || kind.includes('trap') ? y : y + num(e.radius, 60) * 0.5;
   const emberW = num(e.w, num(e.width, num(e.radius, 90) * 1.6));
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 7; i++) {
     const phase = (t * (0.55 + hash(i * 181) * 0.7) + hash(i * 191)) % 1;
     const ex = x + (hash(i * 193) - 0.5) * emberW + Math.sin(t * 6 + i * 2.2) * 5;
     const ey = emberBaseY - phase * (70 + hash(i * 197) * 80);
@@ -8961,7 +10754,7 @@ export function drawEffect(ctx, e, time = 0) {
     if (e.element && ELEMENT_FX[e.element]) {
       drawElementGlyph(ctx, e.element, ex, ey, 4 + hash(i * 199) * 5.5,
         -Math.PI / 2 + Math.sin(t * 7 + i) * 0.4, cols,
-        0.75 * fade * (1 - phase), i * 11);
+        0.55 * fade * (1 - phase), i * 11);
     } else {
       ctx.fillStyle = rgba(i % 3 ? cols.color : cols.color2, 0.75 * fade * (1 - phase));
       ctx.beginPath();
@@ -8993,12 +10786,38 @@ export function drawObject(ctx, o, time = 0) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.globalAlpha = armed ? 1 : 0.45 + 0.3 * Math.sin(t * 16);
-  // Fond sprite postérisé pour les objets non-plateformes :
-  // la forme code reste la frontière lisible de la boîte moteur.
+  // Vague 2 : aucun fond image. Anneau de déclenchement au rayon
+  // moteur exact quand il existe, bord de boîte exact une fois armé
+  // (pâle pulsant avant armement), durée restante sur le bord bas.
   if (!o.platform) {
-    const fam = DA1_FAMILY[o.element];
-    if (fam) drawSprite(ctx, fam, armed ? 1 : 0, x, y,
-      Math.max(w, h) * 1.9, { alpha: 0.42 * lifeK, tone: cols.color, tone2: cols.color2 });
+    const trig = num(o.triggerRadius, 0);
+    if (trig > 0) {
+      // Rayon de déclenchement : ticks aux deux bords au sol + vecteurs
+      // courts, aucun anneau fermé autour de l'objet.
+      const aspiration = type.includes('vortex-rappel')
+        || type.includes('poche-vide') || type.includes('cyclone-aspirant');
+      if (o.element !== 'feu' && o.element !== 'eau' && !aspiration) {
+        ctx.strokeStyle = rgba(INK, (armed ? 0.75 : 0.4) * lifeK);
+        ctx.lineWidth = 2.6;
+        for (const side of [-1, 1]) {
+          line(ctx, x + side * trig, y + h / 2 - 14, x + side * trig, y + h / 2 + 2);
+        }
+      }
+      if (o.element) {
+        suctionVectors(ctx, o.element, x, y,
+          trig * (aspiration ? 0.85 : 0.55), cols,
+          (armed ? (aspiration ? 0.9 : 0.45) : 0.25) * lifeK, t, true);
+      }
+    }
+    // Feu/Eau : aucun coin ni barre rectangulaire (artefacts lus
+    // comme des carrés parasites) ; la forme porte l'emprise.
+    const noFrame = type.includes('vortex-rappel') || type.includes('poche-vide')
+      || type.includes('cyclone-aspirant') || type.includes('onde-faille')
+      || type.includes('faille-sismique');
+    if (o.element !== 'feu' && o.element !== 'eau' && !noFrame) {
+      exactBorder(ctx, x, y, w, h, cols,
+        (armed ? 0.55 : 0.3) * lifeK, lifeK);
+    }
   }
 
   if (o.platform) {
@@ -9015,12 +10834,14 @@ export function drawObject(ctx, o, time = 0) {
       ctx.shadowColor = cols.glow;
       ctx.shadowBlur = 0;
       ctx.beginPath();
-      ctx.ellipse(x, y, (w / 2) * squash, (h / 2 + 8) / squash, 0, 0, TAU);
+      ctx.ellipse(x, y + 6, (w / 2) * 0.82 * squash, (h / 2 + 16) / squash, 0, 0, TAU);
       ctx.fill();
       ctx.stroke();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(19,18,16,0.65)';
-      line(ctx, x - w / 2 + 6, top + 2, x + w / 2 - 6, top + 2);
+      for (const dx of [-24, 0, 24]) {
+        grammarMark(ctx, 'air', x + dx, y + h / 2 + 18, -Math.PI / 2,
+          14, cols, 0.85, t, 151 + dx);
+      }
       ctx.fillStyle = 'rgba(250,245,234,0.9)';
       ctx.beginPath();
       ctx.arc(x - w * 0.24, y - 4, 4.5, 0, TAU);
@@ -9071,15 +10892,23 @@ export function drawObject(ctx, o, time = 0) {
       ctx.shadowColor = cols.glow;
       ctx.shadowBlur = 0;
       ctx.beginPath();
-      ctx.moveTo(x - w / 2, top);
-      ctx.lineTo(x + w / 2, top);
-      ctx.lineTo(x + dir * w * 0.18, top + h + 18);
+      ctx.moveTo(x - w / 2, top + 4);
+      ctx.lineTo(x - w * 0.34, top);
+      ctx.lineTo(x + w * 0.38, top);
+      ctx.lineTo(x + w / 2, top + 6);
+      ctx.lineTo(x + dir * w * 0.2, top + h + 20);
+      ctx.lineTo(x - dir * w * 0.28, top + h + 8);
       ctx.closePath();
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(19,18,16,0.65)';
-      ctx.lineWidth = 2.4;
-      line(ctx, x - w / 2 + 3, top + 1.5, x + w / 2 - 3, top + 1.5);
+      ctx.strokeStyle = rgba(CREAM, 0.9);
+      ctx.lineWidth = 2.6;
+      line(ctx, x - w * 0.34, top + 1.5, x + w * 0.38, top + 1.5);
+      for (let i = 0; i < 5; i++) {
+        const fx = x - w / 2 + ((i + 0.5) / 5) * w;
+        grammarMark(ctx, 'terre', fx, top + h + 16 + hash(i * 431) * 6,
+          -Math.PI / 2, 8 + hash(i * 433) * 5, cols, 0.85, t, i * 7);
+      }
       ctx.strokeStyle = 'rgba(20,12,5,0.55)';
       ctx.lineWidth = 1.6;
       line(ctx, x - w * 0.28, top + 4, x, top + h + 8);
@@ -9101,19 +10930,82 @@ export function drawObject(ctx, o, time = 0) {
       ctx.closePath();
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(19,18,16,0.65)';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = rgba(CREAM, 0.9);
+      ctx.lineWidth = 2.6;
       line(ctx, x - w * 0.36, top + 1.5, x + w * 0.38, top + 1.5);
       ctx.strokeStyle = 'rgba(20,12,5,0.5)';
       ctx.lineWidth = 1.6;
       line(ctx, x - w * 0.2, top + 4, x - w * 0.05, top + h - 3);
       line(ctx, x + w * 0.22, top + 4, x + w * 0.1, top + h - 4);
+      for (let i = 0; i < 6; i++) {
+        const fx = x - w / 2 + ((i + 0.5) / 6) * w;
+        grammarMark(ctx, 'terre', fx, top + h + 5 + hash(i * 437) * 5,
+          -Math.PI / 2, 7 + hash(i * 439) * 5, cols,
+          0.85 * Math.max(0.25, lifeK), t, i * 11);
+      }
       if (lifeK < 0.35) {
         ctx.strokeStyle = 'rgba(10,14,24,0.7)';
         for (let i = 0; i < 4; i++) {
           const fx = x + (hash(i * 419) - 0.5) * w * 0.8;
           line(ctx, fx, top + 3, fx + (hash(i * 421) - 0.5) * 18, top + h - 3);
         }
+      }
+    } else if (type.includes('bulle-flottaison')) {
+      // Bulle de flottaison : dôme translucide, dessus plat = surface
+      // solide moteur, rubans S sous la coque.
+      ctx.fillStyle = rgba(cols.color, 0.13);
+      ctx.strokeStyle = rgba(cols.color2, 0.95);
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(x, y, w * 0.4, h / 2 + 9, 0, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+      grammarPath(ctx, 'eau',
+        [[x - w * 0.32, top + h * 0.55], [x - w * 0.1, top + h * 0.3],
+         [x + w * 0.12, top + h * 0.6], [x + w * 0.32, top + h * 0.35]],
+        cols, 0.8, 3, t, 9);
+      ctx.fillStyle = 'rgba(250,245,234,0.9)';
+      ctx.beginPath();
+      ctx.arc(x - w * 0.26, top + h * 0.45, 4, 0, TAU);
+      ctx.fill();
+    } else if (type.includes('rempart') || type.includes('mur')) {
+      // Mur : plaques facettées empilées dans la boîte exacte, joints
+      // encre, dessus = surface solide moteur.
+      const rows = Math.max(3, Math.round(h / 38));
+      for (let i = 0; i < rows; i++) {
+        const ry = top + (i / rows) * h, rh = h / rows;
+        const off = (i % 2 ? 1 : -1) * w * 0.06;
+        ctx.fillStyle = rgba(i % 2 ? cols.color : cols.color2, 0.88);
+        ctx.strokeStyle = rgba(INK, 0.75);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x - w / 2 + 3, ry + rh);
+        ctx.lineTo(x - w / 2 + 7 + off, ry + 2);
+        ctx.lineTo(x + w / 2 - 7 + off, ry + 2);
+        ctx.lineTo(x + w / 2 - 3, ry + rh);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(20,12,5,0.5)';
+        ctx.lineWidth = 1.5;
+        line(ctx, x - w * 0.18 + off, ry + 3, x - w * 0.05, ry + rh - 2);
+        line(ctx, x + w * 0.2 + off, ry + 3, x + w * 0.08, ry + rh - 2);
+      }
+      ctx.strokeStyle = rgba(CREAM, 0.9);
+      ctx.lineWidth = 2.6;
+      line(ctx, x - w / 2 + 3, top + 1.5, x + w / 2 - 3, top + 1.5);
+      ctx.strokeStyle = 'rgba(12,8,4,0.9)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - w * 0.9, top + h + 2);
+      ctx.lineTo(x - w * 0.3, top + h - 3);
+      ctx.lineTo(x + w * 0.25, top + h + 2);
+      ctx.lineTo(x + w * 0.95, top + h - 2);
+      ctx.stroke();
+      for (let i = 0; i < 5; i++) {
+        const fx = x - w * 0.85 + i * w * 0.42;
+        grammarMark(ctx, 'terre', fx, top + h + 7 + hash(i * 443) * 5,
+          -Math.PI / 2, 8 + hash(i * 449) * 5, cols, 0.9, t, i * 13);
       }
     } else {
     const grad = rgba(cols.color, 0.55); // aplat deux tons
@@ -9135,6 +11027,31 @@ export function drawObject(ctx, o, time = 0) {
         line(ctx, fx, top + 3, fx + (hash(i * 307) - 0.5) * 18, top + h - 3);
       }
     }
+    }
+  } else if (type.includes('aiguille-plantee')) {
+    // Aiguille plantée : pointe verticale fichée au sol, base gelée
+    // rectangulaire exacte, barres de gel, piège lisible.
+    const baseY = y + h / 2;
+    ctx.fillStyle = rgba(cols.color, 0.35);
+    ctx.fillRect(x - w, baseY - 6, w * 2, 8);
+    ctx.strokeStyle = rgba(INK, 0.85);
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(x - w, baseY - 6, w * 2, 8);
+    ctx.fillStyle = rgba(cols.color, 0.94);
+    ctx.strokeStyle = rgba(INK, 0.85);
+    ctx.beginPath();
+    ctx.moveTo(x, y - h / 2);
+    ctx.lineTo(x + w * 0.32, baseY - 4);
+    ctx.lineTo(x - w * 0.32, baseY - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = rgba(CREAM, 0.92);
+    ctx.lineWidth = 2;
+    line(ctx, x, y - h / 2 + 4, x, baseY - 6);
+    for (const dx of [-w * 0.62, w * 0.62]) {
+      grammarMark(ctx, 'glace', x + dx, baseY - 12, -Math.PI / 2, 13,
+        cols, 0.9, t, 191 + dx);
     }
   } else if (type.includes('stalactite')) {
     // Pointe de stalactite plantée : grand cristal vertical,
@@ -9243,6 +11160,38 @@ export function drawObject(ctx, o, time = 0) {
       line(ctx, bx - 8, baseY - 11, bx + 7, baseY - 13);
     }
     ctx.globalAlpha = 1;
+  } else if (type.includes('onde-faille')) {
+    // Poing de faille : blocs facettés qui jaillissent en succession
+    // le long de la zone moteur, hauteur croissante puis retombée.
+    const tw = num(o.triggerW, w * 2.4);
+    const dirF = num(o.spec?.dir, 1) >= 0 ? 1 : -1;
+    const baseY = y + h / 2;
+    const n = 7;
+    for (let i = 0; i < n; i++) {
+      const order = dirF > 0 ? i : n - 1 - i;
+      const grow2 = clamp((num(o.age, 0) - order * 0.045) / 0.16, 0, 1);
+      if (grow2 <= 0) continue;
+      const fx = x - tw / 2 + ((i + 0.5) / n) * tw;
+      const wave = Math.sin((i / (n - 1)) * Math.PI);
+      const fh = (26 + wave * 62) * grow2 * Math.max(0.3, lifeK);
+      const bw = tw / n * 0.52;
+      ctx.fillStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.92);
+      ctx.strokeStyle = rgba(INK, 0.7);
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(fx - bw, baseY);
+      ctx.lineTo(fx - bw * 0.55, baseY - fh);
+      ctx.lineTo(fx + bw * 0.4, baseY - fh - 6);
+      ctx.lineTo(fx + bw, baseY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = rgba(CREAM, 0.85);
+      ctx.lineWidth = 2;
+      line(ctx, fx - bw * 0.55, baseY - fh, fx + bw * 0.4, baseY - fh - 6);
+      ctx.strokeStyle = 'rgba(20,12,5,0.5)';
+      line(ctx, fx - bw * 0.1, baseY - fh, fx + bw * 0.15, baseY - 3);
+    }
   } else if (type.includes('onde-fortification') || type.includes('impact-meteorite')) {
     // Onde de choc au sol : anneau aplati qui s'étend, éclats de
     // roche projetés, pas de sphère générique.
@@ -9291,35 +11240,42 @@ export function drawObject(ctx, o, time = 0) {
       ctx.fill();
     }
     ctx.globalCompositeOperation = 'source-over';
-  } else if (type.includes('cyclone-aspirant') || type.includes('poche-vide')) {
+  } else if (type.includes('cyclone-aspirant') || type.includes('poche-vide')
+      || type.includes('vortex-rappel')) {
     // Cyclone aspirant / poche de vide : colonne tourbillonnante
     // aspirante, anneau de zone en pointillés qui rentre, jauge de
     // fuse avant expulsion/éclatement.
-    const r = Math.max(w, h) / 2;
-    const triggerR = num(o.triggerRadius, r);
-    const tall = type.includes('cyclone') ? 1.5 : 0.8;
-    ctx.strokeStyle = rgba(cols.color, 0.32 + 0.12 * Math.sin(t * 7));
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(x, y, triggerR, triggerR * 0.8, 0, 0, TAU);
-    ctx.stroke();
+    const r = Math.min(w, h) / 2;
+    const vortex = type.includes('vortex-rappel');
+    const levels = vortex ? 6 : 5;
     ctx.globalCompositeOperation = 'multiply';
-    for (let i = 0; i < 5; i++) {
-      const yy = y + r * tall * 0.75 - i * r * tall * 0.36;
-      const rr2 = r * (0.45 + i * 0.17);
-      ctx.strokeStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.75);
-      ctx.lineWidth = 3 - i * 0.3;
+    for (let i = 0; i < levels; i++) {
+      const yy = y + h / 2 - (i + 0.5) * (h / levels);
+      const rr2 = (w / 2) * (0.42 + i * 0.145) * (vortex ? 0.8 : 1);
+      const a0 = t * (5 + i) + i;
+      ctx.strokeStyle = rgba(INK, 0.45);
+      ctx.lineWidth = 5.2 - i * 0.3;
       ctx.beginPath();
-      ctx.ellipse(x, yy, rr2, rr2 * 0.34, 0, t * (5 + i) + i, t * (5 + i) + i + 4.2);
+      ctx.ellipse(x, yy, rr2, rr2 * 0.34, 0, a0, a0 + 2.3);
+      ctx.stroke();
+      ctx.strokeStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.95);
+      ctx.lineWidth = 3.4 - i * 0.3;
+      ctx.beginPath();
+      ctx.ellipse(x, yy, rr2, rr2 * 0.34, 0, a0, a0 + 2.3);
       ctx.stroke();
     }
     ctx.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2 + 0.4;
+      grammarMark(ctx, 'air', x + Math.cos(a) * w * 0.42,
+        y + Math.sin(a) * h * 0.34, a + Math.PI, 14, cols, 0.9, t, 161 + i);
+    }
     if (o.fuse != null && o.spec?.fuse) {
       const fk = clamp(o.fuse / o.spec.fuse, 0, 1);
       ctx.strokeStyle = fk < 0.25 ? '#c73e1d' : rgba(cols.color2, 0.95);
       ctx.lineWidth = 3.4;
       ctx.beginPath();
-      ctx.arc(x, y, r + 8, -Math.PI / 2, -Math.PI / 2 + fk * TAU);
+      ctx.arc(x, y, r * 0.7, -Math.PI / 2, -Math.PI / 2 + fk * TAU);
       ctx.stroke();
     }
   } else if (type.includes('lame-vent') || type.includes('impact-vide')) {
@@ -9353,38 +11309,36 @@ export function drawObject(ctx, o, time = 0) {
       ctx.stroke();
     }
     ctx.globalCompositeOperation = 'source-over';
-  } else if (type.includes('trombe')) {
-    // Trombe spiralée : sphère de courant en rotation, anneau
-    // d'aspiration (triggerRadius), jauge de fuse avant expulsion.
+  } else if (type.includes('trombe') || type.includes('noeud')) {
+    // Trombe / nœud de capture : rubans S verticaux qui se resserrent
+    // dans la boîte moteur, jamais un disque plein. Le bord de la
+    // boîte est porté par les coins exacts de l'en-tête.
     const r = Math.max(w, h) / 2;
-    const triggerR = num(o.triggerRadius, r);
-    ctx.strokeStyle = rgba(cols.color, 0.30 + 0.12 * Math.sin(t * 6));
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(x, y, triggerR, triggerR * 0.78, 0, 0, TAU);
-    ctx.stroke();
-    const grad = rgba(cols.color, 0.55); // aplat deux tons
-    ctx.fillStyle = grad;
-    ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 0;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, TAU);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(19,18,16,0.6)';
-    for (let i = 0; i < 3; i++) {
-      ctx.lineWidth = 2.6 - i * 0.5;
-      ctx.beginPath();
-      ctx.arc(x, y, r * (0.82 - i * 0.24), t * (4 + i) + i * 2.1,
-        t * (4 + i) + i * 2.1 + 3.6);
-      ctx.stroke();
+    ctx.globalCompositeOperation = 'multiply';
+    for (let i = 0; i < 2; i++) {
+      const pts = [];
+      const rr2 = r * (0.88 - i * 0.3);
+      for (let j = 0; j <= 14; j++) {
+        const a = (j / 14) * TAU + t * (i ? -2.2 : 1.6);
+        pts.push([x + Math.cos(a) * rr2,
+          y + Math.sin(a) * rr2 * 0.82 + Math.sin(a * 2) * 6]);
+      }
+      grammarPath(ctx, 'eau', pts, cols, 0.8 - i * 0.15, 5 - i, t, i * 7 + 3);
     }
+    // Nœud central : boucle S resserrée.
+    grammarMark(ctx, 'eau', x, y, 0, clamp(r * 0.4, 12, 26), cols, 0.9, t, 5);
+    // Vecteurs : rentrants pendant l'aspiration, sortants quand la
+    // fuse s'épuise (expulsion imminente) — déplacement lisible.
+    const fuseK = (o.fuse != null && o.spec?.fuse)
+      ? clamp(o.fuse / o.spec.fuse, 0, 1) : 1;
+    suctionVectors(ctx, 'eau', x, y, r * 0.92, cols, 0.75, t, fuseK > 0.3);
+    ctx.globalCompositeOperation = 'source-over';
     if (o.fuse != null && o.spec?.fuse) {
       const fk = clamp(o.fuse / o.spec.fuse, 0, 1);
       ctx.strokeStyle = fk < 0.25 ? '#c73e1d' : rgba(cols.color2, 0.95);
       ctx.lineWidth = 3.4;
       ctx.beginPath();
-      ctx.arc(x, y, r + 7, -Math.PI / 2, -Math.PI / 2 + fk * TAU);
+      ctx.arc(x, y, r * 0.62, -Math.PI / 2, -Math.PI / 2 + fk * TAU);
       ctx.stroke();
     }
   } else if (type.includes('contre-courant') || type.includes('splash')) {
@@ -9413,7 +11367,7 @@ export function drawObject(ctx, o, time = 0) {
   } else if (type.includes('bulle') || type.includes('bubble')) {
     // Bulle : sphère translucide, reflet, anneau de zone.
     const r = Math.max(w, h) / 2;
-    const grad = rgba(cols.color, 0.41); // aplat deux tons
+    const grad = rgba(cols.color, 0.22); // bulle translucide, corps visible
     ctx.fillStyle = grad;
     ctx.strokeStyle = rgba(cols.color2, 0.9);
     ctx.lineWidth = 2.4;
@@ -9426,14 +11380,7 @@ export function drawObject(ctx, o, time = 0) {
     ctx.arc(x - r * 0.35, y - r * 0.4, r * 0.16, 0, TAU);
     ctx.fill();
     // Bulle de pression : anneau d'aspiration + jauge avant éclatement.
-    const triggerR = num(o.triggerRadius, 0);
-    if (triggerR > r) {
-      ctx.strokeStyle = rgba(cols.color, 0.30 + 0.12 * Math.sin(t * 7));
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(x, y, triggerR, triggerR * 0.8, 0, 0, TAU);
-      ctx.stroke();
-      }
+    // Pas d'anneau de zone : les ticks d'en-tête bornent le rayon.
     if (o.fuse != null && o.spec?.fuse) {
       const fk = clamp(o.fuse / o.spec.fuse, 0, 1);
       ctx.strokeStyle = fk < 0.25 ? '#c73e1d' : rgba(cols.color2, 0.95);
@@ -9527,21 +11474,23 @@ export function drawObject(ctx, o, time = 0) {
       ctx.ellipse(x, y, triggerR, triggerR * 0.62, 0, 0, TAU);
       ctx.stroke();
       }
-    const pulse = 1 + Math.sin(t * 9 + x * 0.05) * 0.1;
+    const pulse = 1 + Math.sin(t * 9 + x * 0.05) * 0.08;
     ctx.globalCompositeOperation = 'multiply';
-    const grad = rgba(cols.color, 0.55); // aplat deux tons
-    ctx.fillStyle = grad;
-    ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 0;
-    ctx.beginPath();
-    ctx.ellipse(x, y, w * 0.62 * pulse, h * 0.72 * pulse, 0, 0, TAU);
-    ctx.fill();
-    ctx.shadowBlur = 0;
+    // Cœur = marque de grammaire contenue dans la boîte moteur.
+    if (o.element) {
+      grammarMark(ctx, o.element, x, y, -Math.PI / 2,
+        clamp(Math.min(w, h) * 0.42 * pulse, 10, 30), cols, 0.92, t, 3);
+    } else {
+      ctx.fillStyle = rgba(cols.color, 0.5);
+      ctx.beginPath();
+      ctx.ellipse(x, y, w * 0.34 * pulse, h * 0.4 * pulse, 0, 0, TAU);
+      ctx.fill();
+    }
     // Pointes / langues selon le type (piège = pics, mèche = flammes).
     const n = 7;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU + t * 0.7;
-      const len = Math.max(w, h) * (0.42 + 0.16 * Math.sin(t * 13 + i * 2.3));
+      const len = Math.min(w, h) * (0.5 + 0.14 * Math.sin(t * 13 + i * 2.3));
       ctx.fillStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.8);
       ctx.beginPath();
       ctx.moveTo(x + Math.cos(a - 0.22) * w * 0.3, y + Math.sin(a - 0.22) * h * 0.3);
@@ -9557,25 +11506,22 @@ export function drawObject(ctx, o, time = 0) {
       ctx.strokeStyle = fk < 0.25 ? '#c73e1d' : rgba(cols.color2, 0.95);
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(x, y, Math.max(w, h) * 0.72, -Math.PI / 2,
+      ctx.arc(x, y, Math.min(w, h) * 0.58, -Math.PI / 2,
         -Math.PI / 2 + fk * TAU);
       ctx.stroke();
     }
   }
-  // PV destructible : barre au-dessus de l'objet.
-  if (o.hp != null && o.maxHp > 0) {
-    const bw = Math.max(34, w);
-    ctx.fillStyle = 'rgba(250,245,234,0.9)';
-    rr(ctx, x - bw / 2, y - h / 2 - 13, bw, 5, 2.5);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(19,18,16,0.8)';
-    ctx.lineWidth = 1;
-    rr(ctx, x - bw / 2, y - h / 2 - 13, bw, 5, 2.5);
-    ctx.stroke();
-    ctx.fillStyle = cols.color;
-    rr(ctx, x - bw / 2 + 1, y - h / 2 - 12,
-      (bw - 2) * clamp(o.hp / o.maxHp, 0, 1), 3, 1.5);
-    ctx.fill();
+  // PV destructible : barre au-dessus de l'objet ; feu/eau = rangée
+  // de braises/gouttes (aucun rectangle).
+  if (o.hp != null && o.maxHp > 0 && !type.includes('noeud')) {
+    const frac = clamp(o.hp / o.maxHp, 0, 1);
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = rgba(i / 5 < frac ? cols.color : cols.color2,
+        i / 5 < frac ? 0.95 : 0.3);
+      ctx.beginPath();
+      ctx.arc(x + (i - 2) * 11, y - h / 2 - 10, 3.4, 0, TAU);
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -9591,25 +11537,73 @@ export function drawSurface(ctx, s, time = 0) {
   ctx.save();
   ctx.globalAlpha = fade;
   ctx.lineCap = 'round';
-  // Nappe au sol : ellipse aplatie, bord lumineux, motifs selon le type.
-  const grad = rgba(cols.color, 0.32); // aplat deux tons
+  if (s.element === 'glace' || type.startsWith('glace')) {
+    // Plaque gelée : rectangle exact de l'emprise moteur, cristaux
+    // droits affleurants, durée sur le bord avant.
+    ctx.fillStyle = rgba(cols.color, 0.5);
+    ctx.fillRect(x - w / 2, y - 5, w, 10);
+    ctx.strokeStyle = rgba(INK, 0.85);
+    ctx.lineWidth = 2.4;
+    ctx.strokeRect(x - w / 2, y - 5, w, 10);
+    ctx.fillStyle = rgba(cols.color2, 0.95);
+    ctx.fillRect(x - w / 2, y + 3, w * lifeK, 2.5);
+    const n = Math.max(5, Math.floor(w / 34));
+    ctx.strokeStyle = rgba(cols.color2, 0.9);
+    ctx.lineWidth = 1.8;
+    for (let i = 0; i < n; i++) {
+      const fx = x - w / 2 + ((i + 0.5) / n) * w;
+      const fh = 7 + hash(i * 317) * 8;
+      line(ctx, fx - 5, y - 5, fx, y - 5 - fh);
+      line(ctx, fx, y - 5 - fh, fx + 5, y - 5);
+    }
+    ctx.restore();
+    return;
+  }
+  if (s.element === 'eau') {
+    // Courant détourné : trois rubans S superposés à hauteur de
+    // jambes, glissant dans le sens du courant, extrémités
+    // effilées — aucun trait droit, aucune barre rectangulaire.
+    const dirS = num(s.dir, 1) >= 0 ? 1 : -1;
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = rgba(cols.color, 0.20 * lifeK + 0.05);
+    ctx.beginPath();
+    ctx.ellipse(x, y - 14, w / 2, 20, 0, 0, TAU);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    for (let row = 0; row < 3; row++) {
+      const pts = [];
+      const baseY = y - 4 - row * 13;
+      for (let i = 0; i <= 12; i++) {
+        const fr = i / 12;
+        pts.push([x - w / 2 + fr * w,
+          baseY + Math.sin(fr * Math.PI * 3 + t * 4.5 * dirS + row * 1.7) * 6]);
+      }
+      grammarPath(ctx, 'eau', pts, cols,
+        (0.95 - row * 0.18) * (0.35 + 0.65 * lifeK), 5.5 - row, t, 7 + row * 3);
+    }
+    // Chevrons de courant : sens de déviation lisible.
+    for (let i = 0; i < 4; i++) {
+      const fx = x - w / 2 + ((i + 0.5) / 4) * w;
+      grammarMark(ctx, 'eau', fx, y - 18, dirS > 0 ? 0 : Math.PI,
+        11, cols, 0.8 * lifeK, t, 19 + i);
+    }
+    ctx.restore();
+    return;
+  }
+  // Nappe : bande basse dans l'emprise exacte, bord avant marqué.
   ctx.globalCompositeOperation = 'multiply';
-  ctx.fillStyle = grad;
+  ctx.fillStyle = rgba(cols.color, 0.34);
   ctx.beginPath();
-  ctx.ellipse(x, y + 3, w / 2, 9, 0, 0, TAU);
+  ctx.ellipse(x, y + 3, w / 2, 8, 0, 0, TAU);
   ctx.fill();
   ctx.globalCompositeOperation = 'source-over';
-  // Frontière pleine = emprise exacte de la surface moteur.
-  ctx.strokeStyle = rgba(INK, 0.6);
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(x, y + 3, w / 2, 9, 0, 0, TAU);
-  ctx.stroke();
-  ctx.strokeStyle = rgba(cols.color, 0.8);
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.ellipse(x, y + 3, w / 2 - 3, 7, 0, 0, TAU);
-  ctx.stroke();
+  ctx.strokeStyle = rgba(INK, 0.65);
+  ctx.lineWidth = 2.2;
+  line(ctx, x - w / 2, y + 3, x + w / 2, y + 3);
+  for (const side of [-1, 1]) line(ctx, x + side * w / 2, y - 6, x + side * w / 2, y + 5);
+  ctx.strokeStyle = rgba(cols.color2, 0.95);
+  ctx.lineWidth = 3;
+  line(ctx, x - w / 2, y + 6, x - w / 2 + w * lifeK, y + 6);
   ctx.globalCompositeOperation = 'multiply';
   const n = Math.max(5, Math.floor(w / 34));
   for (let i = 0; i < n; i++) {
