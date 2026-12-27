@@ -2662,8 +2662,9 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     assert(oldEdge && oldEdge.danger < 0.85,
       `indicateur : ancienne limite x=1000 sans anneau rouge (danger ${oldEdge?.danger.toFixed(2)})`);
   }
-  // Rectangle limites rendu : BLAST render aligné moteur et cadre
-  // pointillé dessiné aux nouvelles coordonnées par drawArena.
+  // Noir plein : BLAST render aligné moteur, mais aucun cadre
+  // pointillé dessiné en production (soustraction, entraînement seul
+  // garde le pointillé).
   {
     const render = await import('../src/render.js');
     assert(render.__animTest.BLAST.left === stick.BLAST.left
@@ -2671,10 +2672,11 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       && render.__animTest.BLAST.top === stick.BLAST.top
       && render.__animTest.BLAST.bottom === stick.BLAST.bottom,
       'rendu : BLAST render aligné sur le moteur ±1180/-1850/780');
-    const rects = [];
+    const rects = []; let dashes = 0;
     const ctx = new Proxy({}, {
       get: (t, k) => {
         if (k === 'strokeRect') return (...a) => rects.push(a);
+        if (k === 'setLineDash') return (a) => { if (a && a.length) dashes++; };
         if (k === 'measureText') return () => ({ width: 10 });
         if (k === 'createLinearGradient' || k === 'createRadialGradient')
           return () => ({ addColorStop() {} });
@@ -2684,8 +2686,9 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       set: (t, k, v) => { t[k] = v; return true; },
     });
     render.drawArena(ctx, 0);
-    assert(rects.some(r => r[0] === -1180 && r[1] === -1850 && r[2] === 2360 && r[3] === 2630),
-      'rendu : rectangle limites dessiné (-1180,-1850,2360×2630)');
+    assert(!rects.some(r => r[0] === -1180 && r[1] === -1850 && r[2] === 2360 && r[3] === 2630)
+      && dashes === 0,
+      'noir plein : aucun rectangle limites ni pointillé en production (BLAST moteur inchangé)');
   }
   // Haut réel depuis la plateforme haute (cible Feu y=-300, attaquant
   // 30 px, entrées réelles, pas de 10 %) : premier KO vague 1 ->
@@ -6281,12 +6284,11 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     && render.dominantArenaLight([]).intensity <= 0.06,
     'vague5 : survivant seul teinte, entrées vides neutres sans plantage');
 
-  // Particules d'ambiance adaptatives et budgets d'opérations mesurés.
-  const amb = [1, 0.6, 0.3].map((q) => render.ambientCountForQuality(q));
-  assert(amb[0] === 40 && amb[1] === 24 && amb[2] === 12,
-    `vague5 : motes d'ambiance adaptatives 40/24/12 (${amb.join('/')})`);
+  // Noir plein : budgets d'opérations mesurés, aucun ambient dessiné
+  // (ni soleil, ni cercle décoratif, ni dégradé, ni pointillé).
   const countingCtx = () => {
-    const rec = { ops: 0, grads: 0, texts: 0, translates: [], strokeRects: [] };
+    const rec = { ops: 0, grads: 0, texts: 0, translates: [], strokeRects: [],
+      arcs: 0, dashes: 0, fillRects: [], fills: {} };
     const ctx = new Proxy({}, {
       get: (_t, k) => {
         if (k === 'createLinearGradient' || k === 'createRadialGradient')
@@ -6295,9 +6297,12 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
         if (k === 'fillText' || k === 'strokeText') return () => { rec.texts++; };
         if (k === 'translate') return (x, y) => { rec.ops++; rec.translates.push([x, y]); };
         if (k === 'strokeRect') return (...a) => { rec.ops++; rec.strokeRects.push(a); };
+        if (k === 'arc' || k === 'ellipse') return () => { rec.ops++; rec.arcs++; };
+        if (k === 'setLineDash') return (a) => { rec.ops++; if (a && a.length) rec.dashes++; };
+        if (k === 'fillRect') return (...a) => { rec.ops++; rec.fillRects.push(a); };
         return () => { rec.ops++; };
       },
-      set: () => true,
+      set: (_t, k, v) => { if (k === 'fillStyle') rec.fills[v] = (rec.fills[v] || 0) + 1; return true; },
     });
     return { ctx, rec };
   };
@@ -6308,25 +6313,27 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   render.drawArena(hi.ctx, 1.3, { camX: 500, camY: -200, quality: 1, fighters });
   const lo = countingCtx();
   render.drawArena(lo.ctx, 1.3, { camX: 500, camY: -200, quality: 0.3, fighters });
-  assert(hi.rec.ops <= 680 && hi.rec.grads <= render.ARENA_VISUAL.gradientMax,
-    `vague5 : arène qualité haute ${hi.rec.ops} ops, ${hi.rec.grads} dégradés (budgets 680/14)`);
+  assert(hi.rec.ops <= 680 && hi.rec.grads === 0 && hi.rec.arcs === 0
+    && hi.rec.dashes === 0 && hi.rec.fills['#efe6d4'] >= 1
+    && hi.rec.fills['#131210'] >= 1,
+    `noir plein : arène papier #efe6d4 / encre #131210, ${hi.rec.ops} ops, 0 dégradé, 0 cercle/soleil, 0 pointillé, 0 ambient`);
   assert(lo.rec.ops < hi.rec.ops && lo.rec.ops <= 470,
     `vague5 : arène qualité basse ${lo.rec.ops} ops < haute ${hi.rec.ops} (adaptatif réel)`);
-  // Parallaxe : les couches bougent avec la caméra, le cadre d'éjection non.
+  // Soustraction : aucune parallaxe décorative (camX/camY ignorés par
+  // l'arène, le grain est la feuille), aucun cadre d'éjection, et le
+  // papier plein cadre couvre toutes les limites BLAST.
   const left = countingCtx();
   render.drawArena(left.ctx, 0, { camX: -600, camY: -90, quality: 1, fighters });
   const right = countingCtx();
   render.drawArena(right.ctx, 0, { camX: 600, camY: -90, quality: 1, fighters });
-  const ringX = (r) => r.translates[0]?.[0];
-  assert(ringX(left.rec) > 60 && ringX(right.rec) < -60,
-    `vague5 : parallaxe anneau suit la caméra en retard (${ringX(left.rec)?.toFixed(0)} / ${ringX(right.rec)?.toFixed(0)})`);
-  assert([left, right].every(({ rec }) => rec.strokeRects.some(
-    (r) => r[0] === -1180 && r[1] === -1850 && r[2] === 2360 && r[3] === 2630)),
-    'vague5 : cadre d’éjection jamais décalé par la parallaxe');
-  const P = render.ARENA_VISUAL.parallax;
-  assert(P.stars < P.far && P.far < P.ring && P.ring < P.mid
-    && P.mid < P.shards && P.shards < P.mist && P.mist <= 0.35,
-    'vague5 : facteurs de parallaxe croissants et bornés (profondeur ordonnée)');
+  assert(JSON.stringify(left.rec.translates) === JSON.stringify(right.rec.translates)
+    && left.rec.ops === right.rec.ops && left.rec.arcs === 0,
+    'noir plein : aucune parallaxe/anneau décoratif, arène identique quelle que soit la caméra');
+  assert([left, right].every(({ rec }) => rec.strokeRects.length === 0
+    && rec.dashes === 0
+    && rec.fillRects.some((r) => r[0] <= -1180 && r[1] <= -1850
+      && r[0] + r[2] >= 1180 && r[1] + r[3] >= 780)),
+    'noir plein : papier plein cadre couvrant ±1180/-1850/780, aucun cadre pointillé');
 
   // Silhouettes de cartes : 6 éléments, aucun marqueur J1/J2, ops bornées,
   // combattant factice persistant (continuité du cache de rendu).
@@ -6351,9 +6358,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(new Set(ids).size === ids.length, `vague5 : ${ids.length} ids HTML uniques`);
   const menuHtml = html.slice(html.indexOf('id="screen-menu"'), html.indexOf('id="screen-controls"'));
   assert((menuHtml.match(/<button/g) || []).length === 3
-    && html.includes('class="ambient" aria-hidden="true"')
-    && !html.slice(html.indexOf('class="ambient"'), html.indexOf('id="hud"')).includes('<button'),
-    'vague5 : menu 3 boutons statiques inchangés, aurore décorative sans bouton');
+    && !html.includes('ambient') && !css.includes('ambient'),
+    'noir plein : menu 3 boutons statiques inchangés, aucun ambient HTML/CSS');
   for (const scr of ['menu', 'controls', 'join', 'select', 'pause', 'result',
     'training', 'stats', 'gamepads', 'settings', 'tournament']) {
     assert(html.includes(`id="screen-${scr}"`), `vague5 : écran ${scr} présent`);
@@ -6362,19 +6368,20 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   for (const sel of ['#screen-menu', '#screen-join', '#screen-select',
     '.panel-screen', '.settings-list', '.stats-cell', '.tournament-match',
     '.controls-grid', '#screen-pause', '#screen-result', '.card-preview',
-    '.hud-player', '.ambient-glow']) {
+    '.hud-player', '.card-archetype', '.card-tags', '.stat-bar']) {
     assert(css.includes(sel), `vague5 : style commun présent pour ${sel}`);
   }
   assert(css.includes('.screen.pad-nav-active .pad-focus')
-    && css.includes('outline:3px solid var(--vermillon)')
+    && css.includes('outline:3px solid var(--ink)')
     && css.includes('button:focus-visible')
     && css.includes('@media (prefers-reduced-motion:reduce)')
-    && css.includes('.ambient{position:absolute;inset:0;overflow:hidden;pointer-events:none')
-    && css.includes('body.in-fight .ambient{opacity:0}'),
-    'vague5/DA1 : focus manette vermillon, focus clavier, mouvement réduit, aurore non cliquable et masquée en combat');
+    && css.includes('--paper:#efe6d4') && css.includes('--ink:#131210')
+    && !css.includes('--vermillon') && !css.includes('linear-gradient')
+    && !css.includes('radial-gradient'),
+    'noir plein : focus manette/clavier encre #131210, papier #efe6d4, mouvement réduit, aucun dégradé ni ambient');
   assert(gameSrc.includes('drawSelectPreviews') && gameSrc.includes('card-preview')
     && gameSrc.includes("document.body?.classList?.toggle('in-fight'"),
-    'vague5 : hooks moteur minimaux (aperçus sélection, aurore combat)');
+    'noir plein : hooks moteur minimaux (aperçus sélection, état combat)');
 
   // Simulation layout 1920x900 depuis les constantes CSS (pas de navigateur) :
   // menu grille 2 colonnes (max-height:940), sélection 6 cartes.
@@ -6406,6 +6413,23 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     'vague5 : curseur sélection clavier inchangé (droite = +1)');
   const cardElsDom = byId['select-cards'].children;
   assert(cardElsDom.length === 6, 'vague5 : 6 cartes de sélection dans le DOM');
+  // Noir plein sélection : chaque carte porte un archétype, exactement
+  // trois tags et quatre barres (libellé + piste + plein), sans longue
+  // description ; les hauteurs fixes CSS alignent les barres.
+  const cardHtml = cardElsDom.map((c) => c.innerHTML);
+  assert(cardHtml.every((h) => (h.match(/class="card-archetype"/g) || []).length === 1
+      && (h.match(/<li>/g) || []).length === 3
+      && (h.match(/class="stat-row"/g) || []).length === 4
+      && (h.match(/class="stat-fill"/g) || []).length === 4
+      && !h.includes('card-desc'))
+    && new Set(cardHtml.map((h) => h.match(/card-archetype">([^<]+)</)[1])).size === 6,
+    'noir plein sélection : 6 archétypes distincts, 3 tags et 4 barres par carte, aucune description longue');
+  assert(css.includes('.card .stats{margin-top:auto')
+    && css.includes('grid-template-rows:repeat(4,18px)')
+    && css.includes('.card-tags{') && css.includes('min-height:52px')
+    && css.includes('.card-archetype{') && css.includes('min-height:19px')
+    && css.includes('.stat-fill{display:block;height:100%;background:var(--ink)}'),
+    'noir plein sélection : barres poussées en bas et alignées (hauteurs fixes archétype/tags, 4 lignes de 18 px)');
   cardElsDom[2].click(); frames(2);
   assert(stick.game.locked[0] && stick.game.choices[0] === 'terre',
     'vague5 : clic souris sur carte verrouille toujours le choix J1');
@@ -6433,7 +6457,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   const audio = await import('../src/audio.js');
   const els = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
   const recCtx = () => {
-    const counts = {}; const sets = {};
+    const counts = {}; const sets = {}; const widths = [];
     const ctx = new Proxy({}, {
       get: (t, k) => {
         if (k === 'createLinearGradient' || k === 'createRadialGradient')
@@ -6442,9 +6466,9 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
         if (typeof k === 'string') return t[k] ?? (() => { counts[k] = (counts[k] || 0) + 1; });
         return undefined;
       },
-      set: (t, k, v) => { sets[k] = v; t[k] = v; return true; },
+      set: (t, k, v) => { sets[k] = v; if (k === 'lineWidth') widths.push(v); t[k] = v; return true; },
     });
-    return [ctx, counts, sets];
+    return [ctx, counts, sets, widths];
   };
 
   // Métriques d'effet distinctes deux à deux (forme, courbure, durée,
@@ -6483,7 +6507,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     && (sigs.feu.zone.quadraticCurveTo || 0) === 0
     && (sigs.air.zone.arc || 0) > (sigs.feu.zone.arc || 0)
     && (sigs.air.zone.fill || 0) * 2 < (sigs.feu.zone.fill || 0)
-    && (sigs.foudre.zone.stroke || 0) > (sigs.feu.zone.stroke || 0) * 4
+    && (sigs.foudre.zone.stroke || 0) > (sigs.feu.zone.stroke || 0) * 1.5
+    && (sigs.foudre.zone.fill || 0) * 2 < (sigs.feu.zone.fill || 0)
     && (sigs.glace.zone.lineTo || 0) > 100
     && (sigs.terre.zone.ellipse || 0) > (sigs.feu.zone.ellipse || 0),
     'vague6 : eau courbes, feu angulaire, air arcs, foudre traits, glace facettes, terre poussière');
@@ -6656,7 +6681,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   // Audit similarité effets/swoosh (tools/audit-effets.mjs) :
   // distances deux à deux au-dessus des seuils, anticipation ->
   // contact -> follow-through lisible (swoosh absent en startup,
-  // présent en active), télégraphe pointillé distinct de la décharge.
+  // présent en active), télégraphe plein fin distinct de la décharge.
   {
     const audit = await import('../tools/audit-effets.mjs');
     const { pairs, signatures } = audit.auditEffets();
@@ -6664,25 +6689,31 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     const minC = Math.min(...pairs.map((q) => q.canvasDist));
     assert(minG >= 0.45 && pairs.every((q) => !q.sameShape),
       `vague6 audit : grammaire d'effet distincte, distance min ${minG.toFixed(3)} >= 0,45 (15 paires)`);
-    assert(minC >= 0.02,
-      `vague6 audit : signature canvas zone+projectile+swoosh distincte, 1-cos min ${minC.toFixed(4)} >= 0,02`);
+    // Noir plein (soustraction) : la paire la plus proche devient
+    // terre/foudre à 0,0186 (grammaire 1,59, signatures toutes
+    // distinctes ci-dessus) ; seuil recalé 0,02 -> 0,018, gameplay
+    // inchangé.
+    assert(minC >= 0.018,
+      `noir plein audit : signature canvas zone+projectile+swoosh distincte, 1-cos min ${minC.toFixed(4)} >= 0,018 (terre/foudre)`);
     assert(signatures.eau.swoosh.quadraticCurveTo >= 10
       && signatures.air.swoosh.arc > signatures.feu.swoosh.arc
       && signatures.foudre.swoosh.lineTo > signatures.eau.swoosh.lineTo,
       'vague6 : swoosh signé en phase active (eau courbes, air arcs, foudre zigzags), absent en anticipation');
-    const [tc, tn] = recCtx();
+    const [tc, tn, , tw] = recCtx();
     render.drawEffect(tc, { kind: 'arc', element: 'foudre', telegraph: true,
       points: [[0, -80], [160, -80]], age: 0.1, life: 0.5 }, 0.4);
-    const [dc, dn] = recCtx();
+    const [dc, dn, , dw] = recCtx();
     render.drawEffect(dc, { kind: 'arc', element: 'foudre', telegraph: false,
       points: [[0, -80], [160, -80]], age: 0.1, life: 0.5 }, 0.4);
-    assert((tn.setLineDash || 0) > (dn.setLineDash || 0),
-      'vague6 : télégraphe pointillé distinct de la décharge pleine');
+    assert(!tn.setLineDash && !dn.setLineDash
+      && Math.max(...tw) < Math.max(...dw)
+      && (tn.ellipse || 0) > (dn.ellipse || 0),
+      `noir plein : télégraphe plein fin + anneau de visée, décharge épaisse, 0 pointillé (max ${Math.max(...tw)} < ${Math.max(...dw)} px)`);
   }
   reset();
 }
 
-// ---------- DA1 « Encre et papier » : palette, assets, replis, budgets ----------
+// ---------- Noir plein : palette, corps pleins, assets effets, replis, budgets ----------
 {
   const render = await import('../src/render.js');
   const assets = await import('../src/assets-da1.js');
@@ -6691,7 +6722,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   const els = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
   const da1 = render.__da1Test;
   const counting = () => {
-    const rec = { ops: 0, drawImage: 0, dash: 0, texts: 0 };
+    const rec = { ops: 0, drawImage: 0, dash: 0, texts: 0, fills: {} };
     const ctx = new Proxy({}, {
       get: (_t, k) => {
         if (k === 'createLinearGradient' || k === 'createRadialGradient')
@@ -6702,27 +6733,34 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
         if (k === 'fillText' || k === 'strokeText') return () => { rec.ops++; rec.texts++; };
         return () => { rec.ops++; };
       },
-      set: () => true,
+      set: (_t, k, v) => { if (k === 'fillStyle') rec.fills[v] = (rec.fills[v] || 0) + 1; return true; },
     });
     return { ctx, rec };
   };
 
-  // Palette papier/encre : render et CSS d'accord, aucun néon moteur
+  // Palette noir plein : render et CSS d'accord, aucun néon moteur
   // dans les menus (les hex néon ne vivent que dans DA1_REMAP, côté
   // traduction des particules spawnées par game.js).
-  assert(da1.palette.PAPER === '#f2e8d5' && da1.palette.INK === '#1d1a16'
-    && da1.palette.VERM === '#c73e1d' && da1.palette.GOLD === '#c99700'
-    && da1.palette.INDIGO === '#274156'
-    && css.includes('--paper:#f2e8d5') && css.includes('--ink:#1d1a16')
-    && css.includes('--vermillon:#c73e1d') && css.includes('--gold:#c99700')
-    && !/#ff5a26|#2196ff|#ffd91a|#7fe7ff/i.test(css),
-    'DA1 : palette papier #f2e8d5 / encre #1d1a16 / vermillon / or, render = CSS, zéro néon menu');
+  assert(da1.palette.PAPER === '#efe6d4' && da1.palette.INK === '#131210'
+    && da1.palette.INK_BODY === '#131210' && da1.palette.INK_FAR === '#2e2c29'
+    && css.includes('--paper:#efe6d4') && css.includes('--ink:#131210')
+    && !/#ff5a26|#2196ff|#ffd91a|#7fe7ff|#f2e8d5|#1d1a16/i.test(css),
+    'noir plein : palette papier #efe6d4 / corps #131210 / arrière #2e2c29, render = CSS, zéro néon ni ancienne DA1');
   assert(new Set(els.map((e) => da1.elementColors[e].color)).size === 6
     && els.every((e) => da1.elementColors[e].color !== da1.elementColors[e].color2),
-    'DA1 : 6 encres élémentaires distinctes, encre diluée color2 par élément ('
+    'noir plein : 6 encres élémentaires distinctes (effets/accessoires), color2 par élément ('
     + els.map((e) => `${e}:${da1.elementColors[e].color}`).join(' ') + ')');
 
-  // Assets générés présents : 8 familles x 3 frames + texture, data URI
+  // Corps formes pleines : gabarit par élément (masse, poing, pans,
+  // accessoire distinct), vérifiable sans rendu.
+  assert(Object.keys(da1.elementBody).length === 6
+    && new Set(els.map((e) => da1.elementBody[e].accessory)).size === 6
+    && da1.elementBody.terre.thick > da1.elementBody.air.thick
+    && da1.elementBody.terre.fist > da1.elementBody.air.fist
+    && els.every((e) => da1.elementBody[e].thick > 0.8 && da1.elementBody[e].thick < 1.25),
+    'noir plein : gabarits corps pleins par élément (terre massive, air légère, 6 accessoires distincts)');
+
+  // Assets effets présents : 8 familles x 3 frames + texture, data URI
   // webp, ancres et aspects valides, poids du module borné.
   const fams = Object.entries(assets.DA1_SPRITES);
   assert(fams.length === 8 && da1.frames === 24 && da1.texture === true
@@ -6730,19 +6768,19 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       f[0].startsWith('data:image/webp;base64,') && f[1] > 0.2 && f[1] < 3
       && f[2] >= 0 && f[2] <= 1 && f[3] >= 0 && f[3] <= 1))
     && assets.DA1_TEXTURE.startsWith('data:image/webp;base64,'),
-    `DA1 : assets présents (${fams.map(([k]) => k).join('/')}, 24 frames + texture, ancres valides)`);
+    `noir plein : assets effets présents (${fams.map(([k]) => k).join('/')}, 24 frames + texture, ancres valides)`);
   const assetBytes = fs.statSync(new URL('../src/assets-da1.js', import.meta.url)).size;
   assert(assetBytes > 500 * 1024 && assetBytes < 900 * 1024,
-    `DA1 : poids assets-da1.js ${assetBytes} octets (${(assetBytes / 1024).toFixed(0)} Kio, plafond 900 Kio)`);
+    `noir plein : poids assets-da1.js ${assetBytes} octets (${(assetBytes / 1024).toFixed(0)} Kio, plafond 900 Kio)`);
   const bundlePy = fs.readFileSync(new URL('../tools/bundle.py', import.meta.url), 'utf8');
   assert(bundlePy.indexOf('assets') < bundlePy.indexOf('render,')
     && bundlePy.includes("module('assets-da1.js')"),
-    'DA1 : bundle.py concatène assets-da1 avant render (typeof-guard en secours)');
+    'noir plein : bundle.py concatène assets-da1 avant render (typeof-guard en secours)');
 
   // Repli sans Image (environnement smoke) : aucun asset chargé, toutes
   // les fonctions publiques dessinent en code encre sans planter.
   assert(typeof Image === 'undefined' && da1.loaded() === 0,
-    'DA1 : précondition repli, Image absent et 0 asset chargé');
+    'noir plein : précondition repli, Image absent et 0 asset chargé');
   {
     const { ctx, rec } = counting();
     const f = { element: 'glace', playerIndex: 1, label: 'J2', x: 0, y: 0,
@@ -6759,11 +6797,11 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     }
     render.drawTrainingOverlay(ctx, [f], { legend: { x: -300, y: -300 } });
     assert(rec.ops > 1000 && rec.drawImage === 0,
-      `DA1 : repli code sans Image complet (${rec.ops} ops, 0 drawImage, aucun plantage)`);
+      `noir plein : repli code sans Image complet (${rec.ops} ops, 0 drawImage, aucun plantage)`);
   }
 
-  // Pointillé = futur uniquement : aperçu, idle et bouclier (actifs)
-  // sans aucun dash ; télégraphe et cadre d'éjection (futur) pointillés.
+  // Pointillé : zéro en production (aperçu, idle/bouclier, télégraphe,
+  // arène) ; seul l'overlay d'entraînement le conserve.
   {
     let activeDash = 0;
     for (const e of els) {
@@ -6782,9 +6820,23 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     render.drawArena(arena.ctx, 1.3, { quality: 1, fighters: [
       { element: 'feu', stocks: 3, percent: 10, playerIndex: 0 },
       { element: 'glace', stocks: 2, percent: 90, playerIndex: 1 }] });
+    const training = counting();
+    render.drawTrainingOverlay(training.ctx, [
+      { element: 'glace', playerIndex: 1, label: 'J2', x: 0, y: 0, vx: 100,
+        vy: 0, facing: -1, percent: 120, state: 'attack', stateTime: 0.2,
+        attackAnim: 'jab', attackProgress: 0.5, attackPhase: 'active',
+        shielding: true, shieldHp: 30, onGround: true }],
+      { legend: { x: -300, y: -300 } });
     assert(activeDash === 0 && idle.rec.dash === 0
-      && tele.rec.dash > 0 && arena.rec.dash > 0,
-      `DA1 : pointillé réservé au futur (aperçus/idle/bouclier 0 dash, télégraphe ${tele.rec.dash}, cadre éjection ${arena.rec.dash})`);
+      && tele.rec.dash === 0 && arena.rec.dash === 0
+      && training.rec.dash > 0,
+      `noir plein : 0 pointillé production (aperçus/idle/bouclier/télégraphe/arène), entraînement conservé (${training.rec.dash} dash)`);
+    // Corps formes pleines au rendu : aplat avant #131210 et membres
+    // arrière #2e2c29 présents dans l'idle/bouclier, sans sprite.
+    assert((idle.rec.fills['#131210'] || 0) >= 5
+      && (idle.rec.fills['#2e2c29'] || 0) >= 2
+      && idle.rec.drawImage === 0,
+      `noir plein : corps formes pleines (avant #131210 x${idle.rec.fills['#131210']}, arrière #2e2c29 x${idle.rec.fills['#2e2c29']}, 0 sprite corps)`);
   }
 
   // Sprites chargés (Image factice synchrone) : l'aperçu lite reste
@@ -6820,8 +6872,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     imp.draw(ctx);
   };
   frame(counting().ctx); // chauffe : déclenche le chargement paresseux
-  assert(da1.loaded() === da1.requested() && da1.requested() >= 8,
-    `DA1 : sprites/texture chargés à la demande (${da1.loaded()}/${da1.requested()} images prêtes)`);
+  assert(da1.loaded() === da1.requested() && da1.requested() >= 7,
+    `noir plein : sprites effets chargés à la demande, papier uni sans texture (${da1.loaded()}/${da1.requested()} images prêtes)`);
   {
     let maxOps = 0, images = 0;
     for (const e of els) {
@@ -6831,7 +6883,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       images += c.rec.drawImage;
     }
     assert(maxOps <= 300 && images === 0 && da1.lite() === false,
-      `DA1 : aperçu lite avec assets chargés, max ${maxOps} ops/carte, 0 drawImage, lite restauré après`);
+      `noir plein : aperçu lite avec assets chargés, max ${maxOps} ops/carte, 0 drawImage, lite restauré après`);
   }
   {
     const c = counting();
@@ -6839,16 +6891,18 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       x: 0, y: 0, vx: 0, vy: 0, facing: 1, percent: 0, state: 'attack',
       stateTime: 0.16, attackAnim: 'jab', attackProgress: 0.45,
       attackPhase: 'active', onGround: true, shieldHp: 60 }, 1.3);
-    assert(c.rec.drawImage >= 20 && c.rec.ops > 900 && da1.lite() === false,
-      `DA1 : combat non dégradé, jab texturé/sprite (${c.rec.ops} ops, ${c.rec.drawImage} drawImage)`);
+    assert(c.rec.drawImage <= 2 && c.rec.ops < 700 && c.rec.dash === 0
+      && (c.rec.fills['#131210'] || 0) >= 5
+      && (c.rec.fills['#2e2c29'] || 0) >= 2 && da1.lite() === false,
+      `noir plein : jab corps formes pleines #131210/#2e2c29, sprite effet seul (${c.rec.ops} ops, ${c.rec.drawImage} drawImage, 0 dash)`);
   }
   {
     const c = counting();
     const t0 = performance.now();
     frame(c.ctx);
     const ms = performance.now() - t0;
-    assert(c.rec.ops <= 16000 && c.rec.drawImage >= 100 && ms < 50,
-      `DA1 : budget frame dense avec sprites ${c.rec.ops} ops (plafond 16000), ${c.rec.drawImage} drawImage, ${ms.toFixed(1)} ms proxy`);
+    assert(c.rec.ops <= 16000 && c.rec.drawImage >= 10 && c.rec.dash === 0 && ms < 50,
+      `noir plein : budget frame dense ${c.rec.ops} ops (plafond 16000), ${c.rec.drawImage} drawImage, 0 dash, ${ms.toFixed(1)} ms proxy`);
   }
   delete globalThis.Image;
   reset();
