@@ -1,10 +1,10 @@
 // Régénère docs/ATTAQUES.md depuis le code (src/elements.js + constantes
 // moteur extraites de src/game.js). Usage : node tools/gen-attaques.mjs
-// Les 84 noms sont vérifiés contre docs/MOVESET_WEZ.md (échec si écart).
-// Les tableaux « mesurés » (seuils KO, ultimes, immobilisations,
-// récupérations) sont des mesures moteur datées du 2026-12-26, protocole
-// décrit dans le document : les re-mesurer si les chiffres changent ;
-// tests/smoke.mjs revérifie les ultimes et les seuils avant au bord.
+// Les 84 noms sont vérifiés contre docs/MOVESET_CHATGPT_2026-12-27.md (échec si écart).
+// Les tableaux « mesurés » (seuils KO, ultimes, récupérations) sont
+// des mesures moteur du playtest frère 2026-12-27 (immobilisations :
+// 2026-12-26), protocole décrit dans le document : les re-mesurer si
+// les chiffres changent ; tests/smoke.mjs les revérifie.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { ELEMENTS, ELEMENT_ORDER } from '../src/elements.js';
 
@@ -27,12 +27,13 @@ const CH_REC = chargeConst('recoveryExtra');
 const CH_CANCEL = chargeConst('cancelLag');
 
 // ---- Vérification 84/84 contre le moveset de Wez ----
-const moveset = readFileSync(new URL('../docs/MOVESET_WEZ.md', import.meta.url), 'utf8');
-const wezNames = [...moveset.matchAll(/^- [^—\n]+— ([^:\n]+) :/gm)].map(m => m[1].trim());
+const moveset = readFileSync(new URL('../docs/MOVESET_CHATGPT_2026-12-27.md', import.meta.url), 'utf8');
+const wezNames = [...moveset.matchAll(/^- `(?!grab`)[^`]+` — \*\*([^*]+)\*\* :/gm)].map(m => m[1].trim());
 const codeNames = [];
 for (const k of ELEMENT_ORDER) {
   const e = ELEMENTS[k];
-  codeNames.push(e.lights.jabs[0].name, e.lights.forward.name, e.lights.up.name,
+  const jabNames = [...new Set(e.lights.jabs.map(j => j.name))];
+  codeNames.push(jabNames.join(' – '), e.lights.forward.name, e.lights.up.name,
     e.lights.down.name, e.lights.air.name, e.lights.airBack.name,
     e.lights.airUp.name, e.lights.airDown.name, e.specials.neutral.name,
     e.specials.neutral.charged.name, e.specials.forward.name,
@@ -186,7 +187,7 @@ const variantRows = ELEMENT_ORDER.map(k => {
 
 let md = `# Attaques des éléments — Stickman élémentaire
 
-Liste complète des 84 attaques du moveset de Wez (\`docs/MOVESET_WEZ.md\`,
+Liste complète des 84 attaques du moveset de Wez (\`docs/MOVESET_CHATGPT_2026-12-27.md\`,
 6 éléments × 14 coups), **générée depuis le code**
 (\`node tools/gen-attaques.mjs\` : \`src/elements.js\` pour les coups,
 constantes moteur extraites de \`src/game.js\`, noms vérifiés 84/84 contre
@@ -222,7 +223,7 @@ revérifie les ultimes et les seuils avant au bord à chaque run.
 - **Push / pull** (Eau, Air) : impulsion horizontale ajoutée à
   l'éjection, ou attraction vers l'attaquant (Fouet liquide).
 - **Marque** (Foudre) et **mouillé** (Eau) : statuts sans immobilisation,
-  ils préparent Surcharge / Réseau d'orage et les interactions v1.
+  ils préparent Surcharge / Réseau d'orage et les interactions symétriques (docs/INTERACTIONS.md).
 - **Ultime** : jauge ${ULT_MAX} points (0,9/% infligé, 0,55/% subi).
   **Plafond ${ULT_CAP} % de dégâts directs par activation et par cible**,
   quel que soit le nombre de tics/impacts ; éjection et statuts restent
@@ -278,7 +279,7 @@ for (const k of ELEMENT_ORDER) {
   const jabKb = jabs.map(d => d.knockback).join(' / ');
   const jabTiming = jabs.map(d => `${fr(d.startup)}/${fr(d.active)}/${fr(d.recovery)}`).join(' · ') + ' s';
   const jabEffects = [...new Set(jabs.map(d => effects(d)).filter(x => x !== '—'))].join(' ; ') || '—';
-  md += `| Neutre (sol, 3 coups) | **${jabs[0].name}** | ${jabDmg} % | ${jabKb} | ${jabs.map(d => d.angle + '°').join(' / ')} | ${jabTiming} | ${reach(jabs[0], 'forward')} | ${jabEffects} |\n`;
+  md += `| Neutre (sol, ${jabs.length} coup${jabs.length > 1 ? 's' : ''}) | **${jabs[0].name}** | ${jabDmg} % | ${jabKb} | ${jabs.map(d => d.angle + '°').join(' / ')} | ${jabTiming} | ${reach(jabs[0], 'forward')} | ${jabEffects} |\n`;
   const rows = [
     ['Avant (sol)', L.forward, 'forward'],
     ['Haut (sol)', L.up, 'up'],
@@ -304,109 +305,76 @@ for (const k of ELEMENT_ORDER) {
 }
 
 md += `
-## Seuils KO mesurés (légère avant et haut, moteur)
+## Seuils KO mesurés (playtest frère 2026-12-27, moteur)
 
-Mesures du 2026-12-26, entrées réelles dans le moteur : attaquant à
-55 px de la cible (30 px pour le haut), cible sans DI, sans recovery,
-aucune entrée après le coup (la glissade au sol en hitstun compte).
-Valeur = % de la cible **avant** le coup à partir duquel elle perd une
-vie. En match réel, DI + recovery repoussent ces seuils ; ils servent à
-comparer les éléments. À x ≥ 350 (près du bord), presque tous les
-avants tuent dès 0 % sans recovery (la cible glisse hors plateforme) :
-le « bord » ci-dessous est x = 300, à 120 px du bord, là où les
-éléments se différencient.
+Limites d'éjection vague 3 : **±1260 / -2000 / 860** (avant
+±1180 / -1850 / 780), compensées par le **scaling haut %** :
+vitesse d'éjection × (1 + 1,6 × ((% - 70) / 100)²), plafonné ×4
+(×1 à 70 %, ×1,144 à 100 %, ×2,024 à 150 %). Rétrécir les limites
+a été rejeté par la mesure : un haut à -760 est sous l'apex de
+récupération de cinq éléments sur six (auto-éjection, apex maximal
+Air -1690), des côtés à ±920 coupent des récupérations mesurées
+jusqu'à x = 1170 sans double saut.
 
-### Avant au centre (cible à x = 0)
+Cible Feu (poids 1,0), aucune entrée (pas de DI, pas de recovery),
+valeur = % de la cible **avant** le coup. « Direct » = franchissement
+de la limite avant redescente à hauteur de départ (applyHit) ;
+« réel » = entrées réelles, perte de vie (sortie de plateforme +
+chute incluses). Tous revérifiés par \`tests/smoke.mjs\`.
 
-| Attaquant ↓ / Cible → | Feu | Eau | Terre | Air | Foudre | Glace | Moy. attaquant |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Feu** | 79 | 79 | 109 | 58 | 65 | 92 | 80,3 |
-| **Eau** | 89 | 92 | 121 | 73 | 75 | 104 | 92,3 |
-| **Terre** | 80 | 77 | 114 | 56 | 68 | 94 | 81,5 |
-| **Air** | 109 | 105 | 146 | 81 | 93 | 125 | 109,8 |
-| **Foudre** | 87 | 87 | 118 | 66 | 73 | 101 | 88,7 |
-| **Glace** | 94 | 92 | 127 | 69 | 79 | 109 | 95,0 |
-| **Moy. cible** | 89,7 | 88,7 | 122,5 | 67,2 | 75,5 | 104,2 | **91,3** |
+| Seuil vs Feu | Feu | Eau | Terre | Air | Foudre | Glace | Moy. | Avant (moy.) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Direct avant centre (x = 0) | 125 | 133 | 124 | 132 | 129 | 130 | 128,8 | 216,2 |
+| Direct avant bord (x = 420) | 114 | 122 | 113 | 121 | 118 | 118 | 117,7 | 166,0 |
+| Direct haut centre | 154 | 162 | 152 | 158 | 164 | 157 | 157,8 | 383,3 |
+| Direct haut plateforme haute (y = -300) | 149 | 157 | 152 | 154 | 159 | 153 | 154,0 | 353,0 |
+| Direct jab centre (finisseur faible) | 171 | 190 | 120 | 176 | 140 | 133 | 155,0 | 177 à >700 |
+| Réel avant centre | 75 | 82 | 78 | 91 | 82 | 84 | 82,1 | 88,5 |
+| Réel avant bord (x = 300) | 16 | 50 | 17 | 28 | 23 | 27 | 27,0 | 26,2 |
+| Réel haut plateforme haute (pas de 10 %) | 140 | 140 | 130 | 150 | 160 | 210 | — | 240-350, Glace jamais |
 
-Règle d'équilibrage : aucun élément ne tue plus de 15 % plus tôt que la
-moyenne sans contrepartie. Au centre : Feu -12 % (portée 64 px, la plus
-courte ; endlag 0,36 s), Terre -11 % (démarrage 0,19 s, le plus lent ;
-course 295 px/s ; récupération faible), Air +20 % plus tard
-(multi-hit qui accumule, mobilité et récupération maximales, poids
-0,88). Aucune violation.
+Aucun finisseur ne dépasse 210 % ; à 290 % tout coup franc éjecte
+(vitesse ×3,5 environ). Le réel centre/bord bouge peu (scaling nul
+sous 70 %) : pas de KO centre absurdement tôt. L'aérienne bas
+hors-scène (x = 520) tue dès ~0 % sans recovery, comme avant.
+Aucun élément ne tue plus de 15 % plus tôt que la moyenne sur les
+seuils directs.
 
-### Avant au bord (cible à x = 300)
+**Uppercut flash (Foudre, ancien Crochet Tesla) nerfé** : dégâts
+7 -> 5 %, éjection 350 -> 310, startup 0,06 -> 0,085 s, recovery
+0,20 -> 0,26 s, boîte 60×64 -> 45×52 px, stun 0,12 -> 0,08 s,
+rebond 380 -> 300 px/s. Seuil haut centre 157 -> 164 % à système
+égal ; identité rapide conservée (2e startup des hauts après Air).
 
-| Attaquant ↓ / Cible → | Feu | Eau | Terre | Air | Foudre | Glace | Moy. attaquant |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Feu** | 14 | 15 | 30 | 4 | 7 | 21 | 15,2 |
-| **Eau** | 46 | 47 | 57 | 39 | 41 | 51 | 46,8 |
-| **Terre** | 14 | 13 | 32 | 2 | 7 | 21 | 14,8 |
-| **Air** | 27 | 27 | 48 | 14 | 21 | 36 | 28,8 |
-| **Foudre** | 20 | 22 | 37 | 11 | 13 | 28 | 21,8 |
-| **Glace** | 23 | 25 | 42 | 13 | 16 | 32 | 25,2 |
-| **Moy. cible** | 24,0 | 24,8 | 41,0 | 13,8 | 17,5 | 31,5 | **25,4** |
+## Ultimes mesurés (playtest frère 2026-12-27)
 
-Au bord, Feu et Terre tuent le plus tôt en valeur absolue (14-15 %
-contre 21,8-28,8 pour Foudre/Glace/Air) : c'est leur fonction
-(rushdown à courte portée et endlag punissable ; tank lent à démarrage
-0,19 s). Eau est l'exception assumée : le Fouet liquide **attire** au
-lieu d'éjecter, son kill au bord passe par Surf, le grab (push 175) et
-les aériennes à push. Les écarts relatifs sont amplifiés par les petits
-seuils absolus ; aucune correction appliquée, contreparties ci-dessus.
+Renforcés en dégâts et éjection, plafond moteur **32 -> 40 %** par
+activation et par cible. Lanceur à x = -160, cible Feu au centre.
+« Immobile » = aucune entrée ; « recovery simple » = axe vers la
+scène, double saut à la fin du hitstun, spécial haut si loin/bas.
+Seuils KO au pas de 10 %.
 
-### Haut au centre (cible à x = 0)
+| Ultime | Total immobile 0 % | Avant | KO immobile dès | KO avec recovery dès |
+|---|---:|---:|---:|---:|
+| **Phénix** (Feu) | 33,8 % | 29,8 % | 20 % | 120 % |
+| **Raz-de-marée** (Eau) | 28,0 % | 24,0 % | 10 % | 120 % |
+| **Rupture tectonique** (Terre) | 24,0 % | 18,0 % | 110 % | 110 % |
+| **Ouragan** (Air) | 31,6 % | 25,4 % | 0 % (carry) | 90 % |
+| **Réseau d'orage** (Foudre) | 26,0 % (32 % avec balise) | 22,0 % (27 %) | 40 % | 110 % |
+| **Glacier** (Glace) | 35,1 % | 34,7 % | 10 % | 80 % |
 
-| Attaquant | vs Feu | vs Eau | vs Terre | vs Air | vs Foudre | vs Glace |
-|---|---:|---:|---:|---:|---:|---:|
-| **Feu** | 229 | 218 | 311 | 172 | 208 | 261 |
-| **Eau** | 262 | 249 | 353 | 198 | 238 | 297 |
-| **Terre** | 190-300 | 180-310 | 260-380 | 150-260 | 180-270 | 220-340 |
-| **Air** | jamais | jamais | jamais | jamais | jamais | jamais |
-| **Foudre** | 242 | 230 | 327 | 183 | 220 | 275 |
-| **Glace** | 230-240 | 220-250 | 300-310 | 170-210 | 200-210 | 260-270 |
+Aucun ultime ne tue à 0 % au centre contre une recovery simple.
+L'Ouragan emporte hors-scène une cible immobile dès 0 % (carry,
+justifié : la recovery simple sauve à 0 %, seuil 90 %, fenêtre de
+KO 90-160 % — au-delà la cible échappe au cyclone avant le final).
+Ses tics de maintien (éjection 35) sont exemptés du scaling haut %
+pour ne pas éjecter la cible du cyclone avant la projection finale
+(14 %, éjection 640). Rupture reste le seuil le plus tardif
+(projection verticale à 84°, démarrage 0,5 s, zone centrée sur le
+lanceur) contre le plus gros coup unique (24 %, éjection 650).
 
-Les hauts multi-hit (Terre, Air, Glace) sont des outils de juggle, pas
-des finitions verticales : à haut %, les premiers coups éjectent la
-cible hors des suivants, le coup final ne connecte plus — d'où des
-fenêtres de KO non monotones (Terre, Glace) ou aucun KO vertical (Air,
-dont l'identité est l'accumulation et la mobilité ; ses finitions sont
-le Plongeon sous vide, l'avant au bord et l'Ouragan). Les hauts
-mono-coup (Feu, Eau, Foudre) tuent verticalement à 172-353 % selon le
-poids. Rendre les multi-hit finisseurs exigerait un verrouillage de
-cible dans le moteur, hors périmètre de cette vague.
-
-## Ultimes mesurés
-
-Mesures du 2026-12-26 : lanceur à x = -160, cible Feu à x = 0, 0 %.
-« Fuite » = course à l'opposé dès l'activation (50 frames) puis
-recovery simple si hors scène ; « esquive » = esquive dès le démarrage
-(non optimale : l'esquive à la décharge du Réseau d'orage donne 0 %,
-vérifié dans \`tests/smoke.mjs\`) ; « bouclier » = bouclier tenu pendant
-l'ultime ; « KO centre » = % avant l'ultime à partir duquel la cible
-immobile meurt malgré une recovery simple.
-
-| Ultime | Immobile | Fuite | Esquive au lancement | Bouclier | KO centre dès |
-|---|---:|---:|---:|---:|---:|
-| **Phénix** (Feu) | 29,8 % | 0 % | 15,6 % | 0 % | ~150 % |
-| **Raz-de-marée** (Eau) | 24 % | 24 % | 24 % | 0 % | ~100 % |
-| **Rupture tectonique** (Terre) | 18 % | 0 % | 18 % | 0 % | ~130 % |
-| **Ouragan** (Air) | 25,4 % | 12,8 % | 25,4 % | 0 % | >160 % |
-| **Réseau d'orage** (Foudre) | 22 % (27 % avec balise) | 22 % | 22 % | 0 % | ~110 % |
-| **Glacier** (Glace) | 27 % | 19 % | 27 % | 0 % | ~80 % |
-
-Tous dans la fourchette cible 18-32 %, plafond ${ULT_CAP} % respecté.
-Ajustements du 2026-12-26 : **Rupture tectonique 8 → 18 % par plaque**
-(une seule plaque touche en pratique, mesuré à toutes les distances ;
-8 % était injustifié face à 22-29,8 % pour les autres) et **Glacier
-cristaux 5 → 4 %, brisure 565 → 520** (29 % et KO dès ~75 % avec
-slow/jauge/surfaces en plus ; ramené à 27 % et KO dès ~80 %, toujours
-le plus fort en échange d'un démarrage de 0,48 s et d'une vague lente).
-Phénix reste le plus gros total immobile mais la fuite donne 0 % et le
-lanceur voyage avec la comète. L'Ouragan emporte hors scène : sans
-recovery, une cible immobile au centre meurt dès 0 % ; avec recovery,
-il ne tue pas avant 160 %.
-
+`;
+md += `
 ## Immobilisations plafonnées (mesuré)
 
 - **Prison cristalline** : gel seulement si maintien > ~0,73 s, durée
@@ -455,8 +423,17 @@ il ne tue pas avant 160 %.
 
 ## Récupérations mesurées
 
-Depuis x = ±900, y = 400 (blast ±1020/680), diagonale vers la scène
-tenue, symétrique des deux côtés. Tous reviennent **sans** double saut.
+Depuis x = ±900, y = 400 (blast vague 3 ±1260/860), diagonale vers
+la scène tenue, symétrique des deux côtés. Tous reviennent **sans**
+double saut. Limites sans double saut mesurées (y = 400) : Feu 1030,
+Eau 1170, Terre 1050, Air 1110, Foudre 1100, Glace 1010. **Nouvelle
+zone vague 3** (x = ±1250, entre ancienne limite 1180 et nouvelle
+1260, y = 400) : les six éléments reviennent avec double saut
+tardif + spécial haut diagonal (remontée ledge incluse), mesuré des
+deux côtés. En profondeur, la géométrie d'atterrissage borne avant
+la limite basse (860) : à x = 900, retour jusqu'à y ≈ 400-520 selon
+l'élément. Aucune récupération finie ne s'auto-éjecte par le haut
+(apex maximal Air -1690, marge 310 px sous -2000).
 
 | Élément | Récupération | Sans double saut | Avec double saut | Marge |
 |---|---|---|---|---|
@@ -479,8 +456,11 @@ tenue, symétrique des deux côtés. Tous reviennent **sans** double saut.
   propres à chaque élément (voir tableaux). Perd contre une hitbox
   active adverse, ignore bouclier et armure.
 - **DI** : ±12° sur la trajectoire d'éjection.
-- **Mort subite** : égalité parfaite au timer ou double KO simultané :
-  1 vie, 150 %, 30 s, 1 s d'invulnérabilité.
+- **Fin du temps** : vainqueur au nombre d'éliminations
+  (stats.kos) ; vies, % et dégâts infligés ne départagent pas.
+- **Mort subite** : égalité d'éliminations à la fin du temps ou
+  double KO simultané : 1 vie, **500 %**, aucun timer. Double KO
+  en mort subite : relance immédiate à 500 %.
 
 ## Synthèse comparative
 
