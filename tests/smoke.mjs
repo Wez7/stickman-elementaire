@@ -6288,7 +6288,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   // (ni soleil, ni cercle décoratif, ni dégradé, ni pointillé).
   const countingCtx = () => {
     const rec = { ops: 0, grads: 0, texts: 0, translates: [], strokeRects: [],
-      arcs: 0, dashes: 0, fillRects: [], fills: {} };
+      arcs: 0, dashes: 0, fillRects: [], fills: {}, moves: [] };
     const ctx = new Proxy({}, {
       get: (_t, k) => {
         if (k === 'createLinearGradient' || k === 'createRadialGradient')
@@ -6296,6 +6296,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
         if (k === 'measureText') return () => ({ width: 10 });
         if (k === 'fillText' || k === 'strokeText') return () => { rec.texts++; };
         if (k === 'translate') return (x, y) => { rec.ops++; rec.translates.push([x, y]); };
+        if (k === 'moveTo') return (x, y) => { rec.ops++; rec.moves.push([x, y]); };
         if (k === 'strokeRect') return (...a) => { rec.ops++; rec.strokeRects.push(a); };
         if (k === 'arc' || k === 'ellipse') return () => { rec.ops++; rec.arcs++; };
         if (k === 'setLineDash') return (a) => { rec.ops++; if (a && a.length) rec.dashes++; };
@@ -6319,16 +6320,40 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     `noir plein : arène papier #efe6d4 / encre #131210, ${hi.rec.ops} ops, 0 dégradé, 0 cercle/soleil, 0 pointillé, 0 ambient`);
   assert(lo.rec.ops < hi.rec.ops && lo.rec.ops <= 470,
     `vague5 : arène qualité basse ${lo.rec.ops} ops < haute ${hi.rec.ops} (adaptatif réel)`);
-  // Soustraction : aucune parallaxe décorative (camX/camY ignorés par
-  // l'arène, le grain est la feuille), aucun cadre d'éjection, et le
-  // papier plein cadre couvre toutes les limites BLAST.
+  // Nouveau décor : parallaxe trois plans — fond lavis/crête lointaine
+  // 0,1, crêtes intermédiaires 0,25, jeu (plateformes) 1,0. En
+  // coordonnées monde, un plan p est décalé de camX*(1-p) : entre
+  // camX=-600 et +600, le fond bouge de 1200*0,9=1080, l'intermédiaire
+  // de 1200*0,75=900, le jeu de 0 (la transformée caméra externe fait
+  // le reste). Mesuré sur les moveTo des crêtes (repli code sans
+  // Image : moves[0]=crête fond, moves[2]=crête intermédiaire) et sur
+  // le repère vermillon du plan de jeu (x=-34 fixe). Le papier plein
+  // cadre ne bouge pas (c'est la feuille), aucun cadre d'éjection.
   const left = countingCtx();
   render.drawArena(left.ctx, 0, { camX: -600, camY: -90, quality: 1, fighters });
   const right = countingCtx();
   render.drawArena(right.ctx, 0, { camX: 600, camY: -90, quality: 1, fighters });
-  assert(JSON.stringify(left.rec.translates) === JSON.stringify(right.rec.translates)
+  const par = render.ARENA_VISUAL.parallax;
+  const bgShift = right.rec.moves[0][0] - left.rec.moves[0][0];
+  const midShift = right.rec.moves[2][0] - left.rec.moves[2][0];
+  const gameTick = (rec) => rec.moves.find((m) => m[0] === -34);
+  assert(par.bg === 0.1 && par.mid === 0.25 && par.game === 1
+    && Math.abs(bgShift - 1200 * (1 - par.bg)) < 1e-6
+    && Math.abs(midShift - 1200 * (1 - par.mid)) < 1e-6
+    && gameTick(left.rec) && gameTick(right.rec)
+    && gameTick(left.rec)[0] === gameTick(right.rec)[0]
+    && JSON.stringify(left.rec.fillRects[0]) === JSON.stringify(right.rec.fillRects[0])
     && left.rec.ops === right.rec.ops && left.rec.arcs === 0,
-    'noir plein : aucune parallaxe/anneau décoratif, arène identique quelle que soit la caméra');
+    `décor arène : parallaxe fond 0,1 (décalage monde ${bgShift}), intermédiaire 0,25 (${midShift}), jeu 1,0 (0), ARENA_VISUAL.parallax bg/mid/game conformes`);
+  // Décor arène : alpha plafonné et horizon à 62 % du cadre. La base
+  // de la crête fond (moves[0].y = horizonY-26+260) donne horizonY,
+  // avec horizonY = camY + (horizonFrac-0,5)*720/camScale (0,92).
+  const horizonY = left.rec.moves[0][1] - 234;
+  assert(render.ARENA_VISUAL.decorAlpha === 0.58
+    && render.ARENA_VISUAL.decorAlpha <= 0.65
+    && render.ARENA_VISUAL.horizonFrac === 0.62
+    && Math.abs(horizonY - (-90 + (0.62 - 0.5) * 720 / 0.92)) < 1e-6,
+    `décor arène : alpha ${render.ARENA_VISUAL.decorAlpha} plafonné, horizon 62 % du cadre (horizonY=${horizonY.toFixed(2)} à camY=-90)`);
   assert([left, right].every(({ rec }) => rec.strokeRects.length === 0
     && rec.dashes === 0
     && rec.fillRects.some((r) => r[0] <= -1180 && r[1] <= -1850
@@ -6689,12 +6714,18 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     const minC = Math.min(...pairs.map((q) => q.canvasDist));
     assert(minG >= 0.45 && pairs.every((q) => !q.sameShape),
       `vague6 audit : grammaire d'effet distincte, distance min ${minG.toFixed(3)} >= 0,45 (15 paires)`);
-    // Noir plein (soustraction) : la paire la plus proche devient
-    // terre/foudre à 0,0186 (grammaire 1,59, signatures toutes
-    // distinctes ci-dessus) ; seuil recalé 0,02 -> 0,018, gameplay
-    // inchangé.
-    assert(minC >= 0.018,
-      `noir plein audit : signature canvas zone+projectile+swoosh distincte, 1-cos min ${minC.toFixed(4)} >= 0,018 (terre/foudre)`);
+    // Terre/foudre différenciées dans zone+projectile+swoosh : terre
+    // facettes + ellipses/ondes de sol, foudre zigzags lineTo secs
+    // densifiés (glyphe, éclair projectile, trait de swoosh). Paire
+    // terre/foudre à 0,0310, minimum global feu/terre à 0,0236 ;
+    // seuil 0,018 inchangé, gameplay inchangé.
+    const tfPair = pairs.find((q) =>
+      (q.a === 'terre' && q.b === 'foudre') || (q.a === 'foudre' && q.b === 'terre'));
+    assert(minC >= 0.018 && tfPair && tfPair.canvasDist >= 0.018
+      && signatures.terre.zone.ellipse > signatures.foudre.zone.ellipse
+      && signatures.foudre.zone.lineTo > signatures.terre.zone.lineTo
+      && signatures.foudre.swoosh.lineTo > signatures.terre.swoosh.lineTo,
+      `noir plein audit : signature canvas zone+projectile+swoosh distincte, 1-cos min ${minC.toFixed(4)} >= 0,018 (terre/foudre ${tfPair.canvasDist.toFixed(4)}, terre ellipses, foudre zigzags)`);
     assert(signatures.eau.swoosh.quadraticCurveTo >= 10
       && signatures.air.swoosh.arc > signatures.feu.swoosh.arc
       && signatures.foudre.swoosh.lineTo > signatures.eau.swoosh.lineTo,
@@ -6905,6 +6936,175 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       `noir plein : budget frame dense ${c.rec.ops} ops (plafond 16000), ${c.rec.drawImage} drawImage, 0 dash, ${ms.toFixed(1)} ms proxy`);
   }
   delete globalThis.Image;
+  reset();
+}
+
+// ---------- Décor/menu/bras/tailles d'attaques (nouveau décor) ----------
+{
+  const render = await import('../src/render.js');
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const gameSrc = fs.readFileSync(new URL('../src/game.js', import.meta.url), 'utf8');
+  const renderSrc = fs.readFileSync(new URL('../src/render.js', import.meta.url), 'utf8');
+  const decorSrc = fs.readFileSync(new URL('../src/assets-decor.js', import.meta.url), 'utf8');
+  const bundlePy = fs.readFileSync(new URL('../tools/bundle.py', import.meta.url), 'utf8');
+  const recCtx = () => {
+    const rec = { ops: 0, fills: {}, alphas: [], translates: [], clears: [],
+      fillRects: [], drawImages: [] };
+    let fillStyle = null;
+    const ctx = new Proxy({}, {
+      get: (_t, k) => {
+        if (k === 'createLinearGradient' || k === 'createRadialGradient')
+          return () => { rec.ops++; return { addColorStop() {} }; };
+        if (k === 'measureText') return () => ({ width: 10 });
+        if (k === 'getTransform') return () => ({ a: 1, b: 0 });
+        if (typeof k !== 'string') return undefined;
+        return (...a) => {
+          rec.ops++;
+          if (k === 'translate') rec.translates.push(a);
+          if (k === 'clearRect') rec.clears.push(a);
+          if (k === 'fillRect') rec.fillRects.push(a);
+          if (k === 'drawImage') rec.drawImages.push(a);
+          if (k === 'fill') rec.fills[fillStyle] = (rec.fills[fillStyle] || 0) + 1;
+        };
+      },
+      set: (_t, k, v) => {
+        if (k === 'fillStyle') fillStyle = v;
+        if (k === 'globalAlpha') rec.alphas.push(v);
+        return true;
+      },
+    });
+    return { ctx, rec };
+  };
+
+  // Bras profilé : fractions du diamètre de tête D=28 px
+  // (épaule/biceps/coude pincé/avant-bras/poignet/poing), liseré
+  // crème de séparation quand le bras avant croise le torse.
+  const armMatch = renderSrc.match(/const ARM_PROFILE = \[([^\]]+)\]/);
+  const armProfile = armMatch ? armMatch[1].split(',').map((s) => parseFloat(s)) : [];
+  assert(JSON.stringify(armProfile) === JSON.stringify([0.26, 0.24, 0.17, 0.20, 0.13, 0.30])
+    && renderSrc.includes('const HEAD_D = 28')
+    && armProfile[2] < armProfile[1] && armProfile[2] < armProfile[3]
+    && armProfile[5] === Math.max(...armProfile),
+    `bras profil : fractions D ${armProfile.join('/')} (D=28 px, coude pincé 0,17, poing 0,30)`);
+  const drawArmSrc = renderSrc.slice(renderSrc.indexOf('function drawArm'),
+    renderSrc.indexOf('function drawLimb'));
+  const idle = recCtx();
+  render.drawStickman(idle.ctx, { element: 'feu', playerIndex: 0, label: 'J1',
+    x: 0, y: 0, vx: 0, vy: 0, facing: 1, percent: 0, state: 'idle',
+    stateTime: 0.4, onGround: true, shieldHp: 60 }, 1.3);
+  assert(drawArmSrc.includes('opts.separation') && drawArmSrc.includes('w + 3.4')
+    && drawArmSrc.includes('ctx.fillStyle = PAPER_HI')
+    && (idle.rec.fills['#faf5ea'] || 0) >= 2,
+    `bras profil : liseré crème présent (séparation +3,4 px en #faf5ea, ${idle.rec.fills['#faf5ea']} aplats crème en idle : liseré + œil)`);
+
+  // Décor arène chargé (Image factice) : lavis dessiné à
+  // decorAlpha, ligne d'eau de l'image (68 % de sa hauteur) posée
+  // sur l'horizon 62 %, décalage fond 0,1 entre camX=-600 et +600.
+  globalThis.Image = class {
+    constructor() { this.width = 1440; this.height = 810; this.naturalWidth = 1440; this.naturalHeight = 810; }
+    set src(v) { this._src = v; if (this.onload) this.onload(); }
+    get src() { return this._src; }
+  };
+  const arenaFighters = [
+    { element: 'feu', stocks: 3, percent: 10, playerIndex: 0 },
+    { element: 'glace', stocks: 2, percent: 90, playerIndex: 1 }];
+  render.drawArena(recCtx().ctx, 0, { camX: 0, camY: -90, quality: 1, fighters: arenaFighters });
+  const decorAt = (camX) => {
+    const c = recCtx();
+    render.drawArena(c.ctx, 0, { camX, camY: -90, quality: 1, fighters: arenaFighters });
+    return c.rec;
+  };
+  const decorL = decorAt(-600), decorR = decorAt(600);
+  const decorImgL = decorL.drawImages[0], decorImgR = decorR.drawImages[0];
+  const horizonY = -90 + (render.ARENA_VISUAL.horizonFrac - 0.5) * 720 / 0.92;
+  assert(decorImgL && decorImgR
+    && decorL.alphas.includes(render.ARENA_VISUAL.decorAlpha)
+    && Math.abs((decorImgR[1] - decorImgL[1]) - 1200 * (1 - render.ARENA_VISUAL.parallax.bg)) < 1e-6
+    && Math.abs(decorImgL[2] + decorImgL[4] * 0.68 - (horizonY + 0.9)) < 1e-6,
+    `décor arène : lavis à alpha ${render.ARENA_VISUAL.decorAlpha}, ligne d'eau sur horizon 62 %, fond parallaxe 0,1 mesuré sur drawImage`);
+  assert(decorSrc.includes('export const DECOR_MENU') && decorSrc.includes('export const DECOR_ARENA')
+    && (decorSrc.match(/data:image\/webp;base64,/g) || []).length >= 2
+    && bundlePy.includes("module('assets-decor.js')")
+    && bundlePy.indexOf('assets, decor') < bundlePy.indexOf('render,'),
+    'décor : DECOR_MENU/DECOR_ARENA webp embarqués, bundle concatène assets-decor avant render');
+
+  // drawMenuDuel exporté : fond transparent (clearRect plein cadre,
+  // aucun aplat papier plein cadre), deux combattants face à face
+  // symétriques sur le socle, moteur branché sans repli.
+  assert(typeof render.drawMenuDuel === 'function'
+    && stick.menuDuelStats && stick.menuDuelStats.fallback === false,
+    'menu duel : drawMenuDuel exporté par render, moteur sans repli (menuDuelStats.fallback=false)');
+  {
+    const c = recCtx();
+    render.drawMenuDuel(c.ctx, 1280, 720, 1.3);
+    const ground = c.rec.translates.filter((tr) => Math.abs(tr[1] - 720 * 0.86) < 1e-6);
+    assert(JSON.stringify(c.rec.clears[0]) === JSON.stringify([0, 0, 1280, 720])
+      && !c.rec.fillRects.some((r) => r[2] >= 1280 && r[3] >= 720)
+      && ground.length === 2 && ground[0][0] < 640 && ground[1][0] > 640
+      && Math.abs((ground[0][0] + ground[1][0]) / 2 - 640) < 1e-6
+      && (c.rec.fills['#131210'] || 0) >= 10 && c.rec.ops < 900,
+      `menu duel : fond transparent, deux combattants à x=${ground.map((g) => Math.round(g[0])).join('/')} symétriques, ${c.rec.ops} ops`);
+  }
+
+  // Tailles d'attaques par palier : longueurs cibles SMEAR_TIERS
+  // jab/moyen/lourd/spécial/ultime strictement croissantes, ultime
+  // >= 50 % de 1280 ; mesuré aussi sur la largeur du sprite dessiné
+  // en phase active (même anim, seul le palier change).
+  const tierLens = [...renderSrc.matchAll(/\{ len: (\d+), width:/g)]
+    .map((m) => parseInt(m[1], 10));
+  assert(tierLens.length === 5
+    && tierLens.every((v, i) => i === 0 || v > tierLens[i - 1])
+    && tierLens[4] >= 1280 / 2,
+    `tailles attaques : paliers jab/moyen/lourd/spécial/ultime ${tierLens.join('/')} px croissants, ultime ${tierLens[4]} >= 640 (50 % de 1280)`);
+  {
+    const tiers = [['jab', 'attack', 0.30], ['moyen', 'attack', 0.45],
+      ['lourd', 'attack', 0.70], ['spécial', 'special', 0.45], ['ultime', 'ult', 0.9]];
+    const widths = tiers.map(([, state, total]) => {
+      const f = { element: 'feu', playerIndex: 0, label: 'J1', x: 0, y: 0,
+        vx: 0, vy: 0, facing: 1, percent: 0, state, stateTime: 0.16,
+        attackAnim: 'jab', attackProgress: 0.45, attackPhase: 'active',
+        attackTiming: { startup: total * 0.3, active: total * 0.3, total },
+        onGround: true, shieldHp: 60 };
+      for (let i = 0; i < 10; i++) {
+        render.drawStickman(recCtx().ctx,
+          { ...f, attackPhase: 'startup', attackProgress: 0.1, stateTime: i / 60 }, i / 60);
+      }
+      const c = recCtx();
+      render.drawStickman(c.ctx, f, 0.216);
+      return Math.max(...c.rec.drawImages.map((a) => a[3]));
+    });
+    assert(widths.every((v, i) => i === 0 || v > widths[i - 1])
+      && widths[4] >= 1280 / 2,
+      `tailles attaques mesurées : sprite actif ${widths.map((w) => Math.round(w)).join('/')} px croissant, ultime ${Math.round(widths[4])} >= 640`);
+  }
+  delete globalThis.Image;
+
+  // Menu : ids et décor CSS/JS présents (affiche de duel : panneau
+  // papier, canvas duel, bande des six éléments, décor posé par le
+  // moteur depuis assets-decor, aucun base64 dupliqué dans le CSS).
+  for (const id of ['screen-menu', 'menu-duel', 'btn-play', 'btn-controls', 'btn-fullscreen']) {
+    assert(html.includes(`id="${id}"`), `menu : id ${id} présent`);
+  }
+  assert(html.includes('class="menu-panel"') && html.includes('class="menu-duel-wrap"')
+    && html.includes('menu-elements')
+    && ['feu', 'eau', 'terre', 'air', 'foudre', 'glace']
+      .every((e) => html.includes(`menu-element el-${e}`)),
+    'menu : panneau, duel et bande des six éléments présents dans le HTML');
+  assert(css.includes('#screen-menu{display:grid;grid-template-columns:42% 58%')
+    && css.includes('background-size:cover') && css.includes('.menu-panel{')
+    && css.includes('.menu-duel-wrap{') && css.includes('#menu-duel{')
+    && css.includes('#screen-menu .menu-elements{')
+    && ['feu', 'eau', 'terre', 'air', 'foudre', 'glace']
+      .every((e) => css.includes(`.el-${e}{`))
+    && !css.includes('data:image'),
+    'menu décor CSS : grille 42/58, fond cover, panneau/duel/bande stylés, aucun base64 dupliqué');
+  assert(gameSrc.includes("import { DECOR_MENU } from './assets-decor.js'")
+    && gameSrc.includes('screens.menu.style.backgroundImage')
+    && gameSrc.includes('DECOR_MENU') && gameSrc.includes("$('menu-duel')")
+    && gameSrc.includes('drawMenuDuel') && gameSrc.includes('menuDuelStats'),
+    'menu décor JS : décor posé par game.js depuis DECOR_MENU, canvas menu-duel branché sur drawMenuDuel');
   reset();
 }
 
