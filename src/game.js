@@ -694,23 +694,35 @@ function navPoll(now) {
 }
 
 // ---------- Sélection des éléments ----------
+// Noir plein, soustraction : plus de description longue ni d'orbe colorée.
+// Chaque carte dit l'identité en un archétype de deux mots et trois tags
+// (résumés des descriptions de elements.js, inchangées), puis quatre
+// barres alignées à hauteur fixe, identique sur les six cartes.
+const SELECT_IDENTITY = {
+  feu: { archetype: 'Rushdown explosif', tags: ['Brûlure', 'Éjections précoces', 'Pression au sol'] },
+  eau: { archetype: 'Contrôle fluide', tags: ['Attire', 'Emporte', 'Mouillé'] },
+  terre: { archetype: 'Tank armuré', tags: ['Armure', 'Terrain', 'Gros dégâts'] },
+  air: { archetype: 'Mobilité aérienne', tags: ['Juggle', 'Déviation', 'Multi-hits'] },
+  foudre: { archetype: 'Précision électrique', tags: ['Marques', 'Balise', 'Micro-stun'] },
+  glace: { archetype: 'Piégeage gelé', tags: ['Ralentissement', 'Surfaces', 'Gel à 100'] },
+};
+const SELECT_STATS = [['Vitesse', 'speed'], ['Poids', 'weight'],
+  ['Dégâts', 'power'], ['Saut', 'jump']];
 const cardsEl = $('select-cards');
 const cardEls = ELEMENT_ORDER.map((key, i) => {
   const e = ELEMENTS[key];
+  const id = SELECT_IDENTITY[key];
   const card = document.createElement('div');
   card.className = 'card';
   if (card.dataset) card.dataset.element = key;
-  card.style.setProperty?.('--el', e.color);
-  card.style.setProperty?.('--el2', e.color2);
   card.innerHTML = `
     <div class="lock"></div>
     <canvas class="card-preview" width="176" height="104" aria-hidden="true"></canvas>
-    <h3><span class="orb" style="background:radial-gradient(circle at 35% 35%, ${e.color2}, ${e.color} 70%);box-shadow:0 0 14px ${e.glow}"></span>${e.name}</h3><p>${e.description}</p>
-    <div class="stats">
-      Vitesse <b>${'●'.repeat(e.stats.speed)}${'○'.repeat(5 - e.stats.speed)}</b><br>
-      Poids <b>${'●'.repeat(e.stats.weight)}${'○'.repeat(5 - e.stats.weight)}</b><br>
-      Dégâts <b>${'●'.repeat(e.stats.power)}${'○'.repeat(5 - e.stats.power)}</b><br>
-      Saut <b>${'●'.repeat(e.stats.jump)}${'○'.repeat(5 - e.stats.jump)}</b>
+    <h3>${e.name}</h3>
+    <p class="card-archetype">${id.archetype}</p>
+    <ul class="card-tags">${id.tags.map((t) => `<li>${t}</li>`).join('')}</ul>
+    <div class="stats">${SELECT_STATS.map(([label, stat]) => `
+      <div class="stat-row"><span class="stat-label">${label}</span><span class="stat-bar"><span class="stat-fill" style="width:${e.stats[stat] * 20}%"></span></span></div>`).join('')}
     </div>`;
   card.addEventListener('click', () => {
     unlockAudio();
