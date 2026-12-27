@@ -1622,11 +1622,11 @@ reset();
   // D12 : téléportation diagonale clampée dans la blast zone.
   {
     const [a, b] = reset('foudre', 'glace'); place(a, b, 700, -320);
-    a.y = -600; a.onGround = false; a.vy = 0;
+    a.y = -1600; a.onGround = false; a.vy = 0; // brut y=-1989, clamp haut vague 2
     const stocks = a.stocks;
     key('KeyD'); key('KeyW'); tap('KeyG', 2); key('KeyD', false); key('KeyW', false);
     frames(12);
-    assert(!a.dead && a.stocks === stocks && a.x < 1180 && a.y >= -925,
+    assert(!a.dead && a.stocks === stocks && a.x < 1180 && a.y >= -1815,
       `D12 téléportation clampée (x=${a.x.toFixed(0)}, y=${a.y.toFixed(0)})`);
   }
   // D12 : bout portant jab/forward/grab/pilier, aucun trou mort.
@@ -2459,7 +2459,8 @@ reset();
 }
 
 // ---------- Playtest 2026-12-26 : limites élargies, knockback +10 %,
-// accroupissement ; vague 1 limites : ±1180/-960/780 ----------
+// accroupissement ; vague 1 limites : ±1180/-960/780, vague 2 haut
+// -1850 (auto-éjection saut + spécial haut, voir plus bas) ----------
 // Seuils KO d'éjection directe mesurés dans le moteur réel : victime
 // Feu (poids de référence 1,0) lancée par la légère avant/haut de
 // chaque élément, aucune entrée (pas de DI, pas de récupération) ; KO
@@ -2472,17 +2473,18 @@ reset();
 const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.js');
 {
   assert(stick.BLAST.left === -1180 && stick.BLAST.right === 1180
-    && stick.BLAST.top === -960 && stick.BLAST.bottom === 780
+    && stick.BLAST.top === -1850 && stick.BLAST.bottom === 780
     && stick.KNOCKBACK_MUL === 1.10,
-    'blast vague 1 ±1180/-960/780, knockback global ×1,10 inchangé');
+    'blast vague 2 ±1180/-1850/780, knockback global ×1,10 inchangé');
   // Anciennes limites franchies sans KO, nouvelles limites = KO.
   for (const [x, y, alive, label] of [
     [1160, -100, true, 'x=1160 (ancienne limite 1020) : vivant'],
     [1190, -100, false, 'x=1190 : KO'],
     [-1160, -100, true, 'x=-1160 : vivant'],
     [-1190, -100, false, 'x=-1190 : KO'],
-    [0, -940, true, 'y=-940 (ancienne limite -840) : vivant'],
-    [0, -980, false, 'y=-980 : KO'],
+    [0, -940, true, 'y=-940 (ancienne limite vague 1 -960) : vivant'],
+    [0, -1830, true, 'y=-1830 : vivant'],
+    [0, -1880, false, 'y=-1880 : KO'],
     [0, 760, true, 'y=760 (ancienne limite 680) : vivant'],
     [0, 800, false, 'y=800 : KO'],
   ]) {
@@ -2526,7 +2528,7 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     return false;
   };
   const threshold = (atk, move, start) => {
-    let lo = 0, hi = 320; // directKO(lo) faux, directKO(hi) vrai
+    let lo = 0, hi = 700; // directKO(lo) faux, directKO(hi) vrai (haut vague 2)
     while (hi - lo > 1) {
       const mid = (lo + hi) >> 1;
       if (directKO(atk, move, start, mid)) hi = mid; else lo = mid;
@@ -2535,12 +2537,15 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
   };
   // Avant = ±1020/-840/680 mesuré même méthode ; ratios plancher =
   // recul mesuré vague 1 moins marge (centre +8,9 %, bord +16,1 %,
-  // haut centre +8,2 %, haut plateforme haute +12,9 %).
+  // haut centre +8,2 %, haut plateforme haute +12,9 %). Vague 2
+  // (haut -1850) : avant/haut avant = seuils vague 1 mesurés
+  // (218,0/167,8/264,2/211,3), seuils haut mesurés 383,5 (+45 %)
+  // et 347,7 (+65 %), avant inchangés (sortie latérale).
   for (const [move, start, label, beforeMean, minRatio] of [
-    ['forward', { x: 0, y: 0 }, 'avant centre', 200.2, 1.05],
-    ['forward', { x: 420, y: 0 }, 'avant bord', 144.5, 1.10],
-    ['up', { x: 0, y: 0 }, 'haut centre', 244.2, 1.04],
-    ['up', { x: 0, y: -300 }, 'haut plateforme haute', 187.2, 1.08],
+    ['forward', { x: 0, y: 0 }, 'avant centre', 218.0, 0.99],
+    ['forward', { x: 420, y: 0 }, 'avant bord', 167.8, 0.99],
+    ['up', { x: 0, y: 0 }, 'haut centre', 264.2, 1.40],
+    ['up', { x: 0, y: -300 }, 'haut plateforme haute', 211.3, 1.58],
   ]) {
     const ps = EL_ORDER.map(atk => threshold(atk, move, start));
     const mean = ps.reduce((s, v) => s + v, 0) / ps.length;
@@ -2607,21 +2612,21 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     assert(bordMean >= 25 && bordMean <= 27.5,
       `vague 1 : seuils KO forward bord x=300 vs Feu inchangés (moy ${bordMean.toFixed(1)}%, avant 26,2%)`);
   }
-  // Caméra adaptée vague 1 : zoom arrière 0,35, centre autorisé
-  // jusqu'à ±920/-820/640, coins opposés du nouveau cadre tenus.
+  // Caméra adaptée vague 2 : zoom arrière 0,25, centre autorisé
+  // jusqu'à ±920/-1710/640, coins opposés du nouveau cadre tenus.
   {
     const mkF = (x, y) => ({ x, y, vx: 0, vy: 0, dead: false, stocks: 3, respawn: 0 });
-    const wide = stick.cameraTarget([mkF(-1160, -940), mkF(1160, 760)]);
-    assert(wide.scale <= 0.35 + 1e-9 && stick.CAM.minScale === 0.35,
-      `caméra : zoom arrière vague 1 (scale ${wide.scale.toFixed(2)})`);
+    const wide = stick.cameraTarget([mkF(-1160, -1830), mkF(1160, 760)]);
+    assert(wide.scale <= 0.25 + 1e-9 && stick.CAM.minScale === 0.25,
+      `caméra : zoom arrière vague 2 (scale ${wide.scale.toFixed(2)})`);
     const side = stick.cameraTarget([mkF(1160, 0), mkF(1160, 0)]);
     assert(side.x > 760 && side.x <= 920,
       `caméra : centre suit la récupération lointaine (x=${side.x.toFixed(0)})`);
-    const topC = stick.cameraTarget([mkF(0, -940), mkF(0, -940)]);
+    const topC = stick.cameraTarget([mkF(0, -1830), mkF(0, -1830)]);
     const botC = stick.cameraTarget([mkF(0, 760), mkF(0, 760)]);
-    assert(topC.y >= -820 && topC.y < -700 && botC.y > 540 && botC.y <= 640,
-      `caméra : bornes centre y vague 1 (haut ${topC.y.toFixed(0)}, bas ${botC.y.toFixed(0)})`);
-    const fighters = [mkF(-1160, -940), mkF(1160, 760)];
+    assert(topC.y >= -1710 && topC.y < -1600 && botC.y > 540 && botC.y <= 640,
+      `caméra : bornes centre y vague 2 (haut ${topC.y.toFixed(0)}, bas ${botC.y.toFixed(0)})`);
+    const fighters = [mkF(-1160, -1830), mkF(1160, 760)];
     stick.resetCamera(fighters);
     for (let i = 0; i < 180; i++) stick.updateCamera(1 / 60, fighters);
     const cam = stick.game.cam;
@@ -2630,11 +2635,11 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       const sy = (f.y - cam.y) * cam.scale + 360;
       return sx >= 0 && sx <= 1280 && sy >= 0 && sy <= 720;
     });
-    assert(inFrame && cam.scale >= 0.35 - 1e-9,
-      `caméra : coins ±1160/-940/760 tenus dans le cadre (scale ${cam.scale.toFixed(2)})`);
+    assert(inFrame && cam.scale >= 0.25 - 1e-9,
+      `caméra : coins ±1160/-1830/760 tenus dans le cadre (scale ${cam.scale.toFixed(2)})`);
   }
   // Indicateur hors champ : direction + danger recalibré sur la
-  // nouvelle blast (anneau rouge > 0,85 à |x| > 1003, y < -816,
+  // nouvelle blast (anneau rouge > 0,85 à |x| > 1003, y < -1573,
   // y > 663 ; à l'ancienne limite x=1000, danger 0,85 non atteint).
   {
     const cam = { x: 0, y: 0, scale: 1 };
@@ -2643,9 +2648,12 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     const right = stick.offscreenIndicator({ x: 1150, y: 0, percent: 120 }, cam);
     assert(right && right.x === 1240 && Math.abs(right.angle) < 0.2 && right.danger > 0.95,
       `indicateur : bord droit vague 1, direction et danger (danger ${right?.danger.toFixed(2)})`);
-    const top = stick.offscreenIndicator({ x: 0, y: -930, percent: 90 }, cam);
+    const top = stick.offscreenIndicator({ x: 0, y: -1820, percent: 90 }, cam);
     assert(top && top.y === 40 && Math.abs(top.angle + Math.PI / 2) < 0.2 && top.danger > 0.95,
-      'indicateur : bord haut vague 1, direction et danger');
+      'indicateur : bord haut vague 2, direction et danger');
+    const apexAir = stick.offscreenIndicator({ x: 0, y: -1690, percent: 0 }, cam);
+    assert(apexAir && apexAir.danger < 0.92,
+      `indicateur : apex combo Air -1690 sans anneau rouge (danger ${apexAir?.danger.toFixed(2)})`);
     const bottom = stick.offscreenIndicator({ x: 0, y: 750, percent: 90 }, cam);
     assert(bottom && bottom.y === 680 && Math.abs(bottom.angle - Math.PI / 2) < 0.2
       && bottom.danger > 0.95,
@@ -2662,7 +2670,7 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       && render.__animTest.BLAST.right === stick.BLAST.right
       && render.__animTest.BLAST.top === stick.BLAST.top
       && render.__animTest.BLAST.bottom === stick.BLAST.bottom,
-      'rendu : BLAST render aligné sur le moteur ±1180/-960/780');
+      'rendu : BLAST render aligné sur le moteur ±1180/-1850/780');
     const rects = [];
     const ctx = new Proxy({}, {
       get: (t, k) => {
@@ -2676,13 +2684,17 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       set: (t, k, v) => { t[k] = v; return true; },
     });
     render.drawArena(ctx, 0);
-    assert(rects.some(r => r[0] === -1180 && r[1] === -960 && r[2] === 2360 && r[3] === 1740),
-      'rendu : rectangle limites dessiné (-1180,-960,2360×1740)');
+    assert(rects.some(r => r[0] === -1180 && r[1] === -1850 && r[2] === 2360 && r[3] === 2630),
+      'rendu : rectangle limites dessiné (-1180,-1850,2360×2630)');
   }
   // Haut réel depuis la plateforme haute (cible Feu y=-300, attaquant
-  // 30 px, entrées réelles, pas de 10 %) : premier KO avant -> après
-  // Feu 180->200, Eau 200->230, Terre 140->170, Foudre 190->210,
-  // Glace 170->190 (fenêtre 190-240), Air fenêtre 180-200 -> 200 seul.
+  // 30 px, entrées réelles, pas de 10 %) : premier KO vague 1 ->
+  // vague 2 (haut -1850) Feu 200->250, Eau 230->310, Foudre 210->350 ;
+  // Terre fenêtre 280-300 puis plus de KO (le 1er hit du multi-hit
+  // éjecte la cible hors de la boîte du final), Air/Glace aucun KO
+  // <= 500 % en réel (même mécanisme multi-hit, apex mesurés -662 /
+  // -753 à 400 %) alors que la matrice directe, qui applique le
+  // finalKnockback en un coup, donne 357 / 350.
   {
     const upKO = (atk, p) => {
       const [a, b] = reset(atk, 'feu');
@@ -2698,13 +2710,14 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       }
       return false;
     };
-    for (const [atk, first] of [['feu', 200], ['eau', 230], ['terre', 170],
-      ['foudre', 210], ['glace', 190]]) {
+    for (const [atk, first] of [['feu', 250], ['eau', 310], ['foudre', 350]]) {
       assert(!upKO(atk, first - 10) && upKO(atk, first),
         `seuils KO haut plateforme haute réel ${atk} : premier KO à ${first}% (pas de 10)`);
     }
-    assert(!upKO('air', 190) && upKO('air', 200) && !upKO('air', 210),
-      'seuils KO haut plateforme haute réel air : fenêtre KO à 200% seul (pas de 10)');
+    assert(!upKO('terre', 270) && upKO('terre', 280) && upKO('terre', 300) && !upKO('terre', 310),
+      'seuils KO haut plateforme haute réel terre : fenêtre KO 280-300% (pas de 10)');
+    assert(!upKO('air', 500) && !upKO('glace', 500),
+      'seuils KO haut plateforme haute réel air/glace : aucun KO <= 500% (multi-hit)');
   }
   // Récupérations depuis plus loin que x=±900, y=400, SANS double
   // saut, diagonale vers la scène tenue (protocole des blocs par
@@ -2750,6 +2763,110 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       ['foudre', 950], ['glace', 930]]) {
       assert(!recoverFar(el, beyondX, 400),
         `récupération ${el} x=${beyondX} y=400 sans double saut : pas de retour (au-delà limite)`);
+    }
+  }
+  // Vague 2 : aucune récupération finie ne s'auto-éjecte par le haut.
+  // Combo maximal depuis la plateforme haute (y=-300), entrées
+  // réelles, apex mesurés : spécial haut au sol (ne consomme pas la
+  // récupération) + double saut à l'apex + spécial haut aérien à
+  // l'apex. Eau/Foudre : saut + double saut + spécial haut (le lasso
+  // au sol ne monte pas, le téléport au sol + cooldown retombe avant
+  // de pouvoir repartir). Marge minimale mesurée : Air, apex -1690,
+  // soit 160 px sous le haut -1850 ; assertion marge >= 100 px et
+  // apex à ±80 px de la mesure (le combo atteint bien sa hauteur).
+  {
+    const OPP2 = { feu: 'glace', eau: 'glace', terre: 'glace',
+      air: 'glace', foudre: 'glace', glace: 'feu' };
+    const combo = (el, x, y, steps) => {
+      const [a, b] = reset(el, OPP2[el]);
+      b.x = 380; b.y = 0; b.vx = 0; b.vy = 0;
+      a.x = x; a.y = y; a.vx = 0; a.vy = 0; a.onGround = true; a.facing = 1;
+      a.jumpsLeft = 1; a.recoveryLeft = 1; a.cooldowns.special = 0;
+      frames(2);
+      const stocks = a.stocks;
+      let minY = a.y, si = 0;
+      const tapG = () => { key('KeyG'); frames(2); key('KeyG', false); };
+      for (let i = 0; i < 900; i++) {
+        if (si < steps.length) {
+          const st = steps[si];
+          const apex = !a.onGround && a.vy >= -25
+            && !(a.attack?.thrustVy != null && a.attack.t <= a.attack.thrustUntil);
+          if (st === 'jump' && a.onGround) { key('KeyW'); si++; }
+          else if (st === 'upBground' && a.onGround) { key('KeyW'); tapG(); si++; }
+          else if (st === 'dj' && apex && a.jumpsLeft > 0) {
+            key('KeyW', false); frames(1); key('KeyW'); si++;
+          } else if (st === 'upB' && apex && a.recoveryLeft > 0
+              && !a.attack && a.cooldowns.special <= 0) {
+            key('KeyA', false); key('KeyW'); tapG(); si++;
+          }
+        }
+        // Freinage vers le centre hors thrust : les spéciaux haut
+        // diagonaux (Terre/Glace) gardent leur vx ~560 px/s, sans
+        // freinage la chute depuis l'apex sortirait par le côté.
+        const thrusting = a.attack?.thrustVy != null && a.attack.t <= a.attack.thrustUntil;
+        if (si > 0 && !thrusting && a.vx > 120) key('KeyA');
+        else if (a.vx <= 120) key('KeyA', false);
+        frames(1);
+        minY = Math.min(minY, a.y);
+        if (a.stocks < stocks) break;
+        if (si >= steps.length && a.onGround && i > 30) break;
+        if (si >= steps.length && i > 60 && a.vy > 300 && a.y > y) break;
+      }
+      releaseAll(); frames(3);
+      return { minY, alive: a.stocks === stocks, done: si === steps.length };
+    };
+    for (const [el, steps, apex] of [
+      ['air', ['upBground', 'dj', 'upB'], -1690],
+      ['terre', ['upBground', 'dj', 'upB'], -1410],
+      ['feu', ['upBground', 'dj', 'upB'], -1315],
+      ['glace', ['upBground', 'dj', 'upB'], -1306],
+      ['foudre', ['jump', 'dj', 'upB'], -1236],
+      ['eau', ['jump', 'dj', 'upB'], -869],
+    ]) {
+      const r = combo(el, 0, -300, steps);
+      assert(r.done && r.alive && r.minY > stick.BLAST.top + 100
+        && Math.abs(r.minY - apex) <= 80,
+        `vague 2 apex ${el} plateforme haute : ${r.minY.toFixed(0)} px `
+        + `(mesuré ${apex}, marge ${(r.minY - stick.BLAST.top).toFixed(0)} px, vivant)`);
+    }
+    // Cas playtest Wez : saut + spécial haut Air, plateforme haute et
+    // principale (avec double saut), vivant dans les deux cas.
+    const wezHaut = combo('air', 0, -300, ['jump', 'upB']);
+    assert(wezHaut.done && wezHaut.alive && Math.abs(wezHaut.minY - (-1122)) <= 80,
+      `vague 2 saut + spécial haut Air plateforme haute : apex ${wezHaut.minY.toFixed(0)}, vivant`);
+    const wezMain = combo('air', 400, 0, ['jump', 'dj', 'upB']);
+    assert(wezMain.done && wezMain.alive && Math.abs(wezMain.minY - (-1039)) <= 80,
+      `vague 2 saut + double saut + spécial haut Air principale : apex ${wezMain.minY.toFixed(0)}, vivant`);
+    // Côté inchangé justifié : spécial avant sortant depuis le bord
+    // (x=420, saut + double saut) puis freinage vers la scène, extent
+    // maximal Terre (le plus loin mesuré des six : 923 px).
+    {
+      const [a, b] = reset('terre', 'glace');
+      b.x = -380; b.y = 0;
+      a.x = 420; a.y = 0; a.vx = 0; a.vy = 0; a.onGround = true; a.facing = 1;
+      frames(2);
+      const stocks = a.stocks;
+      let maxX = 420, phase = 0, tSide = 0;
+      key('KeyW');
+      for (let i = 0; i < 900; i++) {
+        frames(1); maxX = Math.max(maxX, a.x);
+        if (phase === 0 && !a.onGround && a.vy >= -25) {
+          key('KeyW', false); frames(1); key('KeyW'); phase = 1;
+        } else if (phase === 1 && a.vy >= -25 && !a.attack && a.cooldowns.special <= 0) {
+          key('KeyW', false); key('KeyD'); tap('KeyG', 2); key('KeyD', false);
+          phase = 2; tSide = i;
+        } else if (phase === 2 && i - tSide > 16) {
+          key('KeyA'); phase = 3;
+        }
+        // Extent figé dès la chute franche : vivant, jamais sorti
+        // par le côté (la récupération reste disponible ensuite).
+        if (phase === 3 && i - tSide > 40 && a.vx < 0) break; // extent atteint, vivant
+        if (i > 600) break;
+      }
+      releaseAll(); frames(3);
+      assert(a.stocks === stocks && maxX > 800 && maxX <= 1000,
+        `vague 2 côté : spécial avant sortant Terre freiné, extent ${maxX.toFixed(0)} px `
+        + `(limite 1180, marge ${(1180 - maxX).toFixed(0)} px, vivant)`);
     }
   }
 }
@@ -5430,8 +5547,9 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     render.drawTrainingOverlay(fakeCtx, stick.game.fighters,
       { boxes, legend: { x: -600, y: -400 }, uiScale: 1 });
     assert(entries.length === boxes.length
+      && entries.filter(e => e.category === 'hurt').every(e => e.phase === 'hurt')
       && rects.some(r => r[0] === proj.x && r[1] === proj.y && r[2] === proj.w && r[3] === proj.h),
-      'hitboxes : rectangle projectile dessiné au pixel de la géométrie exposée');
+      'hitboxes : rectangle projectile au pixel, hurtboxes vertes par catégorie (phase hurt)');
     assert(texts.some(t => t.includes('Boule de feu') && t.includes('actif') && t.includes('9 %'))
       && texts.includes('Hurtbox') && texts.includes('Hitbox active')
       && texts.includes('Startup (à venir)') && texts.includes('Recovery (passée)'),
@@ -6203,7 +6321,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(ringX(left.rec) > 60 && ringX(right.rec) < -60,
     `vague5 : parallaxe anneau suit la caméra en retard (${ringX(left.rec)?.toFixed(0)} / ${ringX(right.rec)?.toFixed(0)})`);
   assert([left, right].every(({ rec }) => rec.strokeRects.some(
-    (r) => r[0] === -1180 && r[1] === -960 && r[2] === 2360 && r[3] === 1740)),
+    (r) => r[0] === -1180 && r[1] === -1850 && r[2] === 2360 && r[3] === 2630)),
     'vague5 : cadre d’éjection jamais décalé par la parallaxe');
   const P = render.ARENA_VISUAL.parallax;
   assert(P.stars < P.far && P.far < P.ring && P.ring < P.mid
@@ -6243,17 +6361,17 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   // Système visuel commun : chaque famille d'écran est stylée par la vague 5.
   for (const sel of ['#screen-menu', '#screen-join', '#screen-select',
     '.panel-screen', '.settings-list', '.stats-cell', '.tournament-match',
-    '#screen-controls', '#screen-pause', '#screen-result', '.card-preview',
+    '.controls-grid', '#screen-pause', '#screen-result', '.card-preview',
     '.hud-player', '.ambient-glow']) {
     assert(css.includes(sel), `vague5 : style commun présent pour ${sel}`);
   }
   assert(css.includes('.screen.pad-nav-active .pad-focus')
-    && css.includes('outline:3px solid #fbbf24')
+    && css.includes('outline:3px solid var(--vermillon)')
     && css.includes('button:focus-visible')
     && css.includes('@media (prefers-reduced-motion:reduce)')
     && css.includes('.ambient{position:absolute;inset:0;overflow:hidden;pointer-events:none')
-    && css.includes('body.in-fight .ambient{opacity:.32}'),
-    'vague5 : focus manette ambre, focus clavier, mouvement réduit, aurore non cliquable et atténuée en combat');
+    && css.includes('body.in-fight .ambient{opacity:0}'),
+    'vague5/DA1 : focus manette vermillon, focus clavier, mouvement réduit, aurore non cliquable et masquée en combat');
   assert(gameSrc.includes('drawSelectPreviews') && gameSrc.includes('card-preview')
     && gameSrc.includes("document.body?.classList?.toggle('in-fight'"),
     'vague5 : hooks moteur minimaux (aperçus sélection, aurore combat)');
@@ -6561,6 +6679,178 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert((tn.setLineDash || 0) > (dn.setLineDash || 0),
       'vague6 : télégraphe pointillé distinct de la décharge pleine');
   }
+  reset();
+}
+
+// ---------- DA1 « Encre et papier » : palette, assets, replis, budgets ----------
+{
+  const render = await import('../src/render.js');
+  const assets = await import('../src/assets-da1.js');
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  const els = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
+  const da1 = render.__da1Test;
+  const counting = () => {
+    const rec = { ops: 0, drawImage: 0, dash: 0, texts: 0 };
+    const ctx = new Proxy({}, {
+      get: (_t, k) => {
+        if (k === 'createLinearGradient' || k === 'createRadialGradient')
+          return () => { rec.ops++; return { addColorStop() { rec.ops++; } }; };
+        if (k === 'measureText') return () => ({ width: 10 });
+        if (k === 'drawImage') return () => { rec.ops++; rec.drawImage++; };
+        if (k === 'setLineDash') return (a) => { rec.ops++; if (a && a.length) rec.dash++; };
+        if (k === 'fillText' || k === 'strokeText') return () => { rec.ops++; rec.texts++; };
+        return () => { rec.ops++; };
+      },
+      set: () => true,
+    });
+    return { ctx, rec };
+  };
+
+  // Palette papier/encre : render et CSS d'accord, aucun néon moteur
+  // dans les menus (les hex néon ne vivent que dans DA1_REMAP, côté
+  // traduction des particules spawnées par game.js).
+  assert(da1.palette.PAPER === '#f2e8d5' && da1.palette.INK === '#1d1a16'
+    && da1.palette.VERM === '#c73e1d' && da1.palette.GOLD === '#c99700'
+    && da1.palette.INDIGO === '#274156'
+    && css.includes('--paper:#f2e8d5') && css.includes('--ink:#1d1a16')
+    && css.includes('--vermillon:#c73e1d') && css.includes('--gold:#c99700')
+    && !/#ff5a26|#2196ff|#ffd91a|#7fe7ff/i.test(css),
+    'DA1 : palette papier #f2e8d5 / encre #1d1a16 / vermillon / or, render = CSS, zéro néon menu');
+  assert(new Set(els.map((e) => da1.elementColors[e].color)).size === 6
+    && els.every((e) => da1.elementColors[e].color !== da1.elementColors[e].color2),
+    'DA1 : 6 encres élémentaires distinctes, encre diluée color2 par élément ('
+    + els.map((e) => `${e}:${da1.elementColors[e].color}`).join(' ') + ')');
+
+  // Assets générés présents : 8 familles x 3 frames + texture, data URI
+  // webp, ancres et aspects valides, poids du module borné.
+  const fams = Object.entries(assets.DA1_SPRITES);
+  assert(fams.length === 8 && da1.frames === 24 && da1.texture === true
+    && fams.every(([, fr]) => fr.length === 3 && fr.every((f) =>
+      f[0].startsWith('data:image/webp;base64,') && f[1] > 0.2 && f[1] < 3
+      && f[2] >= 0 && f[2] <= 1 && f[3] >= 0 && f[3] <= 1))
+    && assets.DA1_TEXTURE.startsWith('data:image/webp;base64,'),
+    `DA1 : assets présents (${fams.map(([k]) => k).join('/')}, 24 frames + texture, ancres valides)`);
+  const assetBytes = fs.statSync(new URL('../src/assets-da1.js', import.meta.url)).size;
+  assert(assetBytes > 500 * 1024 && assetBytes < 900 * 1024,
+    `DA1 : poids assets-da1.js ${assetBytes} octets (${(assetBytes / 1024).toFixed(0)} Kio, plafond 900 Kio)`);
+  const bundlePy = fs.readFileSync(new URL('../tools/bundle.py', import.meta.url), 'utf8');
+  assert(bundlePy.indexOf('assets') < bundlePy.indexOf('render,')
+    && bundlePy.includes("module('assets-da1.js')"),
+    'DA1 : bundle.py concatène assets-da1 avant render (typeof-guard en secours)');
+
+  // Repli sans Image (environnement smoke) : aucun asset chargé, toutes
+  // les fonctions publiques dessinent en code encre sans planter.
+  assert(typeof Image === 'undefined' && da1.loaded() === 0,
+    'DA1 : précondition repli, Image absent et 0 asset chargé');
+  {
+    const { ctx, rec } = counting();
+    const f = { element: 'glace', playerIndex: 1, label: 'J2', x: 0, y: 0,
+      vx: 100, vy: 0, facing: -1, percent: 120, state: 'attack', stateTime: 0.2,
+      attackAnim: 'jab', attackProgress: 0.5, attackPhase: 'active',
+      shielding: true, shieldHp: 30, onGround: true };
+    render.drawArena(ctx, 1.3, { quality: 1, fighters: [f] });
+    render.drawStickman(ctx, f, 1.3);
+    for (const e of els) {
+      render.drawElementPreview(ctx, e, 1.3, { w: 176, h: 104 });
+      render.drawEffect(ctx, { kind: 'zone', element: e, x: 0, y: 0, w: 220,
+        h: 180, radius: 110, age: 0.3, life: 1.2, facing: 1 }, 1.3);
+      render.drawProjectile(ctx, { element: e, x: 0, y: -80, vx: 500, vy: -60, radius: 14 }, 1.3);
+    }
+    render.drawTrainingOverlay(ctx, [f], { legend: { x: -300, y: -300 } });
+    assert(rec.ops > 1000 && rec.drawImage === 0,
+      `DA1 : repli code sans Image complet (${rec.ops} ops, 0 drawImage, aucun plantage)`);
+  }
+
+  // Pointillé = futur uniquement : aperçu, idle et bouclier (actifs)
+  // sans aucun dash ; télégraphe et cadre d'éjection (futur) pointillés.
+  {
+    let activeDash = 0;
+    for (const e of els) {
+      const c = counting();
+      render.drawElementPreview(c.ctx, e, 1.3, { w: 176, h: 104 });
+      activeDash += c.rec.dash;
+    }
+    const idle = counting();
+    render.drawStickman(idle.ctx, { element: 'terre', playerIndex: 0, label: 'J1',
+      x: 0, y: 0, vx: 0, vy: 0, facing: 1, percent: 0, state: 'shield',
+      shielding: true, shieldHp: 45, stateTime: 0.4, onGround: true }, 1.3);
+    const tele = counting();
+    render.drawEffect(tele.ctx, { kind: 'arc', element: 'foudre', telegraph: true,
+      points: [[0, -80], [160, -80]], age: 0.1, life: 0.5 }, 0.4);
+    const arena = counting();
+    render.drawArena(arena.ctx, 1.3, { quality: 1, fighters: [
+      { element: 'feu', stocks: 3, percent: 10, playerIndex: 0 },
+      { element: 'glace', stocks: 2, percent: 90, playerIndex: 1 }] });
+    assert(activeDash === 0 && idle.rec.dash === 0
+      && tele.rec.dash > 0 && arena.rec.dash > 0,
+      `DA1 : pointillé réservé au futur (aperçus/idle/bouclier 0 dash, télégraphe ${tele.rec.dash}, cadre éjection ${arena.rec.dash})`);
+  }
+
+  // Sprites chargés (Image factice synchrone) : l'aperçu lite reste
+  // sans texture ni sprite sous 300 ops/carte, le combat dessine ses
+  // sprites/textures, budget frame dense mesuré et borné.
+  globalThis.Image = class {
+    constructor() { this.width = 512; this.height = 512; this.naturalWidth = 512; }
+    set src(v) { this._src = v; if (this.onload) this.onload(); }
+    get src() { return this._src; }
+  };
+  const frame = (ctx) => {
+    const f1 = { element: 'air', playerIndex: 0, label: 'J1', x: -150, y: 0,
+      vx: 0, vy: 0, facing: 1, percent: 47, state: 'attack', stateTime: 0.16,
+      attackAnim: 'jab', attackProgress: 0.45, attackPhase: 'active',
+      onGround: true, shieldHp: 60 };
+    const f2 = { element: 'feu', playerIndex: 1, label: 'J2', x: 60, y: 0,
+      vx: 300, vy: 0, facing: -1, percent: 96, state: 'hurt', stateTime: 0.05,
+      hitFlash: 0.03, onGround: true, shieldHp: 60 };
+    render.drawArena(ctx, 2.1, { quality: 1, fighters: [f1, f2] });
+    for (const e of els) {
+      render.drawEffect(ctx, { kind: 'zone', element: e, x: 0, y: 0, w: 220,
+        h: 180, radius: 110, age: 0.3, life: 1.2, facing: 1 }, 2.1);
+      render.drawProjectile(ctx, { element: e, x: 0, y: -80, vx: 500, vy: -60, radius: 14 }, 2.1);
+    }
+    render.drawStickman(ctx, f1, 2.1);
+    render.drawStickman(ctx, f2, 2.1);
+    const parts = new render.Particles(700);
+    for (const e of els) parts.spawnElement(0, 0, e, { count: 200, speed: 400 });
+    parts.draw(ctx);
+    const imp = new render.ImpactLayer();
+    imp.spawnImpact(30, -62, 'air', 12, 0.2);
+    imp.spawnPop(30, -120, 'air', 12);
+    imp.draw(ctx);
+  };
+  frame(counting().ctx); // chauffe : déclenche le chargement paresseux
+  assert(da1.loaded() === da1.requested() && da1.requested() >= 8,
+    `DA1 : sprites/texture chargés à la demande (${da1.loaded()}/${da1.requested()} images prêtes)`);
+  {
+    let maxOps = 0, images = 0;
+    for (const e of els) {
+      const c = counting();
+      render.drawElementPreview(c.ctx, e, 1.3, { w: 176, h: 104 });
+      maxOps = Math.max(maxOps, c.rec.ops);
+      images += c.rec.drawImage;
+    }
+    assert(maxOps <= 300 && images === 0 && da1.lite() === false,
+      `DA1 : aperçu lite avec assets chargés, max ${maxOps} ops/carte, 0 drawImage, lite restauré après`);
+  }
+  {
+    const c = counting();
+    render.drawStickman(c.ctx, { element: 'feu', playerIndex: 0, label: 'J1',
+      x: 0, y: 0, vx: 0, vy: 0, facing: 1, percent: 0, state: 'attack',
+      stateTime: 0.16, attackAnim: 'jab', attackProgress: 0.45,
+      attackPhase: 'active', onGround: true, shieldHp: 60 }, 1.3);
+    assert(c.rec.drawImage >= 20 && c.rec.ops > 900 && da1.lite() === false,
+      `DA1 : combat non dégradé, jab texturé/sprite (${c.rec.ops} ops, ${c.rec.drawImage} drawImage)`);
+  }
+  {
+    const c = counting();
+    const t0 = performance.now();
+    frame(c.ctx);
+    const ms = performance.now() - t0;
+    assert(c.rec.ops <= 16000 && c.rec.drawImage >= 100 && ms < 50,
+      `DA1 : budget frame dense avec sprites ${c.rec.ops} ops (plafond 16000), ${c.rec.drawImage} drawImage, ${ms.toFixed(1)} ms proxy`);
+  }
+  delete globalThis.Image;
   reset();
 }
 
