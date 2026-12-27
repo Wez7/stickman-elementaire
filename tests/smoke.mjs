@@ -2727,11 +2727,15 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
   }
   // Haut réel depuis la plateforme haute (cible Feu y=-300, attaquant
   // 30 px, entrées réelles, pas de 10 %) : refonte, premiers KO
-  // mesurés Terre 220 (Extraction oblique + bloc), Eau 310, Feu 320,
+  // mesurés Terre 240 (Extraction oblique + bloc), Eau 320, Feu 320,
   // Air/Foudre 350 ; Glace aucun KO <= 500 % en réel (Éclats en
   // éventail multi-hit : le 1er hit éjecte la cible hors de la
   // boîte du final) alors que la matrice directe, qui applique le
-  // finalKnockback en un coup, donne 350.
+  // finalKnockback en un coup, donne 350. Terre 220->240 et Eau
+  // 310->320 depuis le ledge grab (2026-12-27, comportement voulu) :
+  // aux anciens seuils la cible accroche le bord droit (mesuré
+  // frame ~137/182) et survit dans la fenêtre du protocole ; sans
+  // entrée elle ne meurt qu'au timeout anti-stall de 3 s.
   {
     const upKO = (atk, p) => {
       const [a, b] = reset(atk, 'feu');
@@ -2747,7 +2751,7 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       }
       return false;
     };
-    for (const [atk, first] of [['terre', 220], ['eau', 310], ['feu', 320],
+    for (const [atk, first] of [['terre', 240], ['eau', 320], ['feu', 320],
       ['air', 350], ['foudre', 350]]) {
       assert(!upKO(atk, first - 10) && upKO(atk, first),
         `seuils KO haut plateforme haute réel ${atk} : premier KO à ${first}% (pas de 10)`);
@@ -2758,11 +2762,14 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
   // Récupérations depuis plus loin que x=±900, y=400, SANS double
   // saut, diagonale vers la scène tenue (protocole des blocs par
   // élément ci-dessous ; Eau : bulle de flottaison pilotée).
-  // Limites réelles mesurées vague 1 (pas de 10 px, y=400) : Feu 920,
-  // Eau 1170 (à 10 px de la limite), Terre 960, Air 1110, Foudre 920,
-  // Glace 900 — avant (±1020) : 920/1000/960/1010 (plafond)/920/900. En
-  // profondeur à x=900 : 410/430/450/520/400/410, inchangées (la
-  // géométrie d'atterrissage borne, pas la limite basse).
+  // Limites réelles mesurées (pas de 10 px, y=400) : Feu 1030,
+  // Eau 1170 (à 10 px de la blast), Terre 1050, Air 1110, Foudre
+  // 1100, Glace 1010. Feu/Terre/Foudre/Glace +90 à +180 px depuis
+  // le ledge grab (2026-12-27, comportement voulu : l'accroche au
+  // bord remplace l'atterrissage sur le dessus, axe tenu = remontée
+  // après grab lag ; avant ledge : 920/960/920/900). En profondeur
+  // à x=900 : 410/430/450/520/400/410, inchangées (la géométrie
+  // d'atterrissage borne, pas la limite basse).
   {
     const OPP = { feu: 'glace', eau: 'glace', terre: 'glace',
       air: 'glace', foudre: 'glace', glace: 'feu' };
@@ -2788,15 +2795,15 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       key(dirKey, false); key('KeyW', false); frames(3);
       return landed && a.stocks === stocks;
     };
-    for (const [el, farX] of [['feu', 920], ['eau', 1170], ['terre', 960],
-      ['air', 1110], ['foudre', 920], ['glace', 900]]) {
+    for (const [el, farX] of [['feu', 1030], ['eau', 1170], ['terre', 1050],
+      ['air', 1110], ['foudre', 1100], ['glace', 1010]]) {
       assert(recoverFar(el, farX, 400) && recoverFar(el, -farX, 400),
         `récupération ${el} x=±${farX} y=400 sans double saut : retour scène (limite mesurée)`);
     }
     // Au-delà de la limite mesurée, sans double saut : pas de retour
     // (Eau/Air exclus : leur limite est au-delà/à la blast).
-    for (const [el, beyondX] of [['feu', 950], ['terre', 990],
-      ['foudre', 950], ['glace', 930]]) {
+    for (const [el, beyondX] of [['feu', 1060], ['terre', 1080],
+      ['foudre', 1130], ['glace', 1040]]) {
       assert(!recoverFar(el, beyondX, 400),
         `récupération ${el} x=${beyondX} y=400 sans double saut : pas de retour (au-delà limite)`);
     }
@@ -3356,13 +3363,16 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   tap('KeyW', 2); frames(4);
   assert(i.grapple === null, 'saut pressé relâche le grappin');
   frames(50);
-  // Kind grapple : bord de plateforme fine
+  // Kind grapple : bord de plateforme fine. Départ x=520, hors zone
+  // d'accroche ledge (bord principal +62 max) : à x=460 le spécial
+  // haut accroche le ledge et s'annule avant le grappin (comportement
+  // voulu depuis le ledge grab, 2026-12-27).
   const savedUp = ELP.eau.specials.up;
   ELP.eau.specials.up = { name: 'Lasso test', kind: 'grapple', damage: 0,
     knockback: 0, angle: 45, cooldown: 1.2, startup: 0.1, duration: 0.4,
     recovery: 0.3, range: 340, maxTime: 1.6 };
   const [k, l] = reset('eau', 'glace');
-  l.x = -340; k.x = 460; k.y = -40; k.vx = 0; k.vy = 0;
+  l.x = -340; k.x = 520; k.y = -40; k.vx = 0; k.vy = 0;
   k.onGround = false; k.facing = -1;
   key('KeyA'); key('KeyW'); tap('KeyG', 2);
   key('KeyW', false); key('KeyA', false); frames(12);
@@ -7286,29 +7296,27 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     return { ctx, rec };
   };
 
-  // Bras profilé : fractions du diamètre de tête D=28 px
-  // (épaule/biceps/coude pincé/avant-bras/poignet/main), liseré
-  // crème de séparation quand le bras avant croise le torse.
-  // Main 0,26 D (avis Gemini) : plus fine que l'épaule 0,28, le
-  // poignet pincé à 0,16 fait ressortir le poing sans le gonfler.
-  const armMatch = renderSrc.match(/const ARM_PROFILE = \[([^\]]+)\]/);
-  const armProfile = armMatch ? armMatch[1].split(',').map((s) => parseFloat(s)) : [];
-  assert(JSON.stringify(armProfile) === JSON.stringify([0.28, 0.25, 0.19, 0.21, 0.16, 0.26])
-    && renderSrc.includes('const HEAD_D = 28')
-    && armProfile[2] < armProfile[1] && armProfile[2] < armProfile[3]
-    && armProfile[4] < armProfile[3] && armProfile[4] < armProfile[5]
-    && armProfile[5] < armProfile[0],
-    `bras profil : fractions D ${armProfile.join('/')} (D=28 px, coude pincé 0,19, poignet 0,16, main 0,26)`);
+  // Bras bâtons deux segments (ordre Wez 2026-12-27, remplace le
+  // bras profilé à liseré crème) : épaule-coude-main, extrémités
+  // rondes, avant noir #0d0d0d, arrière gris #454545, AUCUN contour
+  // blanc, épaisseur avant 6,8-8,0 px / arrière 6,1-7,3 px
+  // (24-29 % de D=28, relevée vers l'avis Gemini 26-28 %).
   const drawArmSrc = renderSrc.slice(renderSrc.indexOf('function drawArm'),
     renderSrc.indexOf('function drawLimb'));
   const idle = recCtx();
   render.drawStickman(idle.ctx, { element: 'feu', playerIndex: 0, label: 'J1',
     x: 0, y: 0, vx: 0, vy: 0, facing: 1, percent: 0, state: 'idle',
     stateTime: 0.4, onGround: true, shieldHp: 60 }, 1.3);
-  assert(drawArmSrc.includes('opts.separation') && drawArmSrc.includes('w + 3.2')
-    && drawArmSrc.includes('ctx.fillStyle = PAPER_HI')
-    && (idle.rec.fills['#faf5ea'] || 0) >= 2,
-    `bras profil : liseré crème présent (séparation +3,2 px en #faf5ea, ${idle.rec.fills['#faf5ea']} aplats crème en idle : liseré + œil)`);
+  assert(renderSrc.includes('const HEAD_D = 28')
+    && renderSrc.includes("const INK_ARM_NEAR = '#0d0d0d'")
+    && renderSrc.includes("const INK_ARM_FAR = '#454545'")
+    && drawArmSrc.includes("ctx.lineCap = 'round'")
+    && drawArmSrc.includes('seg(root, elbow, width, coreColor)')
+    && drawArmSrc.includes('seg(elbow, hand, width * 0.9, coreColor)')
+    && !drawArmSrc.includes('separation') && !drawArmSrc.includes('PAPER_HI')
+    && renderSrc.includes('Math.max(6.9 * T, 6.8)')
+    && renderSrc.includes('Math.max(6.3 * T, 6.1)'),
+    'bras bâtons : deux segments ronds, avant #0d0d0d arrière #454545, aucun contour blanc, épaisseur 6,8-8,0/6,1-7,3 px');
 
   // Décor arène chargé (Image factice) : lavis dessiné à
   // decorAlpha, ligne d'eau de l'image (68 % de sa hauteur) posée
@@ -7685,6 +7693,316 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(writes1 === writes0,
     `DOM refresh : aucune réécriture identique en sélection (${writes0} -> ${writes1})`);
   void lockWrites;
+  reset();
+}
+
+// ---------- Esquives longues + ledge grab (2026-12-27) ----------
+// Distances mesurées moteur réel : roulade sol 190,3 px à la frame de
+// fin (200,4 après glissade à axe neutre, avant 66,7), air
+// directionnelle 167,3 px, i-frames 0,067-0,25 s, cooldown 0,85 s,
+// une esquive aérienne par phase. Ledge : bords ±420 de la principale
+// seulement, 5 options, trump un par bord, invuln décroissante
+// 0,45/0,25/0,13/0,06/0, timeout 3 s.
+{
+  const placeAir = (f, x, y, vx = 0, vy = 120, facing = -1) => {
+    f.x = x; f.y = y; f.vx = vx; f.vy = vy; f.onGround = false;
+    f.facing = facing; f.hitstun = 0; f.stun = 0; f.frozen = 0;
+    f.attack = null; f.dodgeTime = 0; f.spawnT = null;
+  };
+  const untilDodgeEnd = (f) => {
+    for (let i = 0; i < 60; i++) { frames(1); if (i > 3 && f.dodgeTime === 0) return i; }
+    return -1;
+  };
+  // Roulade sol neutre (facing) : distance, état, glissade finale.
+  {
+    const [a, b] = reset();
+    b.x = 350; a.x = 0; a.y = 0; a.vx = 0; a.facing = 1; a.onGround = true;
+    a.spawnT = null; frames(2);
+    tap('KeyR', 1);
+    assert(a.state === 'dodge' && a.dodgeKind === 'ground'
+      && a.dodgeDirX === 1 && a.dodgeDirY === 0
+      && Math.abs(a.dodgeTotal - 0.40) < 1e-9 && a.dodgeCooldown > 0.8,
+      `esquive sol : état/kind/dir/total/cooldown (${a.state}/${a.dodgeKind}, cd ${a.dodgeCooldown.toFixed(2)})`);
+    const endFrame = untilDodgeEnd(a);
+    const endX = a.x;
+    frames(25);
+    assert(endFrame >= 20 && endFrame <= 27 && Math.abs(endX - 190.3) < 4
+      && Math.abs(a.x - 200.4) < 4,
+      `esquive sol : 190,3 px à la fin (mesuré ${endX.toFixed(1)}), 200,4 après glissade (${a.x.toFixed(1)})`);
+  }
+  // Roulade arrière à l'axe, facing inchangé.
+  {
+    const [a, b] = reset();
+    b.x = 350; a.x = 150; a.y = 0; a.vx = 0; a.facing = 1; a.onGround = true;
+    frames(2);
+    key('KeyA'); tap('KeyR', 1); key('KeyA', false);
+    untilDodgeEnd(a);
+    assert(Math.abs(a.x - (150 - 191.9)) < 5 && a.facing === 1,
+      `esquive sol arrière : -191,9 px à l'axe (x=${a.x.toFixed(1)}), facing inchangé`);
+  }
+  // I-frames exactes via applyHit : tête et queue vulnérables.
+  {
+    const [a, b] = reset();
+    a.x = -60; a.y = 0; b.x = 0; b.y = 0; b.onGround = true; b.spawnT = null;
+    const results = {};
+    for (const t of [0.05, 0.08, 0.15, 0.249, 0.25, 0.30]) {
+      b.percent = 0; b.hitstun = 0; b.invuln = 0; b.shielding = false;
+      b.x = 0; b.y = 0; b.vx = 0; b.vy = 0; b.onGround = true;
+      b.dodgeTime = t;
+      results[t] = stick.applyHit(a, b,
+        { damage: 5, knockback: 200, angle: 30, move: 'probe' });
+      b.dodgeTime = 0; b.hitstun = 0;
+    }
+    assert(results[0.05] === 'hit' && results[0.08] === 'dodged'
+      && results[0.15] === 'dodged' && results[0.249] === 'dodged'
+      && results[0.25] === 'hit' && results[0.30] === 'hit',
+      `esquive i-frames 0,067-0,25 s : tête/queue vulnérables (${Object.values(results).join('/')})`);
+  }
+  // Cooldown 0,85 s depuis le départ : refus à ~0,5 s, reprise après.
+  {
+    const [a, b] = reset();
+    b.x = 350; a.x = 0; a.facing = 1; a.onGround = true; frames(2);
+    tap('KeyR', 1); frames(29);
+    tap('KeyR', 1); frames(2);
+    const refused = a.dodgeTime === 0 && a.dodgeCooldown > 0.2;
+    for (let i = 0; i < 40 && a.dodgeCooldown > 0; i++) frames(1);
+    tap('KeyR', 1); frames(2);
+    assert(refused && a.dodgeTime > 0 && a.dodgeKind === 'ground',
+      'esquive cooldown 0,85 s : refus pendant, reprise après expiration');
+  }
+  // Esquive aérienne directionnelle : droite/haut/bas/diagonale.
+  for (const [name, keys, wantDx, wantDy] of [
+    ['droite', ['KeyD'], 167.3, 0], ['neutre', [], 166.7, 0],
+    ['haut', ['KeyW'], 0, -89.8], ['bas', ['KeyS'], 0, 134.8],
+    ['diagonale haut-droite', ['KeyD', 'KeyW'], 118.5, -63.6],
+  ]) {
+    const [a, b] = reset();
+    b.x = 350; b.y = 0;
+    placeAir(a, 0, -220, 0, 0, 1);
+    for (const k of keys) key(k);
+    tap('KeyR', 1);
+    const kind = a.dodgeKind;
+    untilDodgeEnd(a);
+    for (const k of keys) key(k, false);
+    assert(kind === 'air' && Math.abs(a.x - wantDx) < 6
+      && Math.abs((a.y + 220) - wantDy) < 7,
+      `esquive air ${name} : dx ${a.x.toFixed(1)} dy ${(a.y + 220).toFixed(1)} (attendu ${wantDx}/${wantDy})`);
+  }
+  // Une seule esquive aérienne par phase, rechargée au sol.
+  {
+    const [a, b] = reset();
+    b.x = 350;
+    placeAir(a, 0, -600, 0, 0, 1);
+    tap('KeyR', 1); frames(25);
+    const leftAfter = a.airDodgeLeft;
+    placeAir(a, 0, -600, 0, 0, 1);
+    for (let i = 0; i < 60 && a.dodgeCooldown > 0; i++) {
+      frames(1); a.y = -600; a.vy = 0; a.onGround = false;
+    }
+    tap('KeyR', 1); frames(3);
+    const refused = a.dodgeTime === 0;
+    a.x = 0; a.y = -10; a.vx = 0; a.vy = 300; a.onGround = false;
+    for (let i = 0; i < 40 && !a.onGround; i++) frames(1);
+    assert(leftAfter === 0 && refused && a.onGround && a.airDodgeLeft === 1,
+      'esquive air unique par phase : refus après cooldown, rechargée à l\'atterrissage');
+  }
+  // Atterrissage pendant l'esquive aérienne : landing lag, pas de wavedash.
+  {
+    const [a, b] = reset();
+    b.x = 350;
+    placeAir(a, 0, -40, 0, 0, 1);
+    key('KeyS'); tap('KeyR', 1);
+    let lag = 0;
+    for (let i = 0; i < 40; i++) {
+      frames(1);
+      if (a.onGround) { lag = a.landingLag; break; }
+    }
+    key('KeyS', false);
+    assert(a.onGround && a.dodgeTime === 0 && lag > 0.05,
+      `esquive air : touchdown = landing lag (${lag.toFixed(2)} s), esquive terminée`);
+  }
+  // --- Ledge ---
+  const grab = (side) => {
+    const [a, b] = reset();
+    b.x = 0; b.y = 0; b.onGround = true; b.spawnT = null;
+    placeAir(a, side * 452, 40, -side * 40, 140, -side);
+    a.jumpsLeft = 0; a.airDodgeLeft = 0; a.recoveryLeft = 0;
+    frames(3);
+    return [a, b];
+  };
+  for (const side of [1, -1]) {
+    const [a] = grab(side);
+    assert(a.ledge && a.ledge.side === side && a.ledge.x === side * 420
+      && a.ledge.y === 0 && a.ledge.hangX === side * 444
+      && a.ledge.hangY === 52 && a.state === 'ledge'
+      && a.x === side * 444 && a.y === 52 && a.facing === -side
+      && Math.abs(a.ledge.invuln - 0.45) < 1e-9
+      && a.jumpsLeft === 1 && a.airDodgeLeft === 1 && a.recoveryLeft === 1,
+      `ledge grab bord ${side > 0 ? 'droit' : 'gauche'} : état f.ledge complet, invuln 0,45, ressources rechargées`);
+  }
+  // Refus : bas maintenu, hitstun, plateformes fines/haute.
+  {
+    const [a, b] = reset();
+    b.x = 0; placeAir(a, 452, 20, -40, 200, -1);
+    key('KeyS'); frames(10); key('KeyS', false);
+    assert(!a.ledge && a.y > 96, 'ledge refus bas maintenu : passe sous le bord');
+    const [c, d] = reset();
+    d.x = 0; placeAir(c, 452, 40, -40, 140, -1);
+    c.hitstun = 2; frames(5);
+    assert(!c.ledge && c.hitstun > 0, 'ledge refus en hitstun');
+    let thinOk = true;
+    for (const [x, y, fc] of [[356, -108, -1], [-356, -108, 1],
+      [136, -248, -1], [-136, -248, 1]]) {
+      const [e, g] = reset();
+      g.x = 0; g.y = 0; placeAir(e, x, y, 0, 140, fc); frames(8);
+      thinOk = thinOk && !e.ledge;
+    }
+    assert(thinOk, 'ledge refus plateformes fines et haute : principale ±420 seulement');
+  }
+  // Grab lag 0,14 s : option ignorée pendant, axe tenu sort après.
+  {
+    const [a] = grab(1);
+    key('KeyA'); frames(4);
+    const stillHanging = !!a.ledge;
+    frames(12); key('KeyA', false);
+    assert(stillHanging && !a.ledge && a.onGround && a.x === 376,
+      'ledge grab lag : remontée bloquée 0,14 s puis axe tenu = remontée');
+  }
+  // 5 options aux deux bords.
+  for (const side of [1, -1]) {
+    const toward = side > 0 ? 'KeyA' : 'KeyD';
+    const away = side > 0 ? 'KeyD' : 'KeyA';
+    const label = side > 0 ? 'droit' : 'gauche';
+    {
+      const [a] = grab(side); frames(12);
+      key('KeyS'); frames(2); key('KeyS', false);
+      assert(!a.ledge && !a.onGround && a.vx * side > 0
+        && a._ledgeLock > 0.25 && a.invuln <= 0.08,
+        `ledge ${label} option lâcher (bas) : chute extérieure, lock regrab, invuln plafonnée`);
+    }
+    {
+      const [a] = grab(side); frames(12);
+      key(away); frames(2); key(away, false);
+      assert(!a.ledge && !a.onGround && a.vx * side > 0,
+        `ledge ${label} option lâcher (arrière)`);
+    }
+    {
+      const [a] = grab(side); frames(12);
+      tap('KeyW', 1); frames(2);
+      assert(!a.ledge && !a.onGround && a.vy < -600 && a.vx * -side > 150,
+        `ledge ${label} option saut : vy ${a.vy.toFixed(0)}, vers l'arène`);
+    }
+    {
+      const [a] = grab(side); frames(12);
+      tap('KeyF', 1); frames(2);
+      assert(!a.ledge && a.onGround && a.attack
+        && Math.abs(a.x) < 420 && a.invuln > 0.05,
+        `ledge ${label} option attaque : remontée + légère avant sur la principale`);
+    }
+    {
+      const [a] = grab(side); frames(12);
+      tap('KeyR', 1); frames(2);
+      assert(!a.ledge && a.onGround && a.dodgeTime > 0
+        && a.dodgeKind === 'ground' && a.dodgeDirX === -side,
+        `ledge ${label} option roulade : esquive sol vers l'arène`);
+    }
+    {
+      const [a] = grab(side); frames(12);
+      key(toward); frames(2); key(toward, false);
+      assert(!a.ledge && a.onGround && a.x === side * 376
+        && a.landingLag > 0.15,
+        `ledge ${label} option remontée : x=${a.x}, landing lag ${a.landingLag.toFixed(2)} s`);
+    }
+  }
+  // Trump : refus avant 0,10 s d'occupation, éjection après, un par bord.
+  {
+    const [a, b] = grab(1);
+    a.ledge.time = 0.05;
+    placeAir(b, 455, 30, -40, 140, -1); frames(1);
+    const refused = !b.ledge && !!a.ledge;
+    b.x = 0; b.y = 0; b.onGround = true; frames(2);
+    a.ledge.time = 0.2;
+    placeAir(b, 455, 30, -40, 140, -1); frames(2);
+    assert(refused && b.ledge && b.ledge.side === 1 && !a.ledge
+      && a.vx > 150 && a.vy < -200 && a._ledgeLock > 0.2 && a.invuln <= 0.1,
+      'ledge trump : refus < 0,10 s, occupant éjecté après, un seul par bord');
+    const [c, d] = grab(1);
+    placeAir(d, -452, 40, 40, 140, 1); frames(3);
+    assert(c.ledge && c.ledge.side === 1 && d.ledge && d.ledge.side === -1,
+      'ledge : les deux bords peuvent être occupés simultanément');
+  }
+  // Anti-abus regrab : invuln décroissante + lock après lâcher,
+  // compteur remis à zéro au sol.
+  {
+    const [a, b] = reset();
+    b.x = 0; b.y = 0; b.spawnT = null;
+    const granted = [];
+    let lockOk = true;
+    for (let i = 0; i < 6; i++) {
+      placeAir(a, 452, 40, -40, 140, -1); frames(3);
+      granted.push(a.ledge ? a.ledge.invuln : -1);
+      frames(12);
+      key('KeyS'); frames(2); key('KeyS', false);
+      placeAir(a, 452, 40, -40, 140, -1); frames(3);
+      lockOk = lockOk && !a.ledge;
+      frames(30);
+    }
+    assert(JSON.stringify(granted) === JSON.stringify([0.45, 0.25, 0.13, 0.06, 0, 0])
+      && lockOk,
+      `ledge anti-abus : invuln ${granted.join('/')} sans toucher le sol, regrab bloqué pendant le lock`);
+    const [c] = grab(1); frames(12);
+    key('KeyA'); frames(3); key('KeyA', false);
+    assert(c.onGround && c._ledgeGrabs === 0,
+      'ledge : compteur d\'accroches remis à zéro au sol');
+  }
+  // Timeout anti-stall 3 s.
+  {
+    const [a] = grab(1);
+    let n = 0;
+    while (a.ledge && n < 240) { frames(1); n++; }
+    assert(!a.ledge && n >= 170 && n <= 195 && a._ledgeLock >= 0.45
+      && a.vx > 0,
+      `ledge timeout 3 s : lâcher forcé après ${n} frames, lock 0,5 s`);
+  }
+  // Décrochage par coup ; invuln d'accroche protège.
+  {
+    const [a, b] = grab(1);
+    b.x = 380; b.y = 0; b.onGround = true;
+    const r1 = stick.applyHit(b, a,
+      { damage: 5, knockback: 300, angle: 30, move: 'probe' });
+    const stillHanging = !!a.ledge && a.percent === 0;
+    a.invuln = 0;
+    const r2 = stick.applyHit(b, a,
+      { damage: 5, knockback: 300, angle: 30, move: 'probe' });
+    assert(r1 === 'invuln' && stillHanging && r2 === 'hit' && !a.ledge
+      && a.hitstun > 0 && a._ledgeLock > 0.2,
+      'ledge décrochage par coup : invuln protège, coup net décroche + lock');
+  }
+  // Reset respawn et entraînement.
+  {
+    const [a, b] = grab(1);
+    a.invuln = 0;
+    stick.applyHit(b, a, { damage: 5, knockback: 300, angle: 30, move: 'probe' });
+    a.x = 1250; a.y = 0; frames(3);
+    const koReset = !a.ledge && a._ledgeGrabs === 0 && a._ledgeLock === 0;
+    frames(90);
+    assert(koReset && !a.dead && !a.ledge && a._ledgeGrabs === 0
+      && a._ledgeLock === 0 && a.percent === 0,
+      'ledge reset respawn : ledge/compteur/lock effacés au KO et à la réapparition');
+    stick.game.training.playerElement = 'feu';
+    stick.game.training.dummyElement = 'glace';
+    stick.game.training.dummyMode = 'idle';
+    stick.game.training.percent = 0;
+    stick.startTraining(); frames(6);
+    const [ta, tb] = stick.game.fighters;
+    tb.x = 0; placeAir(ta, 452, 40, -40, 140, -1); frames(3);
+    const hanging = !!ta.ledge;
+    ta.dodgeCooldown = 0.5;
+    stick.resetTraining(); frames(5);
+    assert(hanging && !ta.ledge && ta._ledgeGrabs === 0
+      && ta._ledgeLock === 0 && ta.dodgeCooldown === 0 && ta.onGround,
+      'ledge reset entraînement : hang effacé, compteur/lock/cooldown à zéro');
+  }
   reset();
 }
 
