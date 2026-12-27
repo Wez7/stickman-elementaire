@@ -121,7 +121,7 @@ zigzag sec rectiligne, Glace facettes droites figées.
 |---|---|---|---|---|
 | jab | Piqûre statique (coup unique) | estoc-ligne | boîte [8,-80,50,42] | une piqûre des doigts, ligne brisée courte, marque immédiate |
 | forward | Genou-ligne | estoc-ligne | boîte [8,-80,62,40] | genou en ligne brisée devant, afterimage |
-| up | Uppercut flash | arc-melee | boîte [-30,-148,60,64] | uppercut flash vertical brisé au-dessus |
+| up | Uppercut flash | arc-melee | boîte [-22,-140,45,52] | uppercut flash vertical brisé au-dessus |
 | down | Balayage de cheville | zone-sol | boîte [6,-30,64,30] | balayage de cheville bas, décharge au sol |
 | air | Lance d'éclair | estoc-ligne | boîte [8,-78,58,36] | lance du bras, afterimages en ligne brisée |
 | airBack | Talon d'afterimage | arc-melee | boîte [-62,-80,54,44] | talon arrière, afterimage derrière |

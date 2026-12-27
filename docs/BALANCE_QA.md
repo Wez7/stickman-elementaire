@@ -346,3 +346,69 @@ for nom, base, growth, dmg in [("leger",220,2.8,5), ("moyen",260,5.4,8),
 #          puissant {'leger .85': 62, 'moyen 1.00': 83, 'lourd 1.25': 119}
 #          ultime {'leger .85': 31, 'moyen 1.00': 49, 'lourd 1.25': 78}
 ```
+
+## 8. Playtest frère — équilibrage 2026-12-27 (mesuré moteur)
+
+Les sections 1-7 ci-dessus sont l'historique V1 ; les chiffres en
+vigueur sont ceux-ci, revérifiés par `tests/smoke.mjs` et détaillés
+dans `docs/ATTAQUES.md` (régénéré par `tools/gen-attaques.mjs`).
+
+Retours traités : « à 290 % ça ne sort pas », kills au bord
+récupérables, Crochet Tesla (Uppercut flash Foudre) trop fort,
+ultimes trop faibles, fin au temps à refaire.
+
+### Limites et éjection
+
+- Limites vague 3 : **±1260 / -2000 / 860** (avant ±1180 / -1850 /
+  780), élargies côtés/bas/haut et compensées par le scaling haut %.
+- Formule : `V = (0,75·kb + min(0,016·kb, 8,5)·%) × 1,10 ×
+  kbHighMul(%) / poids`, avec `kbHighMul = 1 + 1,6·((% - 70)/100)²`
+  plafonné ×4 (×1 à 70 %, ×1,144 à 100 %, ×2,024 à 150 %, ×2,94 à
+  180 %). Nul à bas % : pas de KO centre absurdement tôt.
+- Rétrécir les limites (avis externe ±920 / -760 / 560, seuils
+  centre 120-130 / bord 80-90 / haut 120-135) rejeté par la mesure :
+  haut -760 sous l'apex de récupération de cinq éléments sur six
+  (Air -1690), côtés ±920 coupent des récupérations mesurées
+  jusqu'à x = 1170 sans double saut. Les seuils directs obtenus
+  (centre 128,8, bord 117,7, haut 157,8) sont dans l'esprit visé
+  sans auto-éjection.
+- Seuils directs vs Feu (moy. avant -> après) : avant centre
+  216,2 -> 128,8 ; avant bord 166,0 -> 117,7 ; haut centre
+  383,3 -> 157,8 ; haut plateforme 353,0 -> 154,0 ; jab centre
+  177 à >700 -> 155,0 (max 190). Réel avant centre 88,5 -> 82,1,
+  bord x = 300 : 26,2 -> 27,0. Réel haut plateforme : 240-350 et
+  Glace jamais -> 130-210. Aucun finisseur au-delà de 210 %.
+- Récupération nouvelle zone x = ±1250, y = 400 (double saut tardif
+  + spécial haut) : six éléments, retour scène/ledge des deux côtés.
+  Apex maximal Air -1690, marge 310 px sous le haut -2000.
+
+### Tesla (Uppercut flash, Foudre haut)
+
+7 %/350, startup 0,06, recovery 0,20, boîte 60×64, stun 0,12,
+bounce 380 -> **5 %/310, startup 0,085, recovery 0,26, boîte
+45×52, stun 0,08, bounce 300**. Seuil haut centre 157 -> 164 % à
+système égal ; 2e startup des hauts (Air 0,08), identité rapide
+conservée.
+
+### Ultimes (plafond 32 -> 40 % par activation et par cible)
+
+| Ultime | Changement | Total immobile | KO immobile | KO recovery simple |
+|---|---|---:|---:|---:|
+| Phénix | 12/430 + 14/575 -> 14/470 + 16/640 | 29,8 -> 33,8 % | 20 % | 120 % |
+| Raz-de-marée | 11/335 + 13/450 -> 13/365 + 15/520 | 24,0 -> 28,0 % | 10 % | 120 % |
+| Rupture | 18/545 -> 24/650 | 18,0 -> 24,0 % | 110 % | 110 % |
+| Ouragan | tics 1,8 -> 2,2, final 11/560 -> 14/640 | 25,4 -> 31,6 % | 0 % (carry) | 90 % |
+| Réseau d'orage | 22/520, balise 27/575 -> 26/590, 32/650 | 22,0 -> 26,0 % | 40 % | 110 % |
+| Glacier | 8/320 + 4/430 + 11/520 -> 10/350 + 5/470 + 14/600 | 34,7 -> 35,1 % | 10 % | 80 % |
+
+Aucun ultime ne tue à 0 % au centre contre une recovery simple ;
+l'Ouragan emporte une cible immobile dès 0 % (carry justifié,
+fenêtre de KO avec recovery 90-160 %). Tics de maintien Ouragan
+exemptés du scaling haut %.
+
+### Fin du temps et mort subite
+
+Vainqueur au **nombre d'éliminations** (`stats.kos`) ; vies, % et
+dégâts infligés ne départagent plus. Égalité d'éliminations : mort
+subite **1 vie, 500 % chacun, aucun timer**. Double KO simultané :
+mort subite ; double KO en mort subite : relance à 500 %.

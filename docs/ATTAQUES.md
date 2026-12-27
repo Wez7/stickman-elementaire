@@ -36,9 +36,9 @@ revérifie les ultimes et les seuils avant au bord à chaque run.
 - **Push / pull** (Eau, Air) : impulsion horizontale ajoutée à
   l'éjection, ou attraction vers l'attaquant (Fouet liquide).
 - **Marque** (Foudre) et **mouillé** (Eau) : statuts sans immobilisation,
-  ils préparent Surcharge / Réseau d'orage et les interactions v1.
+  ils préparent Surcharge / Réseau d'orage et les interactions symétriques (docs/INTERACTIONS.md).
 - **Ultime** : jauge 260 points (0,9/% infligé, 0,55/% subi).
-  **Plafond 32 % de dégâts directs par activation et par cible**,
+  **Plafond 40 % de dégâts directs par activation et par cible**,
   quel que soit le nombre de tics/impacts ; éjection et statuts restent
   appliqués au-delà (la brûlure du Phénix s'ajoute après). Un coup pendant
   le démarrage annule l'ultime, jauge perdue.
@@ -110,7 +110,7 @@ Course 375 px/s, air 325 px/s, saut 845 px/s, double saut 760 px/s, poids d'éje
 | Spécial avant | **Bélier pyrotechnique** (Dash) | 12 % | 430 | 32° | 0,1 / 0,34 / 0,38 s (recharge 1,5 s) | vitesse 920 px/s ; distance 305 px | brûlure 2 %/s pendant 1,2 s ; traverse la cible ; explosion finale 8 %, éjection 465 à 42°, rayon 90 px, recul propre 210 |
 | Spécial haut (récupération) | **Réacteur inversé** (Récupération) | 9 % | 385 | 18° | 0,1 / 0,5 / 0,3 s (recharge 1,2 s) | rayon 84 px ; montée 860 px/s ; dérive max 530 px/s | brûlure 2 %/s pendant 1,2 s ; 1× par phase aérienne ; souffle brûlant en dessous |
 | Spécial bas | **Contre-ignition** (counter) | 13 % | 470 | 42° | 0,08 / 0,28 / 0,42 s (recharge 1,6 s) | — | brûlure 2 %/s pendant 1,5 s |
-| Ultime | **Phénix** | 12 % | 430 | 38° | 0,38 / 1,15 / — s | comète dirigée sur la position adverse au départ, trajet borné à 580 px à 1020 px/s, explosion finale 14 %, éjection 575 à 45°, rayon 134 px | brûlure 2 %/s pendant 1,8 s |
+| Ultime | **Phénix** | 14 % | 470 | 38° | 0,38 / 1,15 / — s | comète dirigée sur la position adverse au départ, trajet borné à 580 px à 1020 px/s, explosion finale 16 %, éjection 640 à 45°, rayon 134 px | brûlure 2 %/s pendant 1,8 s |
 
 Grab (hors moveset) : **Saisie brûlante**, 6 %, éjection 440 à 42°, démarrage 0,22 s, récupération 0,48 s, portée +58 px ; brûlure 1,5 %/s pendant 1 s. Traverse le bouclier et l'armure.
 
@@ -135,7 +135,7 @@ Course 330 px/s, air 375 px/s, saut 830 px/s, double saut 790 px/s, poids d'éje
 | Spécial avant | **Surf** (Dash) | 8,5 % | 320 | 16° | 0,12 / 0,46 / 0,36 s (recharge 1,5 s) | vitesse 790 px/s ; distance 350 px | push +285 px/s ; mouillé 2 s ; emporte au contact (carryPush 950) ; traverse la cible |
 | Spécial haut (récupération) | **Bulle de flottaison** (Récupération) | 0 % | 0 | 90° | 0,1 / 1,35 / 0,3 s (recharge 1,3 s) | montée 810 px/s ; dérive max 490 px/s | 1× par phase aérienne ; impulsion diagonale choisie à l'axe ; objet créé : durée 1 s, 8 PV destructible, plateforme temporaire, max 1 |
 | Spécial bas | **Détournement de courant** (Déviation) | 4 % | 300 | 24° | 0,1 / 0,3 / 0,36 s (recharge 1,8 s) | — | push +160 px/s ; mouillé 2 s ; au sol uniquement ; déviation 0,3 s, renvoie les projectiles ×1,05, repousse au contact 4 % ; surface créée : largeur 320 px ; durée 4,5 s ; adversaire (friction ×0,26, accél. ×0,58, plafond ×0,96) ; propriétaire (friction ×1,7, accél. ×1,9, plafond ×1,24) ; mouille l'adversaire |
-| Ultime | **Raz-de-marée** | 11 % | 335 | 18° | 0,45 / 1,9 / — s | vague 170×300 px à 480 px/s, direction choisie au startup ; projection finale 13 %, éjection 450 à 50° | push +75 px/s ; mouillé 3 s ; coup final 13 %, éjection 450 à 50° ; emporte (pushForce 265) |
+| Ultime | **Raz-de-marée** | 13 % | 365 | 18° | 0,45 / 1,9 / — s | vague 170×300 px à 480 px/s, direction choisie au startup ; projection finale 15 %, éjection 520 à 50° | push +75 px/s ; mouillé 3 s ; coup final 15 %, éjection 520 à 50° ; emporte (pushForce 265) |
 
 Grab (hors moveset) : **Saisie de courant**, 5 %, éjection 410 à 28°, démarrage 0,22 s, récupération 0,46 s, portée +66 px ; push +175 px/s ; mouillé 2 s. Traverse le bouclier et l'armure.
 
@@ -160,7 +160,7 @@ Course 295 px/s, air 255 px/s, saut 835 px/s, double saut 785 px/s, poids d'éje
 | Spécial avant | **Rouleau de granit** (Dash) | 13 % | 460 | 34° | 0,17 / 0,42 / 0,42 s (recharge 1,6 s) | vitesse 830 px/s ; distance 340 px | **armure 8** ; traverse la cible |
 | Spécial haut (récupération) | **Catapulte tectonique** (Récupération) | 7 % | 360 | 62° | 0,18 / 0,4 / 0,4 s (recharge 1,35 s) | rayon 62 px ; montée 900 px/s ; dérive max 560 px/s | **armure 5** ; 1× par phase aérienne ; impulsion diagonale choisie à l'axe ; objet créé : durée 1,6 s, 14 PV destructible, plateforme temporaire, max 1 |
 | Spécial bas | **Rempart jaillissant** (Objet posé) | 8 % | 380 | 65° | 0,22 / 0,3 / 0,4 s (recharge 2,6 s) | posé à 92 px devant | au sol uniquement ; objet posé : 8 %, éjection 380 à 65°, durée 4,5 s, 22 PV destructible, plateforme temporaire, max 1 |
-| Ultime | **Rupture tectonique** | 18 % par plaque | 545 | 84° | 0,5 / 1,7 / — s | 5 plaques espacées de 140 px, 124×150 px, une toutes les 0,17 s, plateformes 0,55 s | — |
+| Ultime | **Rupture tectonique** | 24 % par plaque | 650 | 84° | 0,5 / 1,7 / — s | 5 plaques espacées de 140 px, 124×150 px, une toutes les 0,17 s, plateformes 0,55 s | — |
 
 Grab (hors moveset) : **Saisie de roc**, 8 %, éjection 460 à 48°, démarrage 0,22 s, récupération 0,55 s, portée +68 px ; **armure 6**. Traverse le bouclier et l'armure.
 
@@ -185,7 +185,7 @@ Course 405 px/s, air 455 px/s, saut 860 px/s, double saut 820 px/s, poids d'éje
 | Spécial avant | **Courant porteur** (Dash) | 7 % | 320 | 38° | 0,09 / 0,42 / 0,34 s (recharge 1,35 s) | vitesse 860 px/s ; distance 365 px | push +180 px/s ; emporte au contact (carryPush 520) ; traverse la cible ; annulable après 0,06 s (saut/attaque/esquive) |
 | Spécial haut (récupération) | **Sphère rebondissante** (Récupération) | 0 % | 0 | 90° | 0,08 / 0,42 / 0,3 s (recharge 1,25 s) | montée 885 px/s ; dérive max 565 px/s | 1× par phase aérienne ; impulsion diagonale choisie à l'axe ; vertical si axe neutre ; objet créé : durée 0,55 s, 6 PV destructible, plateforme temporaire, max 1 |
 | Spécial bas | **Décrochage sous le vent** (stall) | 3,5 % | 305 | 56° | 0,06 / 0,22 / 0,34 s (recharge 1,3 s) | — | invulnérable 0,12 s ; objet créé : 3,5 %, éjection 305 à 56°, aspiration 2200, déclenchement 0,32 s, durée 0,6 s, 5 PV destructible, max 1 |
-| Ultime | **Ouragan** | 1,8 % par tic | 95 | 52° | 0,42 / 2 / — s | cyclone rayon 180 px, hauteur 330 px, dérive 205 px/s orientable (±130), aspiration 1950, soulèvement 2080 ; projection finale 11 %, éjection 560 à 52° | tic toutes les 0,25 s ; coup final 11 %, éjection 560 à 52° |
+| Ultime | **Ouragan** | 2,2 % par tic | 95 | 52° | 0,42 / 2 / — s | cyclone rayon 180 px, hauteur 330 px, dérive 205 px/s orientable (±130), aspiration 1950, soulèvement 2080 ; projection finale 14 %, éjection 640 à 52° | tic toutes les 0,25 s ; coup final 14 %, éjection 640 à 52° |
 
 Grab (hors moveset) : **Saisie de brise**, 4,5 %, éjection 400 à 62°, démarrage 0,22 s, récupération 0,44 s, portée +62 px ; push +80 px/s. Traverse le bouclier et l'armure.
 
@@ -199,7 +199,7 @@ Course 480 px/s, air 420 px/s, saut 875 px/s, double saut 800 px/s, poids d'éje
 |---|---|---:|---:|---:|---|---|---|
 | Neutre (sol, 1 coup) | **Piqûre statique** | 4,5 = 4,5 % | 300 | 34° | 0,06/0,07/0,2 s | 58 px | stun 0,12 s ; marque 3,5 s ; propulsion avant 340 px/s |
 | Avant (sol) | **Genou-ligne** | 7,2 % | 368 | 34° | 0,07 / 0,08 / 0,22 s | 70 px | stun 0,13 s ; marque 1,8 s ; propulsion avant 460 px/s |
-| Haut (sol) | **Uppercut flash** | 7 % | 350 | 80° | 0,06 / 0,1 / 0,2 s | 148 px de haut | stun 0,12 s ; rebond au contact 380 px/s |
+| Haut (sol) | **Uppercut flash** | 5 % | 310 | 80° | 0,085 / 0,1 / 0,26 s | 140 px de haut | stun 0,08 s ; rebond au contact 300 px/s |
 | Bas (sol) | **Balayage de cheville** | 5,5 % | 300 | 48° | 0,07 / 0,09 / 0,18 s | 70 px | stun 0,12 s ; propulsion avant 200 px/s ; objet créé : 2,5 %, éjection 250 à 40°, durée 0,3 s, max 1, marque 2,5 s |
 | Aérien avant | **Lance d'éclair** | 6 % | 330 | 36° | 0,05 / 0,09 / 0,16 s | 66 px | stun 0,12 s ; marque 2 s ; propulsion avant 430 px/s |
 | Aérien arrière | **Talon d'afterimage** | 6,5 % | 350 | 40° | 0,06 / 0,09 / 0,2 s | 62 px derrière | stun 0,14 s ; propulsion avant 260 px/s ; recul propre au contact 460 px/s |
@@ -210,7 +210,7 @@ Course 480 px/s, air 420 px/s, saut 875 px/s, double saut 800 px/s, poids d'éje
 | Spécial avant | **Double impulsion** (Double dash) | 6 % | 340 | 38° | 0,07 / 0,16 / 0,34 s (recharge 1,35 s) | vitesse 980 px/s ; distance 175 px ; 2e impulsion 175 px à 980 px/s | stun 0,14 s ; marque 1,5 s ; traverse la cible |
 | Spécial haut (récupération) | **Arc de retour** (Téléportation) | 0 % | 0 | 90° | 0,09 / 0,14 / 0,4 s (recharge 1,55 s) | distance 550 px | 1× par phase aérienne ; direction choisie à l'axe, correction unique ; invulnérable 0,12 s |
 | Spécial bas | **Court-circuit** (Objet posé) | 4 % | 300 | 50° | 0,14 / 0,24 / 0,32 s (recharge 2 s) | posé à 40 px devant | au sol uniquement ; objet posé : 4 %, éjection 300 à 50°, durée 9 s, 10 PV destructible, max 1, marque 2,5 s |
-| Ultime | **Réseau d'orage** | 22 % | 520 | 48° | 0,45 / 0,85 / — s | marque posée au spawn, télégraphie 0,38 s, portée 780 px, 27 % et éjection 575 si balise présente | stun 0,35 s ; marque 5 s |
+| Ultime | **Réseau d'orage** | 26 % | 590 | 48° | 0,45 / 0,85 / — s | marque posée au spawn, télégraphie 0,38 s, portée 780 px, 32 % et éjection 650 si balise présente | stun 0,35 s ; marque 5 s |
 
 Grab (hors moveset) : **Saisie éclair**, 5 %, éjection 410 à 42°, démarrage 0,22 s, récupération 0,4 s, portée +50 px ; stun 0,16 s ; marque 2,5 s. Traverse le bouclier et l'armure.
 
@@ -235,112 +235,78 @@ Course 335 px/s, air 305 px/s, saut 800 px/s, double saut 750 px/s, poids d'éje
 | Spécial avant | **Patin de banquise** (Dash) | 8,5 % | 338 | 30° | 0,11 / 0,4 / 0,34 s (recharge 1,5 s) | vitesse 790 px/s ; distance 305 px | slow ×0,6 pendant 1,2 s ; +20 jauge de gel ; annulable après 0,05 s par une attaque ; correction de trajectoire en glissade ; traînée de surface : largeur 180 px ; durée 2,4 s ; adversaire (friction ×0,16, accél. ×0,42, plafond ×0,85) ; propriétaire (friction ×0,5, accél. ×1, plafond ×1,08) |
 | Spécial haut (récupération) | **Rebond de cristal** (Récupération) | 5 % | 305 | 55° | 0,12 / 0,42 / 0,34 s (recharge 1,4 s) | rayon 54 px ; montée 875 px/s ; dérive max 550 px/s | slow ×0,65 pendant 0,9 s ; +12 jauge de gel ; 1× par phase aérienne ; impulsion diagonale choisie à l'axe ; objet créé : durée 1,05 s, 8 PV destructible, plateforme temporaire, max 1 |
 | Spécial bas | **Plaque gelée** (Surface) | 0 % | 0 | 30° | 0,18 / 0,3 / 0,38 s (recharge 2,6 s) | — | au sol uniquement ; surface posée : largeur 370 px ; durée 5,5 s ; adversaire (friction ×0,12, accél. ×0,38, plafond ×0,75) ; propriétaire (friction ×0,55, accél. ×1, plafond ×1,08) |
-| Ultime | **Glacier** | 8 % | 320 | 28° | 0,48 / 1,7 / — s | vague 155×125 px à 335 px/s, direction choisie au startup ; cristaux surgissants 4 %, éjection 430 à 72°, toutes les 0,34 s, surfaces gelées derrière la vague ; projection finale 11 %, éjection 520 à 46° | slow ×0,45 pendant 2,2 s ; +24 jauge de gel ; push +60 px/s ; coup final 11 %, éjection 520 à 46° ; emporte (pushForce 240) |
+| Ultime | **Glacier** | 10 % | 350 | 28° | 0,48 / 1,7 / — s | vague 155×125 px à 335 px/s, direction choisie au startup ; cristaux surgissants 5 %, éjection 470 à 72°, toutes les 0,34 s, surfaces gelées derrière la vague ; projection finale 14 %, éjection 600 à 46° | slow ×0,45 pendant 2,2 s ; +24 jauge de gel ; push +60 px/s ; coup final 14 %, éjection 600 à 46° ; emporte (pushForce 240) |
 
 Grab (hors moveset) : **Saisie de givre**, 6 %, éjection 410 à 45°, démarrage 0,22 s, récupération 0,5 s, portée +62 px ; slow ×0,6 pendant 1 s ; +22 jauge de gel. Traverse le bouclier et l'armure.
 
-## Seuils KO mesurés (légère avant et haut, moteur)
+## Seuils KO mesurés (playtest frère 2026-12-27, moteur)
 
-Mesures du 2026-12-26, entrées réelles dans le moteur : attaquant à
-55 px de la cible (30 px pour le haut), cible sans DI, sans recovery,
-aucune entrée après le coup (la glissade au sol en hitstun compte).
-Valeur = % de la cible **avant** le coup à partir duquel elle perd une
-vie. En match réel, DI + recovery repoussent ces seuils ; ils servent à
-comparer les éléments. À x ≥ 350 (près du bord), presque tous les
-avants tuent dès 0 % sans recovery (la cible glisse hors plateforme) :
-le « bord » ci-dessous est x = 300, à 120 px du bord, là où les
-éléments se différencient.
+Limites d'éjection vague 3 : **±1260 / -2000 / 860** (avant
+±1180 / -1850 / 780), compensées par le **scaling haut %** :
+vitesse d'éjection × (1 + 1,6 × ((% - 70) / 100)²), plafonné ×4
+(×1 à 70 %, ×1,144 à 100 %, ×2,024 à 150 %). Rétrécir les limites
+a été rejeté par la mesure : un haut à -760 est sous l'apex de
+récupération de cinq éléments sur six (auto-éjection, apex maximal
+Air -1690), des côtés à ±920 coupent des récupérations mesurées
+jusqu'à x = 1170 sans double saut.
 
-### Avant au centre (cible à x = 0)
+Cible Feu (poids 1,0), aucune entrée (pas de DI, pas de recovery),
+valeur = % de la cible **avant** le coup. « Direct » = franchissement
+de la limite avant redescente à hauteur de départ (applyHit) ;
+« réel » = entrées réelles, perte de vie (sortie de plateforme +
+chute incluses). Tous revérifiés par `tests/smoke.mjs`.
 
-| Attaquant ↓ / Cible → | Feu | Eau | Terre | Air | Foudre | Glace | Moy. attaquant |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Feu** | 79 | 79 | 109 | 58 | 65 | 92 | 80,3 |
-| **Eau** | 89 | 92 | 121 | 73 | 75 | 104 | 92,3 |
-| **Terre** | 80 | 77 | 114 | 56 | 68 | 94 | 81,5 |
-| **Air** | 109 | 105 | 146 | 81 | 93 | 125 | 109,8 |
-| **Foudre** | 87 | 87 | 118 | 66 | 73 | 101 | 88,7 |
-| **Glace** | 94 | 92 | 127 | 69 | 79 | 109 | 95,0 |
-| **Moy. cible** | 89,7 | 88,7 | 122,5 | 67,2 | 75,5 | 104,2 | **91,3** |
+| Seuil vs Feu | Feu | Eau | Terre | Air | Foudre | Glace | Moy. | Avant (moy.) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Direct avant centre (x = 0) | 125 | 133 | 124 | 132 | 129 | 130 | 128,8 | 216,2 |
+| Direct avant bord (x = 420) | 114 | 122 | 113 | 121 | 118 | 118 | 117,7 | 166,0 |
+| Direct haut centre | 154 | 162 | 152 | 158 | 164 | 157 | 157,8 | 383,3 |
+| Direct haut plateforme haute (y = -300) | 149 | 157 | 152 | 154 | 159 | 153 | 154,0 | 353,0 |
+| Direct jab centre (finisseur faible) | 171 | 190 | 120 | 176 | 140 | 133 | 155,0 | 177 à >700 |
+| Réel avant centre | 75 | 82 | 78 | 91 | 82 | 84 | 82,1 | 88,5 |
+| Réel avant bord (x = 300) | 16 | 50 | 17 | 28 | 23 | 27 | 27,0 | 26,2 |
+| Réel haut plateforme haute (pas de 10 %) | 140 | 140 | 130 | 150 | 160 | 210 | — | 240-350, Glace jamais |
 
-Règle d'équilibrage : aucun élément ne tue plus de 15 % plus tôt que la
-moyenne sans contrepartie. Au centre : Feu -12 % (portée 64 px, la plus
-courte ; endlag 0,36 s), Terre -11 % (démarrage 0,19 s, le plus lent ;
-course 295 px/s ; récupération faible), Air +20 % plus tard
-(multi-hit qui accumule, mobilité et récupération maximales, poids
-0,88). Aucune violation.
+Aucun finisseur ne dépasse 210 % ; à 290 % tout coup franc éjecte
+(vitesse ×3,5 environ). Le réel centre/bord bouge peu (scaling nul
+sous 70 %) : pas de KO centre absurdement tôt. L'aérienne bas
+hors-scène (x = 520) tue dès ~0 % sans recovery, comme avant.
+Aucun élément ne tue plus de 15 % plus tôt que la moyenne sur les
+seuils directs.
 
-### Avant au bord (cible à x = 300)
+**Uppercut flash (Foudre, ancien Crochet Tesla) nerfé** : dégâts
+7 -> 5 %, éjection 350 -> 310, startup 0,06 -> 0,085 s, recovery
+0,20 -> 0,26 s, boîte 60×64 -> 45×52 px, stun 0,12 -> 0,08 s,
+rebond 380 -> 300 px/s. Seuil haut centre 157 -> 164 % à système
+égal ; identité rapide conservée (2e startup des hauts après Air).
 
-| Attaquant ↓ / Cible → | Feu | Eau | Terre | Air | Foudre | Glace | Moy. attaquant |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Feu** | 14 | 15 | 30 | 4 | 7 | 21 | 15,2 |
-| **Eau** | 46 | 47 | 57 | 39 | 41 | 51 | 46,8 |
-| **Terre** | 14 | 13 | 32 | 2 | 7 | 21 | 14,8 |
-| **Air** | 27 | 27 | 48 | 14 | 21 | 36 | 28,8 |
-| **Foudre** | 20 | 22 | 37 | 11 | 13 | 28 | 21,8 |
-| **Glace** | 23 | 25 | 42 | 13 | 16 | 32 | 25,2 |
-| **Moy. cible** | 24,0 | 24,8 | 41,0 | 13,8 | 17,5 | 31,5 | **25,4** |
+## Ultimes mesurés (playtest frère 2026-12-27)
 
-Au bord, Feu et Terre tuent le plus tôt en valeur absolue (14-15 %
-contre 21,8-28,8 pour Foudre/Glace/Air) : c'est leur fonction
-(rushdown à courte portée et endlag punissable ; tank lent à démarrage
-0,19 s). Eau est l'exception assumée : le Fouet liquide **attire** au
-lieu d'éjecter, son kill au bord passe par Surf, le grab (push 175) et
-les aériennes à push. Les écarts relatifs sont amplifiés par les petits
-seuils absolus ; aucune correction appliquée, contreparties ci-dessus.
+Renforcés en dégâts et éjection, plafond moteur **32 -> 40 %** par
+activation et par cible. Lanceur à x = -160, cible Feu au centre.
+« Immobile » = aucune entrée ; « recovery simple » = axe vers la
+scène, double saut à la fin du hitstun, spécial haut si loin/bas.
+Seuils KO au pas de 10 %.
 
-### Haut au centre (cible à x = 0)
+| Ultime | Total immobile 0 % | Avant | KO immobile dès | KO avec recovery dès |
+|---|---:|---:|---:|---:|
+| **Phénix** (Feu) | 33,8 % | 29,8 % | 20 % | 120 % |
+| **Raz-de-marée** (Eau) | 28,0 % | 24,0 % | 10 % | 120 % |
+| **Rupture tectonique** (Terre) | 24,0 % | 18,0 % | 110 % | 110 % |
+| **Ouragan** (Air) | 31,6 % | 25,4 % | 0 % (carry) | 90 % |
+| **Réseau d'orage** (Foudre) | 26,0 % (32 % avec balise) | 22,0 % (27 %) | 40 % | 110 % |
+| **Glacier** (Glace) | 35,1 % | 34,7 % | 10 % | 80 % |
 
-| Attaquant | vs Feu | vs Eau | vs Terre | vs Air | vs Foudre | vs Glace |
-|---|---:|---:|---:|---:|---:|---:|
-| **Feu** | 229 | 218 | 311 | 172 | 208 | 261 |
-| **Eau** | 262 | 249 | 353 | 198 | 238 | 297 |
-| **Terre** | 190-300 | 180-310 | 260-380 | 150-260 | 180-270 | 220-340 |
-| **Air** | jamais | jamais | jamais | jamais | jamais | jamais |
-| **Foudre** | 242 | 230 | 327 | 183 | 220 | 275 |
-| **Glace** | 230-240 | 220-250 | 300-310 | 170-210 | 200-210 | 260-270 |
+Aucun ultime ne tue à 0 % au centre contre une recovery simple.
+L'Ouragan emporte hors-scène une cible immobile dès 0 % (carry,
+justifié : la recovery simple sauve à 0 %, seuil 90 %, fenêtre de
+KO 90-160 % — au-delà la cible échappe au cyclone avant le final).
+Ses tics de maintien (éjection 35) sont exemptés du scaling haut %
+pour ne pas éjecter la cible du cyclone avant la projection finale
+(14 %, éjection 640). Rupture reste le seuil le plus tardif
+(projection verticale à 84°, démarrage 0,5 s, zone centrée sur le
+lanceur) contre le plus gros coup unique (24 %, éjection 650).
 
-Les hauts multi-hit (Terre, Air, Glace) sont des outils de juggle, pas
-des finitions verticales : à haut %, les premiers coups éjectent la
-cible hors des suivants, le coup final ne connecte plus — d'où des
-fenêtres de KO non monotones (Terre, Glace) ou aucun KO vertical (Air,
-dont l'identité est l'accumulation et la mobilité ; ses finitions sont
-le Plongeon sous vide, l'avant au bord et l'Ouragan). Les hauts
-mono-coup (Feu, Eau, Foudre) tuent verticalement à 172-353 % selon le
-poids. Rendre les multi-hit finisseurs exigerait un verrouillage de
-cible dans le moteur, hors périmètre de cette vague.
-
-## Ultimes mesurés
-
-Mesures du 2026-12-26 : lanceur à x = -160, cible Feu à x = 0, 0 %.
-« Fuite » = course à l'opposé dès l'activation (50 frames) puis
-recovery simple si hors scène ; « esquive » = esquive dès le démarrage
-(non optimale : l'esquive à la décharge du Réseau d'orage donne 0 %,
-vérifié dans `tests/smoke.mjs`) ; « bouclier » = bouclier tenu pendant
-l'ultime ; « KO centre » = % avant l'ultime à partir duquel la cible
-immobile meurt malgré une recovery simple.
-
-| Ultime | Immobile | Fuite | Esquive au lancement | Bouclier | KO centre dès |
-|---|---:|---:|---:|---:|---:|
-| **Phénix** (Feu) | 29,8 % | 0 % | 15,6 % | 0 % | ~150 % |
-| **Raz-de-marée** (Eau) | 24 % | 24 % | 24 % | 0 % | ~100 % |
-| **Rupture tectonique** (Terre) | 18 % | 0 % | 18 % | 0 % | ~130 % |
-| **Ouragan** (Air) | 25,4 % | 12,8 % | 25,4 % | 0 % | >160 % |
-| **Réseau d'orage** (Foudre) | 22 % (27 % avec balise) | 22 % | 22 % | 0 % | ~110 % |
-| **Glacier** (Glace) | 27 % | 19 % | 27 % | 0 % | ~80 % |
-
-Tous dans la fourchette cible 18-32 %, plafond 32 % respecté.
-Ajustements du 2026-12-26 : **Rupture tectonique 8 → 18 % par plaque**
-(une seule plaque touche en pratique, mesuré à toutes les distances ;
-8 % était injustifié face à 22-29,8 % pour les autres) et **Glacier
-cristaux 5 → 4 %, brisure 565 → 520** (29 % et KO dès ~75 % avec
-slow/jauge/surfaces en plus ; ramené à 27 % et KO dès ~80 %, toujours
-le plus fort en échange d'un démarrage de 0,48 s et d'une vague lente).
-Phénix reste le plus gros total immobile mais la fuite donne 0 % et le
-lanceur voyage avec la comète. L'Ouragan emporte hors scène : sans
-recovery, une cible immobile au centre meurt dès 0 % ; avec recovery,
-il ne tue pas avant 160 %.
 
 ## Immobilisations plafonnées (mesuré)
 
@@ -390,8 +356,17 @@ il ne tue pas avant 160 %.
 
 ## Récupérations mesurées
 
-Depuis x = ±900, y = 400 (blast ±1020/680), diagonale vers la scène
-tenue, symétrique des deux côtés. Tous reviennent **sans** double saut.
+Depuis x = ±900, y = 400 (blast vague 3 ±1260/860), diagonale vers
+la scène tenue, symétrique des deux côtés. Tous reviennent **sans**
+double saut. Limites sans double saut mesurées (y = 400) : Feu 1030,
+Eau 1170, Terre 1050, Air 1110, Foudre 1100, Glace 1010. **Nouvelle
+zone vague 3** (x = ±1250, entre ancienne limite 1180 et nouvelle
+1260, y = 400) : les six éléments reviennent avec double saut
+tardif + spécial haut diagonal (remontée ledge incluse), mesuré des
+deux côtés. En profondeur, la géométrie d'atterrissage borne avant
+la limite basse (860) : à x = 900, retour jusqu'à y ≈ 400-520 selon
+l'élément. Aucune récupération finie ne s'auto-éjecte par le haut
+(apex maximal Air -1690, marge 310 px sous -2000).
 
 | Élément | Récupération | Sans double saut | Avec double saut | Marge |
 |---|---|---|---|---|
@@ -414,8 +389,11 @@ tenue, symétrique des deux côtés. Tous reviennent **sans** double saut.
   propres à chaque élément (voir tableaux). Perd contre une hitbox
   active adverse, ignore bouclier et armure.
 - **DI** : ±12° sur la trajectoire d'éjection.
-- **Mort subite** : égalité parfaite au timer ou double KO simultané :
-  1 vie, 150 %, 30 s, 1 s d'invulnérabilité.
+- **Fin du temps** : vainqueur au nombre d'éliminations
+  (stats.kos) ; vies, % et dégâts infligés ne départagent pas.
+- **Mort subite** : égalité d'éliminations à la fin du temps ou
+  double KO simultané : 1 vie, **500 %**, aucun timer. Double KO
+  en mort subite : relance immédiate à 500 %.
 
 ## Synthèse comparative
 
