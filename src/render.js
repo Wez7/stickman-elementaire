@@ -30,11 +30,11 @@ const TAU = Math.PI * 2;
 // dit l'élément, dans la matière encre. color2 = encre diluée / accent.
 const ELEMENT_COLORS = {
   feu:    { color: '#c93419', color2: '#e07840', glow: '#c93419' },
-  eau:    { color: '#274156', color2: '#4a7a96', glow: '#274156' },
-  terre:  { color: '#8c5a2b', color2: '#b98a52', glow: '#8c5a2b' },
+  eau:    { color: '#123d78', color2: '#2f6fb4', glow: '#123d78' },
+  terre:  { color: '#9a4d16', color2: '#c47a32', glow: '#9a4d16' },
   air:    { color: '#1f7a6d', color2: '#4aa892', glow: '#1f7a6d' },
-  foudre: { color: '#b8860b', color2: '#e0b84a', glow: '#b8860b' },
-  glace:  { color: '#3d7ea6', color2: '#9cc8de', glow: '#3d7ea6' },
+  foudre: { color: '#eab308', color2: '#ffd91a', glow: '#eab308' },
+  glace:  { color: '#57bfe6', color2: '#b9ecff', glow: '#57bfe6' },
 };
 const DEFAULT_COLORS = { color: '#131210', color2: '#8a7f6a', glow: '#131210' };
 
@@ -47,9 +47,11 @@ const INK_ARM_FAR = '#454545';  // bras arrière : gris lisible sur torse/aile
 const PAPER = '#efe6d4';      // papier uni
 const PAPER_HI = '#faf5ea';   // crème (œil, ligne supérieure, flash)
 const CREAM = PAPER_HI;
+const PLATFORM = '#3a3a40';   // anthracite : pieds noirs détachés de la masse
+const PLATFORM_RIM = '#f7efdc'; // liseré clair = surface moteur, appuis lisibles
 const VERM = '#c93419';       // accent unique, J2
 const GOLD = '#c99700';       // accent J1 / marqueurs seulement
-const INDIGO = '#274156';     // eau / ralenti
+const INDIGO = '#123d78';     // eau / ralenti
 
 // Gabarit par élément : épaisseur relative, rayon de poing, longueur
 // des pans du bandeau, accessoire. La hauteur et les appuis ne bougent
@@ -58,7 +60,7 @@ const INDIGO = '#274156';     // eau / ralenti
 const ELEMENT_BODY = {
   feu:    { thick: 0.96, fist: 6.8, tail: 1.05, accessory: 'flames' },
   eau:    { thick: 0.94, fist: 6.4, tail: 1.18, accessory: 'fin' },
-  terre:  { thick: 1.16, fist: 8.2, tail: 0.72, accessory: 'pads' },
+  terre:  { thick: 1.36, fist: 9.6, tail: 0.72, accessory: 'pads' },
   air:    { thick: 0.88, fist: 6.0, tail: 1.28, accessory: 'wings' },
   foudre: { thick: 0.92, fist: 6.5, tail: 0.95, accessory: 'bolt' },
   glace:  { thick: 1.02, fist: 7.0, tail: 0.82, accessory: 'crystals' },
@@ -73,12 +75,12 @@ const PLAYER_ACCENTS = ['#8a6d00', VERM];
 // Remappage des couleurs moteur connues (particules spawnées par game.js
 // avec les hex néon) vers les encres DA1, au moment du dessin.
 const DA1_REMAP = {
-  '#ff5a26': '#c93419', '#ffb347': '#e07840', '#2196ff': '#274156',
-  '#7fe7ff': '#4a7a96', '#b07a45': '#8c5a2b', '#d9b380': '#b98a52',
-  '#c8ffe8': '#4aa892', '#6fe3b5': '#1f7a6d', '#ffd91a': '#b8860b',
-  '#fff3a0': '#e0b84a', '#7fd4ff': '#3d7ea6', '#dff6ff': '#9cc8de',
-  '#e2e8f0': '#131210', '#38bdf8': '#274156', '#facc15': '#b8860b',
-  '#bae6fd': '#9cc8de', CREAM: '#faf5ea',
+  '#ff5a26': '#c93419', '#ffb347': '#e07840', '#2196ff': '#123d78',
+  '#7fe7ff': '#2f6fb4', '#b07a45': '#9a4d16', '#d9b380': '#c47a32',
+  '#c8ffe8': '#4aa892', '#6fe3b5': '#1f7a6d', '#ffd91a': '#eab308',
+  '#fff3a0': '#ffd91a', '#7fd4ff': '#57bfe6', '#dff6ff': '#b9ecff',
+  '#e2e8f0': '#131210', '#38bdf8': '#123d78', '#facc15': '#eab308',
+  '#bae6fd': '#b9ecff', CREAM: '#faf5ea',
 };
 function inkColor(color) {
   if (typeof color === 'string') return DA1_REMAP[color.toLowerCase()] || color;
@@ -223,7 +225,7 @@ export const __da1Test = {
   loaded: () => [...decorImages.values()].filter((r) => r.ready).length,
   requested: () => decorImages.size,
   lite: () => DA1_LITE,
-  palette: Object.freeze({ PAPER, PAPER_HI, INK, INK_BODY, INK_FAR, VERM, GOLD, INDIGO }),
+  palette: Object.freeze({ PAPER, PAPER_HI, INK, INK_BODY, INK_FAR, VERM, GOLD, INDIGO, PLATFORM, PLATFORM_RIM }),
   elementColors: Object.freeze(Object.fromEntries(
     Object.entries(ELEMENT_COLORS).map(([k, v]) => [k, Object.freeze({ ...v })]))),
   // Noir plein : gabarits par élément, vérifiables sans rendu.
@@ -1565,10 +1567,14 @@ export class ImpactLayer {
 // fondue papier 45 %, dessinée à globalAlpha 0,58 : opacité effective
 // ~20 %), aucun dégradé, aucun élément décor noir pur.
 export const ARENA_VISUAL = Object.freeze({
-  parallax: Object.freeze({ bg: 0.1, far: 0.1, mid: 0.25, game: 1, stars: 0.05, ring: 0.14, shards: 0.26, mist: 0.32 }),
+  parallax: Object.freeze({
+    bg: 0.1, far: 0.1, mid: 0.25, game: 1,
+    clouds: 0.1, birds: 0.14, mist: 0.32, water: 0.32, motes: 0.32,
+    stars: 0.05, ring: 0.14, shards: 0.26,
+  }),
   decorAlpha: 0.58,
   horizonFrac: 0.62,
-  ambientMax: 40,        // motes d'ambiance à qualité 1
+  ambientMax: 32,        // poussière de papier à qualité 1 (DECOR_VFX.arena.motes)
   starsMax: 80,
   shardsMax: 10,
   dominantAlphaMax: 0.15,
@@ -1576,8 +1582,170 @@ export const ARENA_VISUAL = Object.freeze({
 });
 
 export function ambientCountForQuality(quality) {
+  return decorCountForQuality(ARENA_VISUAL.ambientMax, quality);
+}
+
+// ---------------------------------------------------------------------------
+// VFX décoratifs vivants (étape 4/4) — hors attaques, impacts et
+// apparitions : ambiance papier/encre de l'arène, du menu et des
+// cartes de sélection. Règles dures, assertées dans tests/smoke.mjs :
+// - dessinés AVANT plateformes et combattants (jamais par-dessus le
+//   gameplay, aucune hitbox masquée, aucune forme qui se lise comme
+//   une zone dangereuse : ni cercle, ni anneau, ni glyphe élémentaire
+//   dans l'arène, ni trait long droit qui se lise plateforme) ;
+// - alpha plafonné à 0,18 sur papier (contraste décor/papier ~1,4:1
+//   contre ~13:1 pour l'encre pleine des combattants) ;
+// - dérive lente (<= 18 px/s), déterministe (hash, zéro Math.random,
+//   zéro allocation par frame : boucles et chemins groupés) ;
+// - nombre d'éléments proportionnel à la qualité adaptative
+//   (perf.particleScale : 1 / 0,6 / 0,3), budgets d'ops canvas bornés
+//   par écran (opsMax ci-dessous, mesurés par les tests) ;
+// - mouvement réduit (opts.reducedMotion) : temps décoratif figé à 0,
+//   l'image devient strictement statique, gameplay inchangé.
+// ---------------------------------------------------------------------------
+export const DECOR_VFX = Object.freeze({
+  alphaMax: 0.18,
+  speedMax: 18, // px/s, dérive décorative maximale
+  arena: Object.freeze({
+    motes: 32, birds: 5, clouds: 4, mist: 3, water: 18, opsMax: 160,
+  }),
+  menu: Object.freeze({ motes: 20, birds: 3, clouds: 1, mist: 1, opsMax: 70 }),
+  preview: Object.freeze({ motes: 8, birds: 2, opsMax: 36 }),
+});
+
+// Nombre d'éléments décoratifs à qualité donnée : proportionnel,
+// jamais zéro tant que max > 0 (le décor s'éclaircit, ne disparaît pas).
+export function decorCountForQuality(max, quality) {
+  const m = Math.max(0, Math.floor(num(max, 0)));
+  if (m === 0) return 0;
   const q = clamp(num(quality, 1), 0.3, 1);
-  return Math.round(ARENA_VISUAL.ambientMax * q);
+  return Math.max(1, Math.round(m * q));
+}
+
+// Temps décoratif effectif : figé à 0 en mouvement réduit.
+function decorTime(time, reducedMotion) {
+  return reducedMotion ? 0 : num(time, 0);
+}
+// Position bouclée dans [min, min+span) : dérive continue sans saut.
+function wrapRange(v, min, span) {
+  const r = (v - min) % span;
+  return min + (r < 0 ? r + span : r);
+}
+
+// Poussière de papier : micro-éclats d'encre diluée (1,6 à 5 px),
+// dérive lente, trois teintes groupées (encre pâle, encre, teinte
+// optionnelle). fillRect seul : 1 op par éclat.
+function drawPaperMotes(ctx, count, t, x0, x1, y0, y1, seed, tint) {
+  if (count <= 0) return;
+  const spanX = Math.max(1, x1 - x0), spanY = Math.max(1, y1 - y0);
+  const styles = ['rgba(90,75,55,0.13)', 'rgba(19,18,16,0.16)',
+    tint ? rgba(tint, 0.15) : 'rgba(138,127,106,0.15)'];
+  for (let pass = 0; pass < 3; pass++) {
+    ctx.fillStyle = styles[pass];
+    for (let i = pass; i < count; i += 3) {
+      const driftX = t * (3 + hash(seed + i * 13) * 5);   // 3..8 px/s
+      const driftY = -t * (1.5 + hash(seed + i * 17) * 3); // monte doucement
+      const x = wrapRange(x0 + hash(seed + i * 3 + 1) * spanX + driftX, x0, spanX);
+      const y = wrapRange(y0 + hash(seed + i * 3 + 2) * spanY + driftY
+        + Math.sin(t * 0.35 + i * 1.7) * 3, y0, spanY);
+      const w = 1.8 + hash(seed + i * 7) * 3.8;
+      ctx.fillRect(x, y, w, w > 3.4 ? 1.4 : 1.9);
+    }
+  }
+}
+
+// Oiseaux d'encre lointains : double arc fin, battement lent, traversée
+// horizontale bouclée. 5 ops par oiseau, alpha <= alphaMax.
+function drawInkBirds(ctx, count, t, centerX, baseY, span, scale, seed) {
+  if (count <= 0) return;
+  ctx.strokeStyle = 'rgba(19,18,16,0.18)';
+  ctx.lineWidth = Math.max(1, 1.5 * scale);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < count; i++) {
+    const speed = 7 + hash(seed + i * 11) * 6; // 7..13 px/s
+    const x = wrapRange(centerX - span / 2
+      + hash(seed + i * 5 + 1) * span + t * speed, centerX - span / 2, span);
+    const y = baseY + (hash(seed + i * 5 + 2) - 0.5) * 130 * scale
+      + Math.sin(t * 0.5 + i * 2.1) * 5 * scale;
+    const s = (9 + hash(seed + i * 7) * 7) * scale; // demi-envergure
+    const flap = (0.35 + 0.3 * Math.sin(t * 2.2 + i * 1.9)) * s;
+    ctx.beginPath();
+    ctx.moveTo(x - s, y);
+    ctx.quadraticCurveTo(x - s * 0.45, y - flap, x, y);
+    ctx.quadraticCurveTo(x + s * 0.45, y - flap, x + s, y);
+    ctx.stroke();
+  }
+}
+
+// Bandes de nuage en lavis : trois traits de pinceau ondulés et
+// décalés par bande (jamais une lentille fermée qui se lirait objet),
+// dérive horizontale lente. 8 ops par bande, un seul chemin.
+function drawCloudBands(ctx, count, t, centerX, baseY, span, scale, seed) {
+  if (count <= 0) return;
+  ctx.strokeStyle = 'rgba(120,105,82,0.045)';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < count; i++) {
+    const w = (300 + hash(seed + i * 9) * 380) * scale;
+    const x = wrapRange(centerX - span / 2
+      + hash(seed + i * 9 + 2) * span + t * (2.5 + i), centerX - span / 2, span);
+    const y = baseY + i * 74 * scale + Math.sin(t * 0.11 + i * 2.4) * 4 * scale;
+    ctx.lineWidth = (5 + hash(seed + i * 9 + 1) * 4) * scale;
+    ctx.beginPath();
+    for (let s = 0; s < 3; s++) {
+      const len = w * (0.78 - s * 0.18);
+      const x0 = x - len / 2 + (hash(seed + i * 13 + s * 7) - 0.5) * 150 * scale;
+      const y0 = y + s * 11 * scale;
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(x0 + len * 0.5,
+        y0 - (12 + hash(seed + i * 17 + s) * 12) * scale, x0 + len, y0 + 4 * scale);
+    }
+    ctx.stroke();
+  }
+}
+
+// Brume d'horizon vivante : segments ondulés interrompus (jamais un
+// trait droit continu qui se lirait plateforme), phase lente.
+// 10 ops par bande (4 segments groupés en un chemin).
+function drawMistBands(ctx, count, t, centerX, baseY, span, scale, seed) {
+  if (count <= 0) return;
+  ctx.lineCap = 'round';
+  for (let b = 0; b < count; b++) {
+    const y = baseY + b * 34 * scale;
+    ctx.strokeStyle = `rgba(250,245,234,${0.10 - b * 0.02})`;
+    ctx.lineWidth = (7 - b * 1.6) * scale;
+    ctx.beginPath();
+    for (let s = 0; s < 4; s++) {
+      const segW = span / 4;
+      const x0 = centerX - span / 2 + s * segW
+        + Math.sin(t * 0.07 + b * 1.8 + s * 2.6) * 26 * scale;
+      const x1 = x0 + segW * (0.52 + hash(seed + b * 7 + s) * 0.2);
+      ctx.moveTo(x0, y + Math.sin(t * 0.13 + s * 1.7 + b) * 2.5 * scale);
+      ctx.quadraticCurveTo((x0 + x1) / 2,
+        y - 5 * scale + Math.sin(t * 0.1 + s) * 2 * scale, x1, y);
+    }
+    ctx.stroke();
+  }
+}
+
+// Reflets d'eau sous l'horizon : courts traits d'encre diluée
+// interrompus, dérive latérale bouclée. Un seul chemin groupé :
+// 2 ops par trait + 2.
+function drawWaterLines(ctx, count, t, centerX, baseY, span, scale, seed) {
+  if (count <= 0) return;
+  ctx.strokeStyle = 'rgba(18,61,120,0.09)';
+  ctx.lineWidth = Math.max(1, 2 * scale);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let i = 0; i < count; i++) {
+    const row = hash(seed + i * 3 + 1);
+    const y = baseY + row * 190 * scale;
+    const len = (20 + hash(seed + i * 3 + 2) * 34) * scale;
+    const x = wrapRange(centerX - span / 2
+      + hash(seed + i * 3) * span + t * (4 + row * 5), centerX - span / 2, span);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y);
+  }
+  ctx.stroke();
 }
 
 // Élément dominant = qui mène le match (vies, puis % subi, puis jauge
@@ -1655,6 +1823,14 @@ export function drawArena(ctx, time = 0, opts = {}) {
   // camY + (0,62-0,5)*720/scale. À camY=-90, scale 0,92 : ~+4, la
   // ligne d'eau du lavis tombe juste sous la plateforme principale.
   const horizonY = camY + (ARENA_VISUAL.horizonFrac - 0.5) * 720 / camScale;
+  // Décor vivant (DECOR_VFX) : temps figé en mouvement réduit, nombre
+  // d'éléments proportionnel à la qualité, échelle compensée au dézoom
+  // pour rester visible sans grossir au zoom proche. Tout est dessiné
+  // avant les plateformes, donc derrière le gameplay.
+  const tDecor = decorTime(time, opts.reducedMotion);
+  const decorScale = clamp(0.92 / camScale, 1, 2.2);
+  const decorSpan = Math.max(2050, 1650 / camScale);
+  const par = ARENA_VISUAL.parallax;
   ctx.save();
 
   // Papier plein cadre (couvre les limites ±1180/-1850/780) : c'est
@@ -1688,6 +1864,16 @@ export function drawArena(ctx, time = 0, opts = {}) {
     drawRidge(ctx, bgX * 1.02, horizonY - 6, 3000, 120, 97, 'rgba(138,127,106,0.10)');
   }
 
+  // Ciel vivant (parallaxes 0,1 / 0,14) : bandes de nuage en lavis et
+  // oiseaux d'encre lointains, au-dessus de la plateforme haute
+  // (base à horizon-330), derrière les crêtes intermédiaires.
+  drawCloudBands(ctx, decorCountForQuality(DECOR_VFX.arena.clouds, quality),
+    tDecor, camX * (1 - par.clouds), horizonY - 430 * decorScale,
+    decorSpan, decorScale, 1201);
+  drawInkBirds(ctx, decorCountForQuality(DECOR_VFX.arena.birds, quality),
+    tDecor, camX * (1 - par.birds), horizonY - 330 * decorScale,
+    decorSpan, decorScale, 1307);
+
   // Plan intermédiaire (parallaxe 0,25) : silhouette code de crêtes
   // seedées très pâles devant le lavis, derrière le jeu. Deux crêtes
   // décalées, alpha <= 0,16 : profondeur sans concurrence.
@@ -1706,6 +1892,22 @@ export function drawArena(ctx, time = 0, opts = {}) {
   ctx.strokeStyle = rgba(VERM, 0.5);
   ctx.lineWidth = 3;
   line(ctx, -34, horizonY + 58, 34, horizonY + 58);
+
+  // Eau et air vivants (parallaxe 0,32) : brume ondulée interrompue,
+  // reflets courts sous l'horizon, poussière de papier en dérive.
+  // Teinte poussière = lumière dominante diluée (information déjà
+  // portée par le filet des plateformes, ici alpha 0,13 seulement).
+  const nearX = camX * (1 - par.motes);
+  drawMistBands(ctx, decorCountForQuality(DECOR_VFX.arena.mist, quality),
+    tDecor, nearX, horizonY + 76 * decorScale, decorSpan, decorScale, 1409);
+  drawWaterLines(ctx, decorCountForQuality(DECOR_VFX.arena.water, quality),
+    tDecor, camX * (1 - par.water), horizonY + 104 * decorScale,
+    decorSpan, decorScale, 1511);
+  drawPaperMotes(ctx, ambientCountForQuality(quality), tDecor,
+    nearX - decorSpan / 2, nearX + decorSpan / 2,
+    camY * (1 - par.motes) - 460 * decorScale,
+    camY * (1 - par.motes) + 360 * decorScale,
+    1607, light && light.element ? light.color : null);
 
   // Grain de la feuille, discret, fixe (pas de parallaxe : c'est le
   // papier, pas le décor). Réduit pour financer les plans de fond
@@ -1760,7 +1962,7 @@ function drawThinPlatform(ctx, p, light) {
   const { x, y, w } = p;
   const seed = Math.round(x * 3 + y);
   ctx.save();
-  ctx.fillStyle = INK;
+  ctx.fillStyle = PLATFORM;
   ctx.beginPath();
   ctx.moveTo(x, y + 3);
   ctx.lineTo(x + w, y + 3);
@@ -1777,12 +1979,13 @@ function drawThinPlatform(ctx, p, light) {
   ctx.moveTo(x + 18, y + 8);
   ctx.quadraticCurveTo(x + w / 2, y + 15, x + w - 18, y + 8);
   ctx.stroke();
-  // Dessus crème : bord supérieur = surface moteur exacte.
-  ctx.fillStyle = CREAM;
-  ctx.fillRect(x, y, w, 3);
+  // Liseré clair épais : bord supérieur = surface moteur exacte,
+  // pieds noirs lisibles sur l'anthracite même au dézoom.
+  ctx.fillStyle = PLATFORM_RIM;
+  ctx.fillRect(x, y, w, 4.5);
   if (light && light.element) {
     ctx.fillStyle = rgba(light.color, clamp(light.intensity * 2.2, 0, 0.4));
-    ctx.fillRect(x, y + 3, w, 2);
+    ctx.fillRect(x, y + 4.5, w, 2);
   }
   ctx.restore();
 }
@@ -1795,7 +1998,7 @@ function drawMainPlatform(ctx, light) {
   ctx.save();
   const { left, right, top } = MAIN;
   const keelY = top + 66;
-  ctx.fillStyle = INK;
+  ctx.fillStyle = PLATFORM;
   ctx.beginPath();
   ctx.moveTo(left, top + 3.5);
   ctx.lineTo(right, top + 3.5);
@@ -1819,15 +2022,16 @@ function drawMainPlatform(ctx, light) {
     ctx.quadraticCurveTo(0, top + off + 22, right - 76, top + off);
     ctx.stroke();
   }
-  // Dessus crème plat : bord supérieur = surface moteur exacte.
-  ctx.fillStyle = CREAM;
-  ctx.fillRect(left, top, right - left, 3.5);
+  // Liseré clair plat : bord supérieur = surface moteur exacte,
+  // semelles noires détachées de la masse anthracite.
+  ctx.fillStyle = PLATFORM_RIM;
+  ctx.fillRect(left, top, right - left, 5.5);
   if (light && light.element) {
     ctx.fillStyle = rgba(light.color, clamp(light.intensity * 2.2, 0, 0.4));
-    ctx.fillRect(left, top + 3.5, right - left, 2.2);
+    ctx.fillRect(left, top + 5.5, right - left, 2.2);
   }
   // Marques d'encre aux extrémités : le bord se lit sans halo.
-  ctx.fillStyle = INK;
+  ctx.fillStyle = PLATFORM;
   for (const cx of [left + 3, right - 3]) {
     ctx.beginPath();
     ctx.moveTo(cx, top - 8);
@@ -2547,6 +2751,142 @@ const CROUCH_POSES = {
   },
 };
 const CROUCH_DEFAULT = CROUCH_POSES.glace;
+
+// Poses de repos pleines par élément (étape 1/4, ordre Wez 2026-12-27 :
+// « bras bâtons bien mieux, resting position par élément plus
+// naturelle »). Avant : une seule garde générique + offsets de
+// signature — les six repos se lisaient comme le même personnage
+// penché différemment, bras repliés collés au torse. Après : chaque
+// identité a sa posture anatomique complète (appuis, bassin, torse,
+// tête, deux bras bâtons deux segments avant noir / arrière gris,
+// aucun contour blanc — drawArm inchangé), segments 10-19 px, coudes
+// pliés 60-140°, mains hors du torse, chevilles -3,5 semelle à plat
+// sauf appuis sur pointe assumés (air, talon arrière feu/foudre).
+// Micro-mouvement propre (micro) : respiration/rebond/transfert de
+// poids bornés ~2,5 px max sur les mains, pieds plantés, aucun goofy.
+// La pose sert aussi de base à la transition accroupi (continuité
+// repos -> crouch sans pop) ; les blends d'état existants portent
+// repos -> course (0,12 s) et repos -> attaque (0,03 s startup).
+const REST_POSES = {
+  // Feu, boxeur rushdown : garde haute (poings hauteur menton, coudes
+  // bas), torse penché, appui avant planté, talon arrière levé prêt à
+  // bondir, rebond léger sur les appuis.
+  feu: {
+    hip: [1, -45], chest: [6, -70], head: [10, -83], lean: 0.07, squashX: 1.0,
+    armF: [[8, -68], [18, -54], [24, -67]],
+    armB: [[4, -69], [-4, -53], [9, -62]],
+    legF: [[2, -45], [13, -25], [13, -3.5]],
+    legB: [[0, -45], [-6, -27], [-14, -5]],
+    toeF: [19, 0], heelF: [9.5, 0], toeB: [-8, 0], heelB: [-16, -6],
+    micro: { bounce: 1.7, bounceRate: 5.4, sway: 0.5, swayRate: 2.7, guard: 1.5, guardRate: 5.4, lag: 0.2 },
+  },
+  // Eau, lutteur fluide : appuis écartés souples, bras courbes ouverts
+  // (avant tendu bas devant, arrière relevé en retard), transfert de
+  // poids lent, bras déphasés derrière le torse.
+  eau: {
+    hip: [-1, -45], chest: [2, -70], head: [5, -84], lean: 0.02, squashX: 1.01,
+    armF: [[4, -68], [16, -56], [27, -62]],
+    armB: [[1, -68], [-13, -55], [-20, -64]],
+    legF: [[0, -45], [13, -24], [15, -3.5]],
+    legB: [[-2, -45], [-9, -25], [-14, -3.5]],
+    toeF: [20, 0], heelF: [10.5, 0], toeB: [-7, 0], heelB: [-16.5, 0],
+    micro: { bounce: 0, bounceRate: 0, sway: 2.0, swayRate: 1.5, guard: 1.6, guardRate: 1.9, lag: 0.9 },
+  },
+  // Terre, colosse ancré bas : bassin bas, base très large, garde
+  // basse lourde mains écartées, respiration lente à peine visible.
+  terre: {
+    hip: [0, -42], chest: [3, -66], head: [6, -80], lean: 0.03, squashX: 1.06,
+    armF: [[5, -64], [17, -49], [27, -55]],
+    armB: [[1, -64], [-12, -50], [-21, -57]],
+    legF: [[2, -42], [17, -22], [20, -3.5]],
+    legB: [[-2, -42], [-14, -22], [-20, -3.5]],
+    toeF: [26, 0], heelF: [16.5, 0], toeB: [-14, 0], heelB: [-23.5, 0],
+    micro: { bounce: 0, bounceRate: 0, sway: 0.4, swayRate: 0.8, guard: 0.5, guardRate: 1.2, lag: 0.3 },
+  },
+  // Air, acrobate léger : bassin haut, appuis sur pointes talons
+  // levés, bras ouverts en ailes équilibrées, flottement lent.
+  air: {
+    hip: [0, -49], chest: [3, -73], head: [6, -87], lean: 0.04, squashX: 0.95,
+    armF: [[5, -71], [17, -70], [28, -73]],
+    armB: [[2, -71], [-13, -63], [-24, -70]],
+    legF: [[1, -49], [9, -27], [10, -6]],
+    legB: [[-1, -49], [-7, -28], [-10, -6]],
+    toeF: [17, 0], heelF: [8, -7], toeB: [-3, 0], heelB: [-12, -7],
+    micro: { bounce: 1.2, bounceRate: 1.7, sway: 1.1, swayRate: 1.3, guard: 1.3, guardRate: 2.1, lag: 0.5 },
+  },
+  // Foudre, duelliste de profil : torse tourné, bras avant en lame
+  // horizontale précise main hauteur d'épaule, bras arrière en
+  // contrepoids bas, jambe arrière longue talon levé, tension rapide
+  // à faible amplitude.
+  foudre: {
+    hip: [2, -46], chest: [8, -70], head: [12, -84], lean: 0.09, squashX: 0.99,
+    armF: [[10, -68], [21, -67], [32, -68]],
+    armB: [[6, -69], [-6, -57], [-15, -65]],
+    legF: [[3, -46], [14, -25], [16, -3.5]],
+    legB: [[1, -46], [-9, -26], [-19, -4.5]],
+    toeF: [22, 0], heelF: [12.5, 0], toeB: [-13, 0], heelB: [-21, -5],
+    micro: { bounce: 0.5, bounceRate: 6.5, sway: 0.3, swayRate: 3.0, guard: 0.6, guardRate: 6.5, lag: 0 },
+  },
+  // Glace, trappeur rigide : posture droite symétrique, avant-bras
+  // verticaux angles droits des deux côtés, appuis symétriques,
+  // quasi-immobilité (micro-mouvement minimal).
+  glace: {
+    hip: [0, -47], chest: [2, -72], head: [4, -86], lean: -0.01, squashX: 0.99,
+    armF: [[4, -70], [16, -57], [16, -73]],
+    armB: [[1, -70], [-12, -57], [-12, -72]],
+    legF: [[1, -47], [10, -25], [11, -3.5]],
+    legB: [[-1, -47], [-9, -25], [-11, -3.5]],
+    toeF: [17, 0], heelF: [7.5, 0], toeB: [-5, 0], heelB: [-14.5, 0],
+    micro: { bounce: 0, bounceRate: 0, sway: 0.15, swayRate: 0.9, guard: 0.25, guardRate: 1.1, lag: 0 },
+  },
+};
+const REST_DEFAULT = REST_POSES.glace;
+
+// Pose de repos instanciée à l'instant time : copie profonde de la
+// table + micro-mouvement (rebond vertical pieds plantés, transfert
+// de poids latéral, garde des mains déphasée par lag). Pur.
+function restPoseOf(element, time = 0, seed = 0) {
+  const r = REST_POSES[element] || REST_DEFAULT;
+  const m = r.micro;
+  const cp = (p) => [p[0], p[1]];
+  const cpLimb = (l) => l.map(cp);
+  const pose = {
+    hip: cp(r.hip), chest: cp(r.chest), head: cp(r.head),
+    armF: cpLimb(r.armF), armB: cpLimb(r.armB),
+    legF: cpLimb(r.legF), legB: cpLimb(r.legB),
+    toeF: cp(r.toeF), heelF: cp(r.heelF), toeB: cp(r.toeB), heelB: cp(r.heelB),
+    lean: r.lean, squashX: r.squashX, squashY: 1, bob: 0, roll: 0,
+  };
+  // Rebond/flottement : soulève bassin, torse, tête, épaules ; les
+  // mains suivent à moitié, les pieds ne bougent pas (genoux vivants).
+  const bounce = m.bounceRate > 0
+    ? (0.5 - 0.5 * Math.cos(time * m.bounceRate + seed)) * m.bounce : 0;
+  pose.hip[1] -= bounce * 0.8;
+  pose.chest[1] -= bounce;
+  pose.head[1] -= bounce;
+  pose.armF[0][1] -= bounce; pose.armB[0][1] -= bounce;
+  pose.armF[1][1] -= bounce * 0.7; pose.armB[1][1] -= bounce * 0.7;
+  pose.armF[2][1] -= bounce * 0.5; pose.armB[2][1] -= bounce * 0.5;
+  pose.legF[0][1] -= bounce * 0.8; pose.legB[0][1] -= bounce * 0.8;
+  // Transfert de poids : le haut du corps dérive lentement, les bras
+  // suivent avec le retard d'identité (eau surtout).
+  const sway = Math.sin(time * m.swayRate + seed) * m.sway;
+  const swayArm = Math.sin(time * m.swayRate + seed - m.lag) * m.sway;
+  pose.hip[0] += sway * 0.4;
+  pose.chest[0] += sway * 0.7;
+  pose.head[0] += sway * 0.8;
+  pose.legF[0][0] += sway * 0.4; pose.legB[0][0] += sway * 0.4;
+  for (const key of ['armF', 'armB']) {
+    pose[key][0][0] += sway * 0.7;
+    pose[key][1][0] += swayArm * 0.85;
+    pose[key][2][0] += swayArm;
+  }
+  // Garde vivante : mains en opposition douce, coudes à moitié.
+  const guard = Math.sin(time * m.guardRate + seed * 2 - m.lag) * m.guard;
+  pose.armF[2][1] += guard; pose.armF[1][1] += guard * 0.5;
+  pose.armB[2][1] -= guard; pose.armB[1][1] -= guard * 0.5;
+  return pose;
+}
 
 // Pose en coordonnées locales : x vers l'avant du personnage, pieds en (0,0),
 // y vers le bas (donc valeurs négatives vers le haut). ~92 px de haut.
@@ -5050,19 +5390,10 @@ function computePose(f, time) {
       // tête synchrone de la hurtbox, interpolée linéairement.
       const k = rawAmt + (smoother01(rawAmt) - rawAmt) * 0.35;
       const tgt = CROUCH_POSES[f.element] || CROUCH_DEFAULT;
-      const breathe = Math.sin(time * 2.3 + seed);
-      const shift = Math.sin(time * 0.9 + seed) * 2.6;
-      const guard = Math.sin(time * 3.1 + seed * 2) * 2.2;
-      const base = {
-        hip: [shift * 0.5, -47.5],
-        chest: [3 + shift * 0.7, -72 + breathe * 0.9],
-        head: [5 + shift * 0.8 + Math.sin(time * 1.4 + seed) * 1.6, -85 + breathe * 0.9],
-        armF: [[4 + shift * 0.7, -70], [13, -57 + guard * 0.5], [19 + guard * 0.4, -64 + guard]],
-        armB: [[2 + shift * 0.7, -70], [-9, -56 - guard * 0.5], [-4 - guard * 0.4, -67 - guard]],
-        legF: [[1 + shift * 0.4, -47.5], [10, -26], [11, -3.5]],
-        legB: [[-1 + shift * 0.4, -47.5], [-9, -26], [-11, -3.5]],
-        toeF: [17, 0], heelF: [7.5, 0], toeB: [-5, 0], heelB: [-14.5, 0],
-      };
+      // Base = pose de repos de l'élément, micro-mouvement compris :
+      // à k=0 la pose accroupie égale exactement le repos (transition
+      // sans pop), l'identité se replie vers la pose accroupie propre.
+      const base = restPoseOf(f.element, time, seed);
       // Semelle cible par défaut : à plat sous la cheville, pointe avant.
       const soleOf = (ankle) => ({
         toe: [ankle[0] + 6, Math.min(0, ankle[1] + 3.5)],
@@ -5077,10 +5408,10 @@ function computePose(f, time) {
       };
       const mixPtC = (a, b) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
       const mixLimbC = (a, b) => a.map((p, i) => mixPtC(p, b[i]));
-      pose.bob = lerp(breathe * 1.7, 0, k);
-      pose.squashY = lerp(1 + breathe * 0.018, 1, k);
-      pose.squashX = lerp(1 - breathe * 0.012, tgt.squashX, k);
-      pose.lean = lerp(shift * 0.008, tgt.lean, k);
+      pose.bob = lerp(base.bob, 0, k);
+      pose.squashY = lerp(base.squashY, 1, k);
+      pose.squashX = lerp(base.squashX, tgt.squashX, k);
+      pose.lean = lerp(base.lean, tgt.lean, k);
       pose.hip = mixPtC(base.hip, target.hip);
       pose.chest = mixPtC(base.chest, target.chest);
       pose.head = mixPtC(base.head, target.head);
@@ -5111,33 +5442,27 @@ function computePose(f, time) {
     }
     case 'idle':
     default: {
-      // Respiration, transfert de poids lent, micro-mouvements de garde.
-      const breathe = Math.sin(time * 2.3 + seed);
-      const shift = Math.sin(time * 0.9 + seed) * 2.6;
-      const guard = Math.sin(time * 3.1 + seed * 2) * 2.2;
-      const headTilt = Math.sin(time * 1.4 + seed) * 1.6;
-      pose.bob = breathe * 1.7;
-      pose.squashY = 1 + breathe * 0.018;
-      pose.squashX = 1 - breathe * 0.012;
-      pose.lean = shift * 0.008;
-      // Bassin relevé, chevilles au-dessus de la semelle : genoux
-      // souplement pliés des deux côtés, jamais verrouillés ni en
-      // squat asymétrique (avant : 28° / 62°).
-      pose.hip = [shift * 0.5, -47.5];
-      pose.chest = [3 + shift * 0.7, -72 + breathe * 0.9];
-      pose.head = [5 + shift * 0.8 + headTilt, -85 + breathe * 0.9];
-      // Garde noir plein : pieds écartés ~0,8 D, genoux fléchis,
-      // poings à hauteurs différentes, bras arrière visible, espaces
-      // négatifs conservés malgré l'épaisseur pleine.
-      pose.armF = [[4 + shift * 0.7, -70], [13, -57 + guard * 0.5], [19 + guard * 0.4, -64 + guard]];
-      pose.armB = [[2 + shift * 0.7, -70], [-9, -56 - guard * 0.5], [-4 - guard * 0.4, -67 - guard]];
-      pose.legF = [[1 + shift * 0.4, -47.5], [10, -26], [11, -3.5]];
-      pose.legB = [[-1 + shift * 0.4, -47.5], [-9, -26], [-11, -3.5]];
+      // Pose de repos pleine par élément (REST_POSES) + micro-mouvement
+      // d'identité. La signature d'état ci-dessous est amortie (0,3) :
+      // elle renforce sans déformer la posture dessinée.
+      const rest = restPoseOf(f.element, time, seed);
+      pose.bob = rest.bob; pose.roll = rest.roll;
+      pose.squashX = rest.squashX; pose.squashY = rest.squashY;
+      pose.lean = rest.lean;
+      pose.hip = rest.hip; pose.chest = rest.chest; pose.head = rest.head;
+      pose.armF = rest.armF; pose.armB = rest.armB;
+      pose.legF = rest.legF; pose.legB = rest.legB;
+      pose.toeF = rest.toeF; pose.heelF = rest.heelF;
+      pose.toeB = rest.toeB; pose.heelB = rest.heelB;
       applyLanding();
       break;
     }
   }
-  applyElementPosture(pose, f, time, pose.crouchK);
+  // Posture élémentaire : déjà incarnée dans la pose de repos, donc
+  // nulle en idle, progressive pendant l'accroupissement (continuité
+  // à k=0), pleine dans les autres états comme avant.
+  applyElementPosture(pose, f, time, pose.crouchK,
+    state === 'idle' ? 0 : state === 'crouch' ? pose.crouchK : 1);
   // Vague 3 : multiplication par le MotionProfile de l'élément. Coups :
   // keyframe tracks + lags ; états : signature propre. Course/saut/chute
   // sont traités dans refinePoseV3 (la démarche y écrase la pose brute).
@@ -5145,7 +5470,8 @@ function computePose(f, time) {
       state === 'grab' || state === 'throw') {
     applyAttackProfile(pose, f, anim, state);
   } else if (state === 'idle' || state === 'shield') {
-    applyStateSignature(pose, f, time, state, state === 'shield' ? 1.15 : 1);
+    // Repos : signature amortie, la pose pleine porte l'identité.
+    applyStateSignature(pose, f, time, state, state === 'shield' ? 1.15 : 0.3);
   } else if (state === 'hurt') {
     const speedK = clamp(Math.hypot(vx, vy) / 700, 0.35, 1.35);
     applyStateSignature(pose, f, time, state, speedK);
@@ -5153,10 +5479,11 @@ function computePose(f, time) {
     applyStateSignature(pose, f, time, state, 0.9);
   } else if (state === 'crouch') {
     // Accroupi : signature amortie, tête alignée sur la hurtbox 54 px.
+    // Échelle continue depuis le repos (0,3 à k=0, comme l'idle).
     const sigPose = { ...pose, hip: [...pose.hip], chest: [...pose.chest], head: [...pose.head] };
-    applyStateSignature(pose, f, time, state, 0.32 * pose.crouchK);
-    pose.head[1] = sigPose.head[1];
-    pose.chest[1] = sigPose.chest[1];
+    applyStateSignature(pose, f, time, state, lerp(0.3, 0.32, pose.crouchK));
+    pose.head[1] = lerp(pose.head[1], sigPose.head[1], pose.crouchK);
+    pose.chest[1] = lerp(pose.chest[1], sigPose.chest[1], pose.crouchK);
   } else if (state === 'dead') {
     applyStateSignature(pose, f, time, state, 0.5);
   }
@@ -5577,6 +5904,9 @@ function spinePoints(pose, localVx) {
 // Rythme respiratoire par élément (rad/s) : la phase vit dans le cache et
 // s'intègre avec dt, jamais remise à zéro au changement d'état.
 const BREATH_RATE = { feu: 2.9, eau: 2.0, terre: 1.6, air: 2.4, foudre: 3.3, glace: 1.8 };
+// Amplitude respiratoire par identité : glace quasi figée, terre
+// lourde et lente, eau/air souples. Bornée : jamais goofy.
+const BREATH_AMP = { feu: 0.8, eau: 1.0, terre: 0.45, air: 0.9, foudre: 0.55, glace: 0.25 };
 
 // Écart bras/torse minimal (garde et course) : la main cible, puis
 // le coude après IK, sont repoussés hors de l'axe du torse jusqu'à
@@ -5933,8 +6263,9 @@ function refinePoseV3(pose, f, cache, dt) {
   cache.breathPhase += dt * (BREATH_RATE[f.element] || 2.2);
   const calm = state === 'hurt' || state === 'dead' || state === 'dodge' || state === 'ult';
   if (!calm) {
-    const ampBr = (state === 'attack' || state === 'special' || state === 'run') ? 0.35
-      : state === 'crouch' ? 0.4 : 1; // accroupi : tête alignée hurtbox, mains au sol
+    const ampBr = ((state === 'attack' || state === 'special' || state === 'run') ? 0.35
+      : state === 'crouch' ? 0.4 : 1) // accroupi : tête alignée hurtbox, mains au sol
+      * (BREATH_AMP[f.element] ?? 1);
     const br = Math.sin(cache.breathPhase + seedPhase(f));
     const sway = Math.sin(cache.breathPhase * 0.47 + seedPhase(f)) * 0.8 * ampBr;
     pose.chest[1] += br * 0.9 * ampBr;
@@ -6114,7 +6445,7 @@ function springHead(pose, cache, dt, stiff = false) {
 // Crochets de test numérique (IK, démarche, colonne) : purs, sans effet de bord.
 export const __animTest = {
   solveIK, gaitFoot, gaitParams, gaitPelvis, spinePoints, blendDurationFor, strikeCurve, parseAnim, computePose,
-  BLAST, CROUCH_POSES, MOTION_PROFILES, motionProfileOf, archetypeOf,
+  BLAST, CROUCH_POSES, REST_POSES, restPoseOf, MOTION_PROFILES, motionProfileOf, archetypeOf,
   gaitStateOf: (f) => {
     const c = renderCache.get(f);
     return c ? {
@@ -6323,28 +6654,29 @@ function applyFootAnchor(pose, f, cache, x, y, facing, state) {
 // Accroupi (crouchK > 0), les offsets verticaux sont amortis : la tête
 // doit rester alignée sur le sommet de hurtbox 54 px et les appuis au
 // sol, l'identité passe alors par la pose accroupie elle-même.
-function applyElementPosture(pose, f, time, crouchK = 0) {
-  const vK = 1 - clamp(crouchK, 0, 1) * 0.85;
+function applyElementPosture(pose, f, time, crouchK = 0, scale = 1) {
+  if (scale <= 0) return pose;
+  const vK = (1 - clamp(crouchK, 0, 1) * 0.85) * scale;
   switch (f.element) {
     case 'feu': // penché en avant, agressif, garde haute vive
-      pose.lean += 0.05; pose.chest[0] += 3; pose.head[0] += 2;
+      pose.lean += 0.05 * scale; pose.chest[0] += 3 * scale; pose.head[0] += 2 * scale;
       break;
     case 'eau': // souple, ondulation lente
       pose.bob += Math.sin(time * 2.6 + seedPhase(f)) * 1.1 * vK;
-      pose.lean -= 0.012;
+      pose.lean -= 0.012 * scale;
       break;
     case 'terre': // massif, bas sur les appuis, garde basse ancrée
-      pose.squashX *= 1.07; pose.hip[1] += 3 * vK; pose.chest[1] += 2 * vK;
-      pose.lean -= 0.02;
+      pose.squashX *= 1 + 0.07 * scale; pose.hip[1] += 3 * vK; pose.chest[1] += 2 * vK;
+      pose.lean -= 0.02 * scale;
       break;
     case 'air': // léger, presque en lévitation, garde ouverte
-      pose.squashX *= 0.93; pose.bob -= 2.2 * vK; pose.lean += 0.025;
+      pose.squashX *= 1 - 0.07 * scale; pose.bob -= 2.2 * vK; pose.lean += 0.025 * scale;
       break;
     case 'foudre': // tendu, prêt à partir
-      pose.lean += 0.022; pose.head[0] += 1.5;
+      pose.lean += 0.022 * scale; pose.head[0] += 1.5 * scale;
       break;
     case 'glace': // droit, haut, impassible, garde symétrique
-      pose.lean -= 0.03; pose.head[1] -= 2 * vK; pose.chest[1] -= 1.5 * vK;
+      pose.lean -= 0.03 * scale; pose.head[1] -= 2 * vK; pose.chest[1] -= 1.5 * vK;
       break;
     default:
       break;
@@ -6385,15 +6717,21 @@ function drawElementBack(ctx, element, chest, facing, cols, t) {
         wx - facing * len, wy + i * 7 + flap);
       ctx.quadraticCurveTo(wx - facing * 8, wy + 5.5 + i * 4.5, wx, wy + 5 + i * 4.5);
       ctx.closePath();
-      // Couloir papier sous le remplissage : seul le bord extérieur
-      // (~0,15 D) sépare l'aile du dos, le lobe reste plein turquoise.
-      ctx.strokeStyle = PAPER_HI;
-      ctx.lineWidth = 8.4;
-      ctx.stroke();
-      ctx.fillStyle = cols.color;
+      // Aile teintée translucide (correction Gemini) : opacité
+      // réduite et trait teinté, plus de halo blanc épais ni de
+      // masse pleine qui rivalise avec le bras gris et le torse.
+      ctx.fillStyle = rgba(cols.color, 0.52);
       ctx.fill();
-      ctx.strokeStyle = rgba(INK, 0.75);
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = rgba(mix(cols.color, INK, 0.3), 0.78);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      // Nervure interne teintée, même opacité contenue.
+      ctx.strokeStyle = rgba(cols.color2, 0.55);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(wx - facing * 3, wy + 2 + i * 4.5);
+      ctx.quadraticCurveTo(wx - facing * (len * 0.55), wy - 3 + i * 6 + flap,
+        wx - facing * (len - 3), wy + i * 7 + flap);
       ctx.stroke();
     }
   } else if (element === 'eau') {
@@ -6411,16 +6749,16 @@ function drawElementBack(ctx, element, chest, facing, cols, t) {
     ctx.stroke();
   } else if (element === 'terre') {
     ctx.beginPath();
-    ctx.moveTo(bx + facing * 4, by - 14);
-    ctx.lineTo(bx - facing * 12, by - 20);
-    ctx.lineTo(bx - facing * 17, by - 2);
-    ctx.lineTo(bx - facing * 10, by + 16);
-    ctx.lineTo(bx + facing * 5, by + 12);
+    ctx.moveTo(bx + facing * 5, by - 17);
+    ctx.lineTo(bx - facing * 14, by - 24);
+    ctx.lineTo(bx - facing * 20, by - 2);
+    ctx.lineTo(bx - facing * 12, by + 19);
+    ctx.lineTo(bx + facing * 6, by + 14);
     ctx.closePath();
     outlined(INK);
     ctx.strokeStyle = cols.color;
     ctx.lineWidth = 2;
-    line(ctx, bx - facing * 10, by - 12, bx - facing * 4, by + 8);
+    line(ctx, bx - facing * 12, by - 14, bx - facing * 5, by + 10);
   }
   ctx.restore();
 }
@@ -6479,7 +6817,7 @@ function drawElementCrest(ctx, element, head, facing, cols, t) {
         [[hx - facing * 2, hy + 1],
          [hx - facing * (9 + i * 4), hy - 9 - i * 3 + sway],
          [hx - facing * (18 + i * 6), hy - 5 - i * 6 + sway]],
-        [5.5, 4.4, 1.6], i ? cols.color : cols.color2, rgba(INK, 0.7));
+        [5.5, 4.4, 1.6], rgba(i ? cols.color : cols.color2, 0.72), rgba(mix(cols.color, INK, 0.3), 0.65));
     }
   } else if (element === 'eau') {
     const bobY = Math.sin(t * 4.4) * 1.8;
@@ -6518,11 +6856,11 @@ function drawElementShoulders(ctx, element, chest, facing, cols) {
     const cx = chest[0] + facing * s * 6;
     const cy = chest[1] - 2;
     ctx.beginPath();
-    ctx.moveTo(cx - 8, cy + 4);
-    ctx.lineTo(cx - 5, cy - 5);
-    ctx.lineTo(cx + 3, cy - 7.5);
-    ctx.lineTo(cx + 8.5, cy - 1);
-    ctx.lineTo(cx + 6, cy + 5);
+    ctx.moveTo(cx - 9.6, cy + 4.8);
+    ctx.lineTo(cx - 6, cy - 6);
+    ctx.lineTo(cx + 3.6, cy - 9);
+    ctx.lineTo(cx + 10.2, cy - 1.2);
+    ctx.lineTo(cx + 7.2, cy + 6);
     ctx.closePath();
     ctx.fillStyle = INK;
     ctx.fill();
@@ -6604,14 +6942,14 @@ function drawSlowTrail(ctx, f, hip, head, facing, t) {
   ctx.save();
   for (let i = 3; i >= 1; i--) {
     const off = -dir * i * 13;
-    ctx.strokeStyle = `rgba(39,65,86,${0.34 - i * 0.07})`;
+    ctx.strokeStyle = `rgba(18,61,120,${0.34 - i * 0.07})`;
     ctx.lineWidth = 6.5 - i * 1.1;
     line(ctx, hip[0] + off, hip[1], head[0] + off, head[1]);
     ctx.beginPath();
     ctx.arc(head[0] + off, head[1], 11 - i * 1.4, 0, TAU);
     ctx.stroke();
   }
-  ctx.fillStyle = 'rgba(39,65,86,0.85)';
+  ctx.fillStyle = 'rgba(18,61,120,0.85)';
   for (let i = 0; i < 7; i++) {
     const phase = (t * 0.9 + hash(i * 211)) % 1;
     const dx = hip[0] + (hash(i * 223) - 0.5) * 46 - dir * phase * 16;
@@ -6662,9 +7000,9 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
       [x - 24, y + 2], [x - 29, y - 44], [x - 19, y - 92], [x - 6, y - 112],
       [x + 10, y - 108], [x + 24, y - 84], [x + 29, y - 38], [x + 22, y + 2],
     ];
-    const grad = rgba('#3d7ea6', 0.29); // aplat deux tons
+    const grad = rgba('#57bfe6', 0.29); // aplat deux tons
     ctx.fillStyle = grad;
-    ctx.strokeStyle = 'rgba(39,65,86,0.75)';
+    ctx.strokeStyle = 'rgba(18,61,120,0.75)';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
@@ -6694,7 +7032,7 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
     ctx.lineWidth = 1.6;
     for (const dx of [-20, -7, 7, 20]) line(ctx, x + dx - 2, y - 104, x + dx - 2, y);
     // Éclats de givre au sommet.
-    ctx.fillStyle = rgba('#9cc8de', 0.95);
+    ctx.fillStyle = rgba('#b9ecff', 0.95);
     for (let i = 0; i < 5; i++) {
       const sx = x - 16 + i * 8;
       const sh = 7 + hash(i * 241) * 9;
@@ -6715,7 +7053,7 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
       const phase = (t * (0.9 + hash(i * 251) * 0.6) + hash(i * 257)) % 1;
       const dx = x + (hash(i * 263) - 0.5) * 40;
       const dy = y - 92 + phase * 92;
-      ctx.fillStyle = `rgba(39,65,86,${0.85 * (1 - phase)})`;
+      ctx.fillStyle = `rgba(18,61,120,${0.85 * (1 - phase)})`;
       ctx.beginPath();
       ctx.ellipse(dx, dy, 2.2, 3.6, 0, 0, TAU);
       ctx.fill();
@@ -6840,12 +7178,20 @@ function resetTails(cache, head, facing, element) {
   const segLens = tailSegLens(element);
   const ax = head[0] - facing * 12.5;
   const ay = head[1] - 4.5;
-  cache.tails = segLens.map((seg, ti) => [0, 1, 2, 3, 4].map((i) => ({
-    x: ax - facing * i * seg * 0.92,
-    y: ay + i * i * 1.5 + ti * 2,
-    px: ax - facing * i * seg * 0.92,
-    py: ay + i * i * 1.5 + ti * 2,
-  })));
+  cache.tailAge = 0;
+  // Pose initiale en arc régulier à segments exacts : l'ancien
+  // i*i créait une pliure visible dès t=0,3 s (correction Gemini).
+  cache.tails = segLens.map((seg, ti) => {
+    const pts = [{ x: ax, y: ay + ti * 1.5, px: ax, py: ay + ti * 1.5 }];
+    let x = ax, y = ay + ti * 1.5;
+    for (let i = 1; i <= 4; i++) {
+      const ang = 0.34 + ti * 0.10 + (i - 1) * 0.055;
+      x -= facing * Math.cos(ang) * seg;
+      y += Math.sin(ang) * seg;
+      pts.push({ x, y, px: x, py: y });
+    }
+    return pts;
+  });
 }
 function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
   const knot = [head[0] - facing * 12.5, head[1] - 4.5];
@@ -6862,6 +7208,7 @@ function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
   const tail = (motionProfileOf(f.element) || {}).bandana
     || { damp: 0.86, grav: 1, wind: 1 };
   if (dt > 0.0005) {
+    cache.tailAge = (cache.tailAge || 0) + dt;
     const h = clamp(dt, 0, 0.033);
     const axFighter = clamp((vx - cache.prevVx) / h, -4200, 4200);
     const ayFighter = clamp((vy - cache.prevVy) / h, -4200, 4200);
@@ -6900,6 +7247,16 @@ function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
             const diff = (d - segLens[ti]) / d;
             b.x -= dx * diff;
             b.y -= dy * diff;
+          }
+          // Rigidité de pliure : chaque point intérieur est ramené
+          // vers le milieu de ses voisins, fort pendant la première
+          // demi-seconde (pliure t=0,3 s), souple ensuite pour
+          // garder le flottement Verlet en mouvement.
+          const stiff = (cache.tailAge || 0) < 0.6 ? 0.42 : 0.18;
+          for (let i = 1; i < tailPts.length - 1; i++) {
+            const a = tailPts[i - 1], b = tailPts[i], c = tailPts[i + 1];
+            b.x += ((a.x + c.x) / 2 - b.x) * stiff;
+            b.y += ((a.y + c.y) / 2 - b.y) * stiff;
           }
         }
       });
@@ -7011,6 +7368,66 @@ function drawDiIndicator(ctx, f, center, cols, accent) {
     const cx = center[0] + ux * d;
     const cy = center[1] + uy * d;
     line(ctx, cx - px * 6, cy - py * 6, cx + px * 6, cy + py * 6);
+  }
+  ctx.restore();
+}
+
+// Ressources de phase aérienne (étape 2/4) : 4 pips sous les pieds,
+// formes distinctes lisibles sans la couleur — cercle = double saut,
+// losange = esquive aérienne, triangle = récupération (spécial haut),
+// chevron = mouvement aérien (flottaison/dash/décrochage). Plein =
+// disponible, creux gris = dépensé. En l'air seulement, jamais en
+// aperçu ni suspendu au bord (ressources rechargées là-bas).
+function drawAirResources(ctx, f, center, cols, accent) {
+  if (f.onGround || f.ledge || f.dead || f.preview) return;
+  const res = [
+    { left: num(f.jumpsLeft, 1), shape: 'circle' },
+    { left: num(f.airDodgeLeft, 1), shape: 'diamond' },
+    { left: num(f.recoveryLeft, 1), shape: 'triangle' },
+    { left: num(f.airMoveLeft, 1), shape: 'chevron' },
+  ];
+  const cy = center[1] + 64; // pieds (center = y-46) + 18
+  ctx.save();
+  ctx.lineJoin = 'round';
+  res.forEach((r, i) => {
+    const cx = center[0] + (i - 1.5) * 18;
+    const on = r.left > 0;
+    ctx.beginPath();
+    if (r.shape === 'circle') ctx.arc(cx, cy, 5.5, 0, TAU);
+    else if (r.shape === 'diamond') {
+      ctx.moveTo(cx, cy - 7); ctx.lineTo(cx + 5.5, cy);
+      ctx.lineTo(cx, cy + 7); ctx.lineTo(cx - 5.5, cy); ctx.closePath();
+    } else if (r.shape === 'triangle') {
+      ctx.moveTo(cx, cy - 7); ctx.lineTo(cx + 6.5, cy + 5.5);
+      ctx.lineTo(cx - 6.5, cy + 5.5); ctx.closePath();
+    } else {
+      ctx.moveTo(cx - 6.5, cy + 4); ctx.lineTo(cx, cy - 5);
+      ctx.lineTo(cx + 6.5, cy + 4); ctx.lineTo(cx + 6.5, cy + 7.5);
+      ctx.lineTo(cx, cy - 1.5); ctx.lineTo(cx - 6.5, cy + 7.5);
+      ctx.closePath();
+    }
+    if (on) {
+      ctx.fillStyle = rgba(cols.color, 0.95);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(19,18,16,0.9)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = 'rgba(120,128,140,0.75)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  });
+  // Chute rapide engagée : trois traînées verticales au-dessus du
+  // corps, l'engagement (et le lag majoré au sol) se lit de loin.
+  if (f.fastFalling && num(f.vy, 0) > 200) {
+    ctx.strokeStyle = rgba(accent, 0.75);
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    for (const dx of [-20, 0, 20]) {
+      line(ctx, center[0] + dx, center[1] - 86,
+        center[0] + dx, center[1] - 58);
+    }
   }
   ctx.restore();
 }
@@ -9371,7 +9788,7 @@ export function drawStickman(ctx, f, time = 0) {
   // gabarit) : plancher pour les gabarits fins (Air), plafond
   // gabarit pour Terre — avant 6,8-8,0 px (24-29 % D), arrière
   // 6,1-7,3 px. Aucun contour blanc (ordre Wez).
-  drawLimb(ctx, mapPts(pose.armB), armFarColor, Math.max(6.3 * T, 6.1),
+  drawLimb(ctx, mapPts(pose.armB), armFarColor, Math.min(7.8, Math.max(6.3 * T, 6.1)),
     { arm: true, edge });
   drawLimb(ctx, mapPts(pose.legF), nearColor, 11.4 * T,
     { speed: limbSpeeds.legF, taper: 0.68, edge, foot: footOf('toeF', 'heelF') });
@@ -9405,7 +9822,7 @@ export function drawStickman(ctx, f, time = 0) {
   ctx.arc(head[0] - facing * 12.5, head[1] - 4.5, 1.3, 0, TAU);
   ctx.fill();
 
-  drawLimb(ctx, mapPts(pose.armF), armNearColor, Math.max(6.9 * T, 6.8),
+  drawLimb(ctx, mapPts(pose.armF), armNearColor, Math.min(8.4, Math.max(6.9 * T, 6.8)),
     { arm: true, edge });
   // Spark d'impact au contact, devant le corps, orienté sens du coup.
   drawAttackSpark(ctx, pose, toWorld, facing, cols, atkTier, f, animNow, f.element, t);
@@ -9565,6 +9982,8 @@ export function drawStickman(ctx, f, time = 0) {
 
   // Direction d'éjection corrigée par la DI, au-dessus du corps et des effets.
   if (state !== 'dead' && !f.preview) drawDiIndicator(ctx, f, center, cols, accent);
+  // Pips de ressources aériennes + traînées de chute rapide.
+  if (state !== 'dead' && !f.preview) drawAirResources(ctx, f, center, cols, accent);
 
   // Marqueur joueur au-dessus de la tête : triangle J1, losange J2,
   // sans texte (forme et couleur encodent l'identité, le HUD et
@@ -9631,20 +10050,39 @@ export function drawElementPreview(ctx, element, time = 0, opts = {}) {
   if (!ctx) return;
   const w = Math.max(40, num(opts.w, 176));
   const h = Math.max(40, num(opts.h, 104));
-  const t = num(time, 0);
+  // Mouvement réduit : décor et garde figés (temps effectif 0, la
+  // phase par élément garde des poses distinctes d'une carte à l'autre).
+  const t = decorTime(time, opts.reducedMotion);
+  const quality = clamp(num(opts.quality, 1), 0.3, 1);
   const cols = ELEMENT_COLORS[element] || DEFAULT_COLORS;
-  const phase = Math.max(0, PREVIEW_ORDER.indexOf(element)) * 0.9;
+  const elIndex = Math.max(0, PREVIEW_ORDER.indexOf(element));
+  const phase = elIndex * 0.9;
   ctx.save();
   ctx.clearRect(0, 0, w, h);
   // Papier uni + plateforme affinée ligne crème, comme l'arène.
   const groundY = h - 13;
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, w, h);
+  // Fond vivant discret (DECOR_VFX.preview, derrière socle et
+  // silhouette) : crête lointaine en lavis, oiseaux d'encre,
+  // poussière teintée de l'élément en dérive lente.
+  ctx.fillStyle = 'rgba(120,105,82,0.10)';
+  ctx.beginPath();
+  ctx.moveTo(0, groundY + 2);
+  ctx.quadraticCurveTo(w * 0.22, groundY - h * 0.30, w * 0.48, groundY + 2);
+  ctx.quadraticCurveTo(w * 0.74, groundY - h * 0.20, w, groundY + 2);
+  ctx.closePath();
+  ctx.fill();
+  drawInkBirds(ctx, decorCountForQuality(DECOR_VFX.preview.birds, quality),
+    t + phase, w / 2, h * 0.16, w * 1.15, Math.max(0.45, w / 360), 2101 + elIndex * 37);
+  drawPaperMotes(ctx, decorCountForQuality(DECOR_VFX.preview.motes, quality),
+    t + phase, 4, w - 4, 4, groundY - 6, 2203 + elIndex * 41, cols.color);
   ctx.fillStyle = 'rgba(90,75,55,0.10)';
-  for (let i = 0; i < 14; i++) {
+  const nGrain = Math.round(14 * quality);
+  for (let i = 0; i < nGrain; i++) {
     ctx.fillRect(hash(i * 3 + 1) * w, hash(i * 3 + 2) * h, 1.3, 1.3);
   }
-  ctx.fillStyle = INK;
+  ctx.fillStyle = PLATFORM;
   ctx.beginPath();
   ctx.moveTo(w * 0.18, groundY + 2);
   ctx.lineTo(w * 0.82, groundY + 2);
@@ -9652,16 +10090,16 @@ export function drawElementPreview(ctx, element, time = 0, opts = {}) {
   ctx.lineTo(w * 0.28, groundY + 11);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = CREAM;
-  ctx.fillRect(w * 0.18, groundY, w * 0.64, 2.6);
+  ctx.fillStyle = PLATFORM_RIM;
+  ctx.fillRect(w * 0.18, groundY, w * 0.64, 3.6);
   ctx.fillStyle = rgba(cols.color, 0.85);
-  ctx.fillRect(w * 0.18, groundY + 2.6, w * 0.64, 1.8);
+  ctx.fillRect(w * 0.18, groundY + 3.6, w * 0.64, 1.8);
   ctx.fillStyle = 'rgba(19,18,16,0.22)';
   ctx.beginPath();
   ctx.ellipse(w / 2, groundY + 1, w * 0.20, 4.5, 0, 0, TAU);
   ctx.fill();
-  // Pas d'étincelles montantes en lite : éclaboussures réservées au
-  // combat, la carte garde papier, lavis, socle et silhouette.
+  // Pas d'étincelles d'attaque en lite : éclaboussures réservées au
+  // combat, la carte garde papier, lavis vivant, socle et silhouette.
   // Silhouette DA1 lite, échelle contenue dans la carte.
   const scale = Math.min(w / 168, h / 132);
   const f = previewFighterFor(element);
@@ -9686,7 +10124,8 @@ export function drawElementPreview(ctx, element, time = 0, opts = {}) {
 // profilés sont ceux du combat, aucune silhouette générée divergente.
 // Combattants persistants (cache de rendu et bandeau continus).
 // opts : left/right (éléments, défaut feu/glace), cycle (rotation des
-// paires toutes les 7 s), groundY, centerX, scale, socle (défaut vrai).
+// paires toutes les 7 s), groundY, centerX, scale, socle (défaut vrai),
+// quality (décor adaptatif), reducedMotion (image figée).
 // ---------------------------------------------------------------------------
 const menuFighters = [null, null];
 function menuFighterFor(side, element) {
@@ -9713,7 +10152,8 @@ export function drawMenuDuel(ctx, w, h, time = 0, opts = {}) {
   if (!ctx) return;
   const W = Math.max(80, num(w, 1280));
   const H = Math.max(80, num(h, 720));
-  const t = num(time, 0);
+  const t = decorTime(time, opts.reducedMotion);
+  const quality = clamp(num(opts.quality, 1), 0.3, 1);
   let left = opts.left || 'feu';
   let right = opts.right || 'glace';
   if (opts.cycle && !opts.left && !opts.right) {
@@ -9730,6 +10170,22 @@ export function drawMenuDuel(ctx, w, h, time = 0, opts = {}) {
   const gap = num(opts.gap, Math.min(W * 0.40, 150 * scale));
   ctx.save();
   ctx.clearRect(0, 0, W, H); // fond transparent : décor CSS derrière
+  // Ambiance vivante (DECOR_VFX.menu, derrière socle et gardes, par-
+  // dessus le décor généré) : nuages lavis et oiseaux en haut,
+  // poussière teintée de chaque élément de son côté, brume au sol.
+  const decorScale = clamp(H / 720, 0.5, 1.4);
+  drawCloudBands(ctx, decorCountForQuality(DECOR_VFX.menu.clouds, quality),
+    t, centerX, H * 0.10, W * 1.25, decorScale, 3101);
+  drawInkBirds(ctx, decorCountForQuality(DECOR_VFX.menu.birds, quality),
+    t, centerX, H * 0.17, W * 1.2, decorScale, 3203);
+  const motesHalf = Math.ceil(
+    decorCountForQuality(DECOR_VFX.menu.motes, quality) / 2);
+  drawPaperMotes(ctx, motesHalf, t, 6, centerX, H * 0.06, groundY - 10,
+    3301, (ELEMENT_COLORS[left] || DEFAULT_COLORS).color);
+  drawPaperMotes(ctx, motesHalf, t + 40, centerX, W - 6, H * 0.06,
+    groundY - 10, 3407, (ELEMENT_COLORS[right] || DEFAULT_COLORS).color);
+  drawMistBands(ctx, decorCountForQuality(DECOR_VFX.menu.mist, quality),
+    t, centerX, groundY + 16 * decorScale, W * 1.05, decorScale, 3511);
   // Socle commun : dalle encre biseautée, dessus crème, dessous
   // irrégulier seedé, accent vermillon central — même système que
   // les plateformes d'arène, à l'échelle du menu.
@@ -9741,7 +10197,7 @@ export function drawMenuDuel(ctx, w, h, time = 0, opts = {}) {
     ctx.beginPath();
     ctx.ellipse(centerX, groundY + depth * 0.55, half * 0.92, depth * 0.42, 0, 0, TAU);
     ctx.fill();
-    ctx.fillStyle = INK;
+    ctx.fillStyle = PLATFORM;
     ctx.beginPath();
     ctx.moveTo(x1, groundY + 4);
     ctx.lineTo(x2, groundY + 4);
@@ -9757,8 +10213,8 @@ export function drawMenuDuel(ctx, w, h, time = 0, opts = {}) {
     ctx.moveTo(x1 + half * 0.14, groundY + depth * 0.42);
     ctx.quadraticCurveTo(centerX, groundY + depth * 0.95, x2 - half * 0.14, groundY + depth * 0.42);
     ctx.stroke();
-    ctx.fillStyle = CREAM;
-    ctx.fillRect(x1, groundY, x2 - x1, 4);
+    ctx.fillStyle = PLATFORM_RIM;
+    ctx.fillRect(x1, groundY, x2 - x1, 5.5);
     ctx.fillStyle = VERM;
     ctx.beginPath();
     ctx.moveTo(centerX, groundY + depth * 1.18);
@@ -10005,6 +10461,221 @@ function effectProgress(e) {
   return null; // durée inconnue : effet permanent pulsant
 }
 
+// Phénomène neutre d'interaction élémentaire (étape 3) : forme propre
+// à chaque paire (lisible sans la couleur), disque bicolore des deux
+// éléments, anneau au rayon moteur exact, nom en plaque au-dessus.
+// Télégraphe : anneau pâle + anneau intérieur qui se referme sur le
+// rayon exact ; actif : anneau encre plein. Aucun pointillé.
+function drawInteractionShape(ctx, shape, x, y, s, colsA, colsB, alpha, t) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const A = rgba(colsA.color, 0.95), B = rgba(colsB.color, 0.95);
+  const ink = rgba(INK, 0.9);
+  ctx.lineWidth = Math.max(2.2, s * 0.11);
+  const poly = (pts, close = true) => {
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    if (close) ctx.closePath();
+  };
+  switch (shape) {
+    case 'nuage': // Vapeur : trois volutes
+      for (let i = -1; i <= 1; i++) {
+        ctx.strokeStyle = i ? B : A;
+        ctx.beginPath();
+        ctx.arc(x + i * s * 0.55, y + (i ? s * 0.18 : -s * 0.12),
+          s * (i ? 0.42 : 0.55), Math.PI * 0.15, Math.PI * 1.5);
+        ctx.stroke();
+      }
+      break;
+    case 'fissure': // Magma : fissure dentelée au sol
+      ctx.strokeStyle = A;
+      poly([[x - s, y + s * 0.5], [x - s * 0.45, y + s * 0.1],
+        [x - s * 0.1, y + s * 0.55], [x + s * 0.35, y],
+        [x + s, y + s * 0.45]], false);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      line(ctx, x - s * 0.1, y + s * 0.55, x - s * 0.25, y + s * 0.95);
+      line(ctx, x + s * 0.35, y, x + s * 0.5, y + s * 0.8);
+      break;
+    case 'colonne': // Attise : chevrons montants
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = i % 2 ? B : A;
+        const cy = y + s * 0.7 - i * s * 0.55
+          - ((t * 30 + i * 9) % 9);
+        poly([[x - s * 0.55, cy], [x, cy - s * 0.45], [x + s * 0.55, cy]], false);
+        ctx.stroke();
+      }
+      break;
+    case 'etoile': // Plasma : étoile à 8 branches
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + t * 0.6;
+        ctx.strokeStyle = i % 2 ? B : A;
+        line(ctx, x + Math.cos(a) * s * 0.25, y + Math.sin(a) * s * 0.25,
+          x + Math.cos(a) * s, y + Math.sin(a) * s);
+      }
+      break;
+    case 'goutte': // Fonte : goutte
+      ctx.strokeStyle = A;
+      ctx.beginPath();
+      ctx.moveTo(x, y - s);
+      ctx.quadraticCurveTo(x + s * 0.75, y + s * 0.1, x + s * 0.55, y + s * 0.55);
+      ctx.quadraticCurveTo(x, y + s * 1.05, x - s * 0.55, y + s * 0.55);
+      ctx.quadraticCurveTo(x - s * 0.75, y + s * 0.1, x, y - s);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      line(ctx, x - s * 0.8, y + s * 0.95, x + s * 0.8, y + s * 0.95);
+      break;
+    case 'nappe': // Boue : nappe ondulée + bulles
+      ctx.strokeStyle = A;
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) {
+        const px = x - s + (i / 12) * s * 2;
+        const py = y + s * 0.45 + Math.sin(i * 1.4 + t * 3) * s * 0.14;
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.stroke();
+      ctx.fillStyle = B;
+      for (const dx of [-0.5, 0, 0.5]) {
+        ctx.beginPath();
+        ctx.arc(x + dx * s, y - s * 0.1 - Math.abs(dx) * s * 0.2,
+          s * 0.17, 0, TAU);
+        ctx.fill();
+      }
+      break;
+    case 'spirale': // Trombe : spirale
+      ctx.strokeStyle = A;
+      ctx.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const a = (i / 40) * TAU * 2.2 + t * 4;
+        const r = s * (0.12 + (i / 40) * 0.85);
+        const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r * 0.8;
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.stroke();
+      break;
+    case 'zigzag': // Conduction : éclair dentelé
+      ctx.strokeStyle = A;
+      poly([[x + s * 0.35, y - s], [x - s * 0.3, y - s * 0.05],
+        [x + s * 0.08, y - s * 0.05], [x - s * 0.35, y + s]], false);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      ctx.beginPath();
+      ctx.ellipse(x, y + s * 0.95, s * 0.85, s * 0.22, 0, 0, TAU);
+      ctx.stroke();
+      break;
+    case 'mur': // Gel de vague : mur crénelé
+      ctx.strokeStyle = A;
+      poly([[x - s * 0.8, y + s * 0.9], [x - s * 0.8, y - s * 0.4],
+        [x - s * 0.4, y - s * 0.4], [x - s * 0.4, y - s * 0.85],
+        [x + s * 0.1, y - s * 0.85], [x + s * 0.1, y - s * 0.4],
+        [x + s * 0.8, y - s * 0.4], [x + s * 0.8, y + s * 0.9]]);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      line(ctx, x - s * 0.8, y + s * 0.25, x + s * 0.8, y + s * 0.25);
+      break;
+    case 'brume': // Poussière : traits horizontaux décalés
+      for (let i = 0; i < 4; i++) {
+        ctx.strokeStyle = i % 2 ? B : A;
+        const cy = y - s * 0.6 + i * s * 0.4;
+        const off = Math.sin(t * 2 + i * 1.7) * s * 0.15;
+        line(ctx, x - s * 0.85 + off, cy, x + s * (i % 2 ? 0.45 : 0.85) + off, cy);
+      }
+      break;
+    case 'onde': // Paratonnerre : ondes au sol
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = i % 2 ? B : A;
+        ctx.beginPath();
+        ctx.ellipse(x, y + s * 0.75, s * (0.35 + i * 0.3),
+          s * (0.12 + i * 0.1), 0, Math.PI * 1.05, Math.PI * 1.95);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = ink;
+      line(ctx, x, y - s * 0.9, x, y + s * 0.7);
+      break;
+    case 'eclats': // Éclats : triangles projetés
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + 0.4;
+        const cx = x + Math.cos(a) * s * 0.62, cy = y + Math.sin(a) * s * 0.62;
+        ctx.fillStyle = i % 2 ? B : A;
+        poly([[cx + Math.cos(a) * s * 0.34, cy + Math.sin(a) * s * 0.34],
+          [cx + Math.cos(a + 2.4) * s * 0.2, cy + Math.sin(a + 2.4) * s * 0.2],
+          [cx + Math.cos(a - 2.4) * s * 0.2, cy + Math.sin(a - 2.4) * s * 0.2]]);
+        ctx.fill();
+      }
+      break;
+    case 'rafale': // Orage : rafales divergentes
+      for (const side of [-1, 1]) {
+        ctx.strokeStyle = side < 0 ? A : B;
+        for (let i = 0; i < 3; i++) {
+          const cy = y - s * 0.5 + i * s * 0.5;
+          poly([[x + side * s * 0.15, cy],
+            [x + side * s * 0.6, cy - s * 0.18],
+            [x + side * s, cy]], false);
+          ctx.stroke();
+        }
+      }
+      break;
+    case 'flocon': // Tempête de neige : flocon à 6 branches
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + t * 0.3;
+        ctx.strokeStyle = i % 2 ? B : A;
+        line(ctx, x, y, x + Math.cos(a) * s, y + Math.sin(a) * s);
+        const bx = x + Math.cos(a) * s * 0.62, by = y + Math.sin(a) * s * 0.62;
+        line(ctx, bx, by, bx + Math.cos(a + 0.7) * s * 0.3,
+          by + Math.sin(a + 0.7) * s * 0.3);
+        line(ctx, bx, by, bx + Math.cos(a - 0.7) * s * 0.3,
+          by + Math.sin(a - 0.7) * s * 0.3);
+      }
+      break;
+    case 'fracture': // Bris de gel : fracture rayonnante
+      ctx.strokeStyle = A;
+      poly([[x, y - s], [x - s * 0.15, y - s * 0.3], [x + s * 0.2, y],
+        [x - s * 0.1, y + s * 0.45], [x + s * 0.15, y + s]], false);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      line(ctx, x - s * 0.15, y - s * 0.3, x - s * 0.85, y - s * 0.6);
+      line(ctx, x + s * 0.2, y, x + s * 0.9, y - s * 0.25);
+      line(ctx, x - s * 0.1, y + s * 0.45, x - s * 0.8, y + s * 0.75);
+      break;
+    default:
+      ctx.strokeStyle = ink;
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.7, 0, TAU);
+      ctx.stroke();
+      break;
+  }
+  ctx.restore();
+}
+function drawInteractionLabel(ctx, e, x, yTop, fade) {
+  const name = String(e.interactionName || '').toUpperCase();
+  if (!name) return;
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.font = '800 15px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const w = ctx.measureText(name).width + 22;
+  ctx.fillStyle = rgba(CREAM, 0.92);
+  rr(ctx, x - w / 2, yTop - 13, w, 26, 4);
+  ctx.fill();
+  ctx.strokeStyle = rgba(INK, 0.9);
+  ctx.lineWidth = 2.2;
+  rr(ctx, x - w / 2, yTop - 13, w, 26, 4);
+  ctx.stroke();
+  // Deux pastilles élémentaires : la paire se lit sans le texte.
+  const colsA = colorsOf({ element: e.pair?.[0] || e.element });
+  const colsB = colorsOf({ element: e.pair?.[1] || e.element2 });
+  ctx.fillStyle = rgba(colsA.color, 1);
+  ctx.fillRect(x - w / 2, yTop - 13, 7, 26);
+  ctx.fillStyle = rgba(colsB.color, 1);
+  ctx.fillRect(x + w / 2 - 7, yTop - 13, 7, 26);
+  ctx.fillStyle = rgba(INK, 1);
+  ctx.fillText(name, x, yTop + 1);
+  ctx.restore();
+}
+
 export function drawEffect(ctx, e, time = 0) {
   if (!ctx || !e) return;
   const t = num(time, 0);
@@ -10069,7 +10740,46 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.globalAlpha = fade;
   }
 
-  if (kind === 'arc' || kind === 'reseau-orage') {
+  if (kind === 'interaction') {
+    // Phénomène neutre : disque bicolore, anneau au rayon exact,
+    // forme de la paire, nom au-dessus. Télégraphe pâle puis actif plein.
+    const r = Math.max(24, num(e.radius, 80));
+    const tele = Math.max(0.01, num(e.telegraph, 0.25));
+    const teleK = clamp(fxAge / tele, 0, 1);
+    const active = fxAge >= tele;
+    const colsA = colorsOf({ element: e.pair?.[0] || e.element });
+    const colsB = colorsOf({ element: e.pair?.[1] || e.element2 });
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = rgba(colsA.color, active ? 0.20 : 0.10);
+    ctx.beginPath(); ctx.arc(x, y, r, Math.PI / 2, Math.PI * 1.5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = rgba(colsB.color, active ? 0.20 : 0.10);
+    ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, Math.PI / 2); ctx.closePath(); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    // Anneau exact : pâle et fin en télégraphe, encre plein en actif.
+    ctx.strokeStyle = rgba(INK, active ? 0.9 : 0.4);
+    ctx.lineWidth = active ? 3 : 1.8;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+    if (!active) {
+      // Anneau intérieur qui se referme sur le rayon exact à l'activation.
+      ctx.strokeStyle = rgba(colsA.color, 0.85);
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(x, y, r * (0.35 + 0.65 * teleK), 0, TAU); ctx.stroke();
+    } else {
+      ctx.strokeStyle = rgba(colsA.color, 0.9);
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(x, y, r - 4, Math.PI / 2, Math.PI * 1.5); ctx.stroke();
+      ctx.strokeStyle = rgba(colsB.color, 0.9);
+      ctx.beginPath(); ctx.arc(x, y, r - 4, -Math.PI / 2, Math.PI / 2); ctx.stroke();
+    }
+    drawInteractionShape(ctx, e.shape, x, y, Math.min(42, r * 0.48),
+      colsA, colsB, fade * (active ? 1 : 0.55 + 0.45 * teleK), t);
+    drawElementGlyph(ctx, e.pair?.[0] || e.element, x - r * 0.68, y,
+      11, -Math.PI / 2, colsA, 0.9 * fade, 31);
+    drawElementGlyph(ctx, e.pair?.[1] || e.element2, x + r * 0.68, y,
+      11, -Math.PI / 2, colsB, 0.9 * fade, 47);
+    drawInteractionLabel(ctx, e, x, y - r - 20, fade);
+    ctx.globalAlpha = 1;
+  } else if (kind === 'arc' || kind === 'reseau-orage') {
     // Arc électrique entre points : polyline dentelée régénérée par
     // frame. Télégraphie = trait plein fin pâle + anneau de visée
     // plein (aucun pointillé en production) ; décharge = épais,
@@ -10778,6 +11488,16 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.globalCompositeOperation = 'source-over';
   }
 
+  // Mur/flaque neutres d'interaction : nom + forme au-dessus de
+  // l'emprise, même lecture que les phénomènes en zone.
+  if (e.interactionName && kind !== 'interaction') {
+    const topY = kind.includes('pillar') ? y - num(e.h, 90) : y;
+    const colsA2 = colorsOf({ element: e.pair?.[0] || e.element });
+    const colsB2 = colorsOf({ element: e.pair?.[1] || e.element2 });
+    drawInteractionShape(ctx, e.shape, x, topY - 34, 20,
+      colsA2, colsB2, fade, t);
+    drawInteractionLabel(ctx, e, x, topY - 66, fade);
+  }
   // Pas de motif superposé : la forme de l'action porte seule la
   // lecture, aucune image dominante par-dessus la hitbox.
   // Couche d'impact commune : anneau d'onde qui s'étend à l'apparition,
@@ -11967,7 +12687,7 @@ function drawVelocityVector(ctx, f, accent, ui = 1) {
     ctx.strokeStyle = 'rgba(250,245,234,0.92)';
     ctx.lineWidth = 6 * ui;
     line(ctx, x, y, ex, ey);
-    ctx.strokeStyle = '#274156';
+    ctx.strokeStyle = '#123d78';
     ctx.lineWidth = 3 * ui;
     line(ctx, x, y, ex, ey);
     ctx.fillStyle = '#1d1a16';

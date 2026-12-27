@@ -998,6 +998,9 @@ export const ELEMENTS = {
       // (flottaison : gravité ×0,18, chute plafonnée 90 px/s,
       // primitive 15c) : traversée aérienne horizontale qui
       // intercepte ou rejoint le bord sans consommer de saut.
+      // Flottaison = ressource de mouvement aérien, une fois par
+      // phase (étape 2/4, voir AIR dans game.js) : répétition =
+      // même coup sous gravité normale, pas de traversée en chaîne.
       air: {
         name: 'Vol plané', damage: 5.5, knockback: 320, angle: 40,
         startup: 0.07, active: 0.16, recovery: 0.25, box: [8, -84, 78, 46],
@@ -1363,6 +1366,8 @@ export const ELEMENTS = {
         // choisie dans une fenêtre de 0,30 s (8 directions), chaque
         // impulsion touche une fois (hitDone séparé, primitive
         // doubleDash). Aucune invulnérabilité : fragile en route.
+        // Montée en l'air = ressource de mouvement aérien, une fois
+        // par phase (étape 2/4) : répétition horizontale seule.
         name: 'Double impulsion',
         kind: 'doubleDash',
         anim: 'doubleimpulsion',
