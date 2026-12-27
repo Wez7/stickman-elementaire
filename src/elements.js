@@ -96,8 +96,8 @@
 //   cristalline), dash dashSteer + dashCancel attackOnly +
 //   trailSurface (patin), recovery diagonalImpulse + disque
 //   plateforme (Rebond), ult pattern 'glacier' (vague au sol,
-//   cristaux surgissants, surfaces, brisure finale, plafond 32 %).
-// - ult : plafond moteur de 32 % de dégâts par activation et par cible
+//   cristaux surgissants, surfaces, brisure finale, plafond 40 %).
+// - ult : plafond moteur de 40 % de dégâts par activation et par cible
 //   (l'éjection et les statuts restent appliqués au-delà).
 // - Signatures de déplacement (branche différenciation structurelle) :
 //   le moteur ne lit que les 6 champs physics ci-dessous ; accélération,
@@ -333,13 +333,14 @@ export const ELEMENTS = {
       // Phénix : le Feu devient une comète dirigée vers l'adversaire
       // (trajet borné, visée figée au départ, pas de traversée libre),
       // touche en traversant puis explosion en éventail à l'arrivée.
-      // Plafond moteur 32 % par activation respecté (12 + 14).
+      // Plafond moteur 40 % par activation respecté (14 + 16 + brûlure).
+      // Renforcé playtest frère 2026-12-27 : 12/430 + 14/575 -> 14/470 + 16/640.
       name: 'Phénix',
       kind: 'zone',
       pattern: 'phenix',
       anim: 'phenix',
-      damage: 12,
-      knockback: 430,
+      damage: 14,
+      knockback: 470,
       angle: 38,
       cooldown: 0,
       startup: 0.38,
@@ -347,8 +348,8 @@ export const ELEMENTS = {
       travel: 580,
       speed: 1020,
       radius: 56,
-      explosionDamage: 14,
-      explosionKnockback: 575,
+      explosionDamage: 16,
+      explosionKnockback: 640,
       explosionAngle: 45,
       explosionRadius: 134,
       burn: { dps: 2, duration: 1.8 },
@@ -612,13 +613,14 @@ export const ELEMENTS = {
       // Raz-de-marée : énorme vague traversant l'arène dans la direction
       // choisie pendant le startup (axe horizontal, sinon facing),
       // adversaire emporté horizontalement (carry) puis projeté en fin
-      // de vague (finalEject). 11 + 13 = 24 %, sous le plafond de 32 %.
+      // de vague (finalEject). 13 + 15 = 28 %, sous le plafond de 40 %.
+      // Renforcé playtest frère : 11/335 + 13/450 -> 13/365 + 15/520.
       name: 'Raz-de-marée',
       kind: 'wave',
       pattern: 'tsunami',
       anim: 'razdemaree',
-      damage: 11,
-      knockback: 335,
+      damage: 13,
+      knockback: 365,
       angle: 18,
       push: 75,
       wet: { duration: 3 },
@@ -634,8 +636,8 @@ export const ELEMENTS = {
       finalEject: true,
       finalAfter: 0.45,
       finalRadius: 330,
-      finalDamage: 13,
-      finalKnockback: 450,
+      finalDamage: 15,
+      finalKnockback: 520,
       finalAngle: 50,
     },
   },
@@ -910,13 +912,14 @@ export const ELEMENTS = {
       // fourchette cible 18-32 %, contreparties : startup le plus
       // long (0,5 s), fuite au sol = 0 %, zone centrée sur le
       // lanceur. Deux plaques (esquive dans la suivante) = plafond
-      // moteur 32 % par activation.
+      // moteur 40 % par activation. Renforcé playtest frère
+      // 2026-12-27 : 18 %/545 -> 24 %/650 (une plaque touche).
       name: 'Rupture tectonique',
       kind: 'zone',
       pattern: 'rupture',
       anim: 'rupture',
-      damage: 18,
-      knockback: 545,
+      damage: 24,
+      knockback: 650,
       angle: 84,
       cooldown: 0,
       startup: 0.5,
@@ -1195,13 +1198,14 @@ export const ELEMENTS = {
       // à l'axe pendant sa vie (steer), soulève et transporte
       // latéralement la cible prise dedans (tics faibles, lift +
       // carry), projection finale à l'extinction si elle y est
-      // encore. Plafond moteur 32 % par activation respecté
-      // (tics ~14 % + final 11 % au maximum théorique).
+      // encore. Plafond moteur 40 % par activation respecté
+      // (tics + final 14 % au maximum théorique). Renforcé playtest
+      // frère 2026-12-27 : tics 1,8 -> 2,2, final 11/560 -> 14/640.
       name: 'Ouragan',
       kind: 'zone',
       pattern: 'ouragan',
       anim: 'ouragan',
-      damage: 1.8,
+      damage: 2.2,
       knockback: 95,
       angle: 52,
       cooldown: 0,
@@ -1214,9 +1218,14 @@ export const ELEMENTS = {
       pullForce: 1950,
       liftForce: 2080,
       tickInterval: 0.25,
+      // Tics de maintien : éjection faible sans scaling haut %
+      // (playtest frère : à haut % les tics éjectaient la cible du
+      // cyclone avant le final, aucun KO avec recovery <= 240 %).
+      tickKnockback: 35,
+      tickHighScaling: false,
       finalEject: true,
-      finalDamage: 11,
-      finalKnockback: 560,
+      finalDamage: 14,
+      finalKnockback: 640,
       finalAngle: 52,
     },
   },
@@ -1258,9 +1267,15 @@ export const ELEMENTS = {
       // (hauteur 40) : un adversaire en hauteur passe au-dessus.
       forward: { name: 'Genou-ligne', damage: 7.2, knockback: 368, angle: 34, startup: 0.07, active: 0.08, recovery: 0.22, box: [8, -80, 62, 40], anim: 'frappedarc', lunge: 460, stun: 0.13, mark: { duration: 1.8 } },
       // Uppercut flash : uppercut éclair à 80°, rebondit sur
-      // l'adversaire touché (bounceOnHit 380) pour enchaîner en
-      // l'air ou décrocher ; startup le plus court des hauts (0,06).
-      up: { name: 'Uppercut flash', damage: 7, knockback: 350, angle: 80, startup: 0.06, active: 0.10, recovery: 0.20, box: [-30, -148, 60, 64], anim: 'crochettesla', stun: 0.12, bounceOnHit: 380 },
+      // l'adversaire touché pour enchaîner en l'air ou décrocher.
+      // Nerf playtest frère 2026-12-27 (ancien Crochet Tesla jugé
+      // trop fort) : dégâts 7 -> 5 (-29 %), knockback 350 -> 310,
+      // startup 0,06 -> 0,085 (+42 %), recovery 0,20 -> 0,26,
+      // boîte 60×64 -> 45×52 (-25 % de largeur), stun 0,12 -> 0,08
+      // (×0,67), bounceOnHit 380 -> 300. Identité rapide conservée :
+      // startup 0,085 = 2e plus court des hauts (Air 0,08), cycle
+      // total 0,445 s contre 0,43 Air et 0,54 Feu.
+      up: { name: 'Uppercut flash', damage: 5, knockback: 310, angle: 80, startup: 0.085, active: 0.10, recovery: 0.26, box: [-22, -140, 45, 52], anim: 'crochettesla', stun: 0.08, bounceOnHit: 300 },
       // Balayage de cheville : frappe basse + courte décharge au sol
       // devant (objet éphémère armé après le balayage, ne double pas
       // la touche sur la cible lancée : il prolonge le contrôle bas).
@@ -1452,18 +1467,19 @@ export const ELEMENTS = {
       // Réseau d'orage : marque l'adversaire, réseau d'arcs
       // télégraphié 0,38 s (lignes visibles personnage-balise-
       // adversaire), puis décharge puissante suivant la balise si
-      // elle est présente (27 % avec, 22 % sans, plafond moteur
-      // 32 %). Contre-jeu : bouclier/esquive pendant la
+      // elle est présente (32 % avec, 26 % sans, plafond moteur
+      // 40 %). Renforcé playtest frère 2026-12-27 : 22/520 et
+      // 27/575 -> 26/590 et 32/650. Contre-jeu : bouclier/esquive pendant la
       // télégraphie, sortir de portée (780 px), détruire la balise,
       // interrompre le lanceur pendant la télégraphie.
       name: 'Réseau d\'orage',
       kind: 'zone',
       pattern: 'reseauOrage',
       anim: 'reseauorage',
-      damage: 22,
-      baliseDamage: 27,
-      knockback: 520,
-      baliseKnockback: 575,
+      damage: 26,
+      baliseDamage: 32,
+      knockback: 590,
+      baliseKnockback: 650,
       angle: 48,
       cooldown: 0,
       startup: 0.45,
@@ -1772,7 +1788,9 @@ export const ELEMENTS = {
       // des surfaces gelées derrière elle, des cristaux surgissant
       // sur son trajet, ralentit et remplit la jauge au premier
       // contact, emporte, puis projette à la brisure finale.
-      // 8 + cristaux 4 + brisure 11, plafond moteur 32 % par
+      // 10 + cristaux 5 + brisure 14, plafond moteur 40 % par
+      // activation. Renforcé playtest frère 2026-12-27 :
+      // 8/320 + 4/430 + 11/520 -> 10/350 + 5/470 + 14/600.
       // activation respecté quoi qu'il arrive. Équilibrage
       // 2026-12-26 : mesuré 29 % cible immobile et KO centre dès
       // ~75 % (le plus tôt des ultimes) avec slow/jauge/surfaces en
@@ -1784,8 +1802,8 @@ export const ELEMENTS = {
       kind: 'wave',
       pattern: 'glacier',
       anim: 'glacier',
-      damage: 8,
-      knockback: 320,
+      damage: 10,
+      knockback: 350,
       angle: 28,
       push: 60,
       cooldown: 0,
@@ -1800,8 +1818,8 @@ export const ELEMENTS = {
       slow: { factor: 0.45, duration: 2.2 },
       freezeGauge: 24,
       crystalInterval: 0.34,
-      crystalDamage: 4,
-      crystalKnockback: 430,
+      crystalDamage: 5,
+      crystalKnockback: 470,
       crystalAngle: 72,
       surfaceTrail: {
         type: 'glace-ult', w: 230, duration: 4.2, interval: 0.20,
@@ -1812,8 +1830,8 @@ export const ELEMENTS = {
       finalEject: true,
       finalAfter: 1.05,
       finalRadius: 345,
-      finalDamage: 11,
-      finalKnockback: 520,
+      finalDamage: 14,
+      finalKnockback: 600,
       finalAngle: 46,
     },
   },

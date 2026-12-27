@@ -38,7 +38,23 @@ const GRAVITY = 1750, MAX_FALL = 920;
 // ~98 px par cycle sans borne — aucun haut fini ne la contient, le
 // correctif relève de la mécanique du lasso, pas des limites.
 // Seuils KO haut mesurés avant/après dans tests/smoke.mjs.
-const BLAST = { left: -1180, right: 1180, top: -1850, bottom: 780 };
+// Vague 3 limites (playtest frère 2026-12-27 : à 290 % ça ne sort
+// toujours pas, et les kills au bord se récupèrent). Les limites
+// s'élargissent encore — côtés ±1260 (+80), haut -2000 (+150, marge
+// 310 px au-delà de l'apex maximal de récupération Air -1690), bas
+// 860 (+80) — mais l'éjection compense et dépasse : scaling haut %
+// quadratique dans applyHit (KB_HIGH_* ci-dessous). Résultat mesuré
+// moteur (tests/smoke.mjs, section playtest frère) : seuils directs
+// avant centre ~216 -> ~125 %, haut centre ~383 -> ~155 %, aucun
+// seuil de finisseur au-delà de ~200 %, réel avant centre inchangé
+// en pratique (scaling nul sous 70 %). Rétrécir les limites (avis
+// externe ±920/-760/560) est rejeté par la mesure : haut -760 est
+// sous l'apex de récupération de cinq éléments sur six
+// (auto-éjection), côtés ±920 coupent des récupérations mesurées
+// jusqu'à x=1170 sans double saut. La récupération depuis les
+// nouvelles zones (x=±1200, y=400 et x=550, y=720, double saut +
+// spécial haut) est vérifiée par élément dans tests/smoke.mjs.
+const BLAST = { left: -1260, right: 1260, top: -2000, bottom: 860 };
 // Éjection globale +10 % (playtest : frappes plus franches), appliquée
 // dans applyHit à toute éjection (légères, spéciaux, projectiles,
 // entités, projection de grab, ultimes) et au push d'Eau. Le hitstun,
@@ -47,6 +63,22 @@ const BLAST = { left: -1180, right: 1180, top: -1850, bottom: 780 };
 // écart maximal 13 %, Terre haut depuis la plateforme haute, payé par
 // le startup/endlag les plus longs du roster).
 const KNOCKBACK_MUL = 1.10;
+// Scaling haut % (playtest frère 2026-12-27) : au-delà de 70 %, la
+// vitesse d'éjection est multipliée par
+// 1 + 1,6 × ((% - 70) / 100)², plafonné à ×4 (atteint vers 207 %).
+// Nul à bas % (les seuils réels centre/bord, qui se jouent sous
+// 70 %, ne bougent pas : pas de KO centre absurdement tôt), ×1,14
+// à 100 %, ×2,02 à 150 %, ×2,94 à 180 % : les finisseurs faibles
+// (jab kb 300) tuent au centre bien avant 290 %, les kills au bord
+// à haut % ne se récupèrent plus (hitstun dérivé de V, plafond
+// 50 frames, distance parcourue pendant le hitstun >> portée de
+// récupération). À 500 % (mort subite) le plafond ×4 suffit : tout
+// coup franc éjecte.
+const KB_HIGH_START = 70;
+const KB_HIGH_COEF = 1.6;
+const KB_HIGH_CAP = 4;
+const kbHighMul = (percent) => 1 + Math.min(KB_HIGH_CAP - 1,
+  KB_HIGH_COEF * (Math.max(0, percent - KB_HIGH_START) / 100) ** 2);
 const PLATFORMS = [
   { x: -420, y: 0, w: 840, main: true },
   { x: -330, y: -150, w: 200 },
@@ -54,7 +86,7 @@ const PLATFORMS = [
   { x: -110, y: -300, w: 220 },
 ];
 const ULT_MAX = 260;
-const ULT_DAMAGE_CAP = 32; // plafond de dégâts par activation d'ultime et par cible (branche D)
+const ULT_DAMAGE_CAP = 40; // plafond de dégâts par activation d'ultime et par cible (32 -> 40, playtest frère : ultimes plus forts)
 // Ressenti de déplacement (platform fighter) : démarrage vif, arrêt avec
 // courte glissade contrôlée, retournement avec skid, dérive aérienne
 // progressive. Les vitesses maximales par élément ne changent pas
@@ -2554,7 +2586,8 @@ function applyHit(attacker, target, hit) {
     }
     return 'shield';
   }
-  // Plafond d'ultime (branche D) : 32 % max par activation et par cible,
+  // Plafond d'ultime : 40 % max par activation et par cible (32 avant
+  // le playtest frère 2026-12-27),
   // quel que soit le nombre de tics/impacts (audit : foudre 54 % quasi
   // garanti contre eau 18 % unique). Éjection et statuts restent appliqués
   // au-delà ; un coup bloqué au bouclier ne consomme pas le plafond.
@@ -2654,7 +2687,12 @@ function applyHit(attacker, target, hit) {
   // inchangés (percent déjà ajouté ci-dessus), hitstun dérivé de V
   // réduit d'autant. Push/pull d'Eau ajoutés plus bas non réduits.
   const crouchMul = target.crouching ? CROUCH.knockbackMul : 1;
-  const V = (base + growth * target.percent) * KNOCKBACK_MUL * crouchMul / el.physics.weightKg;
+  // hit.highScaling === false : tics de maintien (Ouragan) exemptés
+  // du scaling haut %, sinon ils éjectent la cible du cyclone avant
+  // la projection finale, qui seule doit tuer.
+  const V = (base + growth * target.percent) * KNOCKBACK_MUL * crouchMul
+    * (hit.highScaling === false ? 1 : kbHighMul(target.percent))
+    / el.physics.weightKg;
   let ang = (hit.angle ?? 35) * Math.PI / 180;
   // DI bidimensionnelle (voir AIR) : rotation totale plafonnée à
   // ±12° comme avant ; l'axe vertical relève/abaisse la trajectoire
@@ -5089,12 +5127,17 @@ function separateFighters(dt = STEP) {
     if (bToward > capVx) b.vx = -dir * capVx;
   }
 }
+// Mort subite (règles playtest frère 2026-12-27) : 1 vie, 500 %
+// chacun, aucun timer — elle ne se termine que par une élimination.
+// Double KO en mort subite : relance immédiate à 500 % (voir
+// resolveMatchOver). Le scaling haut % plafonné ×4 rend tout coup
+// franc éjectant à 500 %.
 function startSuddenDeath() {
-  game.suddenDeath = true; game.matchOver = false; game.timer = 30;
+  game.suddenDeath = true; game.matchOver = false; game.timer = 0;
   game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = [];
   game._interactionCooldowns = {}; game.lastInteraction = null;
   game.fighters.forEach((f, i) => {
-    f.dead = false; f.stocks = 1; f.percent = 150;
+    f.dead = false; f.stocks = 1; f.percent = 500;
     f.x = i === 0 ? -190 : 190; f.y = -2; f.vx = 0; f.vy = 0;
     f.facing = i === 0 ? 1 : -1; f.invuln = spawnDuration(f); f.hitstun = 0; f.stun = 0; f.frozen = 0;
     f.burn = 0; f.slow = 0; f.attack = null; f.inputBuffer = {}; f.crouching = false; f.crouchAmount = 0;
@@ -5108,8 +5151,10 @@ function startSuddenDeath() {
 }
 function resolveMatchOver() {
   const [a, b] = game.fighters;
-  if (a.stocks <= 0 && b.stocks <= 0 && !game.suddenDeath) { startSuddenDeath(); return; }
-  endMatch(a.stocks > 0 ? 0 : 1, 'élimination');
+  // Double KO simultané : mort subite, y compris en mort subite
+  // (relance à 500 %, jamais de vainqueur arbitraire).
+  if (a.stocks <= 0 && b.stocks <= 0) { startSuddenDeath(); return; }
+  endMatch(a.stocks > 0 ? 0 : 1, game.suddenDeath ? 'mort subite' : 'élimination');
 }
 
 // ---------- Interactions élémentaires (matrice 15 paires, symétrique) ----------
@@ -5841,7 +5886,8 @@ function updateEntities(dt) {
         }
         if (e.tick <= 0) {
           e.tick = def.tickInterval || 0.28;
-          queueHit(owner, foe, { damage: entDamage(e, def.damage), knockback: 90, angle: 70, dir: Math.sign(dx) || 1,
+          queueHit(owner, foe, { damage: entDamage(e, def.damage), knockback: def.tickKnockback ?? 90, angle: 70, dir: Math.sign(dx) || 1,
+            highScaling: def.tickHighScaling,
             slow: def.slow, freeze: e.life < 0.4 ? def.freeze : null, freezeGauge: def.freezeGauge,
             ...hitStatusFields(def),
             move: def.name || 'ultime', ult: true, ultUid: e.ultUid, elemental: true, moveKind: 'zone' },
@@ -5959,10 +6005,10 @@ function updateHud() {
   // rebours, donc aucune étiquette d'entraînement ne survit au match suivant.
   const hud = getHudEls();
   const t = Math.max(0, Math.ceil(game.timer));
-  hudText(hud.timer, game.mode === 'training' ? '∞'
-    : (settings.time === 0 && !game.suddenDeath) ? '∞'
+  hudText(hud.timer, game.mode === 'training' || game.suddenDeath ? '∞'
+    : settings.time === 0 ? '∞'
     : Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
-  hudSet(hud.timer, 'low', game.mode !== 'training' && settings.time !== 0 && t <= 30,
+  hudSet(hud.timer, 'low', game.mode !== 'training' && !game.suddenDeath && settings.time !== 0 && t <= 30,
     v => hud.timer.classList.toggle('timer-low', v));
   game.fighters.forEach((f, i) => {
     const el = hud.players[i];
@@ -6043,9 +6089,13 @@ const CAM = {
   // arrière jusqu'à 0,25 (590×658 px d'écran, coins opposés tenus) ;
   // borne centre haute décalée du même delta que la blast (-890) :
   // -1710, écart borne->limite inchangé (140 px).
-  minScale: 0.25, maxScale: 1.02,
+  // Vague 3 (limites ±1260/-2000/860) : écart extrême 2520×2860 px,
+  // zoom arrière 0,23 (580×658 px d'écran, coins opposés tenus) ;
+  // bornes du centre décalées des mêmes deltas que la blast
+  // (+80/-150/+80), écarts borne->limite inchangés (260/140 px).
+  minScale: 0.23, maxScale: 1.02,
   marginX: 40, feetTop: 150, feetBottom: H - 36, // cadre écran des pieds (tête ~115 px au-dessus)
-  boundX: 920, boundYMin: -1710, boundYMax: 640,
+  boundX: 1000, boundYMin: -1860, boundYMax: 720,
   weightDown: 2.4, weightUp: 3.0, respawnLead: 0.6,
 };
 function camPoint(f) {
@@ -6642,17 +6692,19 @@ function frameInner(now) {
   while (acc >= STEP && steps < 5) {
     acc -= STEP; steps++;
     game.matchElapsed += STEP;
-    if (game.mode !== 'training' && (settings.time > 0 || game.suddenDeath)) game.timer -= STEP;
-    if (game.mode !== 'training' && (settings.time > 0 || game.suddenDeath) && game.timer <= 0) {
+    // Fin du temps (règles playtest frère 2026-12-27) : vainqueur au
+    // nombre d'éliminations (stats.kos), vies/%/dégâts infligés ne
+    // départagent plus. Égalité d'éliminations : mort subite 1 vie
+    // 500 %, sans timer (le timer ne tourne plus en mort subite).
+    if (game.mode !== 'training' && settings.time > 0 && !game.suddenDeath) game.timer -= STEP;
+    if (game.mode !== 'training' && settings.time > 0 && !game.suddenDeath && game.timer <= 0) {
       const [a, b] = game.fighters;
-      if (a.stocks === b.stocks && a.percent === b.percent && !game.suddenDeath) {
-        startSuddenDeath(); // égalité parfaite : pas de vainqueur arbitraire
+      game.timer = 0;
+      if (a.stats.kos === b.stats.kos) {
+        startSuddenDeath();
       } else {
-        game.timer = 0;
-        const winner = a.stocks !== b.stocks ? (a.stocks > b.stocks ? 0 : 1)
-          : a.percent !== b.percent ? (a.percent < b.percent ? 0 : 1)
-          : (a.stats.dealt >= b.stats.dealt ? 0 : 1);
-        endMatch(winner, 'fin du temps');
+        endMatch(a.stats.kos > b.stats.kos ? 0 : 1,
+          `fin du temps — éliminations ${a.stats.kos}–${b.stats.kos}`);
       }
       break;
     }
@@ -7512,7 +7564,8 @@ window.__stick = {
   sound, AUDIO_HOOKS, musicIntensityFor, updateMusicIntensity, panForX, panForFighter,
   interpPos, displayEntity, getRenderAlpha: () => renderAlpha,
   CAM, cameraTarget, updateCamera, resetCamera, getFade: () => fadeT,
-  BLAST, KNOCKBACK_MUL, CROUCH, offscreenIndicator, applyHit,
+  BLAST, KNOCKBACK_MUL, KB_HIGH_START, KB_HIGH_COEF, KB_HIGH_CAP, kbHighMul,
+  ULT_DAMAGE_CAP, CROUCH, offscreenIndicator, applyHit,
   getRenderScale: () => ({ x: renderScaleX, y: renderScaleY }),
   openTraining, startTraining, resetTraining, openSettings, openStats,
   entityBox, meleeBoxOf, meleeBoxGeometry, attackPhaseOf, trainingBoxes,

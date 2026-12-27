@@ -96,7 +96,7 @@ const THIN_PLATFORMS = [
 ];
 // Aligné sur le BLAST moteur (src/game.js) : le cadre pointillé de
 // drawArena marque les vraies limites d'éjection.
-const BLAST = { left: -1180, right: 1180, top: -1850, bottom: 780 };
+const BLAST = { left: -1260, right: 1260, top: -2000, bottom: 860 };
 
 // ---------------------------------------------------------------------------
 // Petits utilitaires
