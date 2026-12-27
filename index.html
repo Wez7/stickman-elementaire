@@ -53,6 +53,29 @@ canvas{width:min(100vw,177.78vh);height:min(56.25vw,100vh);display:block;
 .screen:not(.hidden){animation:screen-in .22s ease-out}
 @keyframes screen-in{from{opacity:0}to{opacity:1}}
 .screen{scrollbar-width:thin;scrollbar-color:var(--ink-55) transparent}
+/* Décor papier vivant (étape 4/4) : poussière d'encre diluée en dérive
+   très lente, derrière tout le contenu (z-index 0, enfants à 1),
+   jamais interactive, alpha <= .16 — lisibilité du texte intacte.
+   Coupé par le réglage du jeu (body.reduced-motion) et par la
+   préférence système (media query en fin de fichier). */
+.screen::before{content:"";position:absolute;left:0;top:0;width:3px;
+  height:3px;z-index:0;pointer-events:none;
+  background:rgba(19,18,16,.14);
+  box-shadow:
+    7vw 11vh 0 -1px rgba(19,18,16,.10), 15vw 74vh 0 0 rgba(90,75,55,.13),
+    23vw 28vh 0 -1px rgba(19,18,16,.08), 31vw 88vh 0 0 rgba(19,18,16,.11),
+    38vw 16vh 0 1px rgba(90,75,55,.09), 46vw 63vh 0 -1px rgba(19,18,16,.12),
+    54vw 34vh 0 0 rgba(19,18,16,.09), 61vw 82vh 0 -1px rgba(90,75,55,.12),
+    68vw 21vh 0 0 rgba(19,18,16,.10), 75vw 55vh 0 1px rgba(19,18,16,.08),
+    82vw 90vh 0 -1px rgba(90,75,55,.11), 89vw 38vh 0 0 rgba(19,18,16,.12),
+    94vw 68vh 0 -1px rgba(19,18,16,.09), 12vw 46vh 0 0 rgba(90,75,55,.08),
+    57vw 7vh 0 -1px rgba(19,18,16,.11), 85vw 12vh 0 0 rgba(90,75,55,.10);
+  animation:decor-drift 18s ease-in-out infinite alternate}
+@keyframes decor-drift{
+  from{transform:translate3d(0,0,0)}
+  to{transform:translate3d(16px,-12px,0)}}
+.screen>*{position:relative;z-index:1}
+body.reduced-motion .screen::before{animation:none}
 .screen::-webkit-scrollbar{width:9px}
 .screen::-webkit-scrollbar-thumb{background:var(--ink-55);
   border:2px solid var(--paper)}
@@ -206,11 +229,11 @@ button.primary:hover{background:var(--paper);color:var(--ink)}
 .menu-element::before{content:"";flex:0 0 auto;width:12px;height:12px;
   background:var(--el,var(--ink))}
 .el-feu{--el:#c93419}
-.el-eau{--el:#274156}
-.el-terre{--el:#8c5a2b}
+.el-eau{--el:#123d78}
+.el-terre{--el:#9a4d16}
 .el-air{--el:#1f7a6d}
-.el-foudre{--el:#b8860b}
-.el-glace{--el:#3d7ea6}
+.el-foudre{--el:#eab308}
+.el-glace{--el:#57bfe6}
 
 /* --- Panneaux génériques : cadre d'encre, trait plein en tête --- */
 .controls-grid{display:grid;grid-template-columns:repeat(3,minmax(210px,1fr));
@@ -692,6 +715,7 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
 }
 /* Mouvement réduit : clignotements et transitions coupés, jeu inchangé. */
 @media (prefers-reduced-motion:reduce){
+  .screen::before{animation:none !important}
   .hud-percent.tier-3,.hud-ult.ready span,#hud-timer.timer-low,
   .panel-key.listening{animation:none !important}
   .screen:not(.hidden),#announce.announce-pop{animation:none !important}
@@ -1829,6 +1853,9 @@ const ELEMENTS = {
       // (flottaison : gravité ×0,18, chute plafonnée 90 px/s,
       // primitive 15c) : traversée aérienne horizontale qui
       // intercepte ou rejoint le bord sans consommer de saut.
+      // Flottaison = ressource de mouvement aérien, une fois par
+      // phase (étape 2/4, voir AIR dans game.js) : répétition =
+      // même coup sous gravité normale, pas de traversée en chaîne.
       air: {
         name: 'Vol plané', damage: 5.5, knockback: 320, angle: 40,
         startup: 0.07, active: 0.16, recovery: 0.25, box: [8, -84, 78, 46],
@@ -2194,6 +2221,8 @@ const ELEMENTS = {
         // choisie dans une fenêtre de 0,30 s (8 directions), chaque
         // impulsion touche une fois (hitDone séparé, primitive
         // doubleDash). Aucune invulnérabilité : fragile en route.
+        // Montée en l'air = ressource de mouvement aérien, une fois
+        // par phase (étape 2/4) : répétition horizontale seule.
         name: 'Double impulsion',
         kind: 'doubleDash',
         anim: 'doubleimpulsion',
@@ -3583,250 +3612,306 @@ class InputManager {
   }
 }
 
-// Interactions élémentaires v1 — module pur, sans dépendance au moteur.
+// Interactions élémentaires — matrice complète des 15 paires, symétrique.
 //
-// Règles issues de docs/AMELIORATIONS.md section 4, les 6 paires à
-// projectiles et pièges : Feu×Eau, Feu×Glace, Eau×Glace, Terre×Foudre,
-// Eau×Foudre, Feu×Air. Les 9 autres paires et le même élément sont hors v1.
+// Étape 3/4 (2026-12-27). Remplace la v1 (6 paires) après audit :
+//  - Paratonnerre et Conduction exigeaient un projectile Foudre et un
+//    pilier Terre que les kits actuels ne produisent presque jamais
+//    (Foudre = décharges instantanées, Terre = objets construits) :
+//    règles quasi mortes. Attise amplifiait le projectile Feu (+2 %,
+//    +30 % de taille) : avantage au camp Feu, donc faiblesse de
+//    sélection déguisée. Fonte ne jouait que dans un sens (le feu fond
+//    la glace, la glace n'éteignait que la brûlure). Le défenseur
+//    n'était pas marqué « interaction faite » (pilier fondu en chaîne,
+//    zone ré-électrifiée), aucun cooldown, objets et surfaces boue hors
+//    système, statuts mouillé/marque/gel ignorés, message d'interaction
+//    vide (aucun télégraphe), ultimes consommables par interaction.
 //
-// Garde-fous (non négociables, cf. backlog) :
-//  - l'interaction se joue entre attaques/effets, jamais entre personnages :
-//    aucun élément n'est « fort contre » un autre en permanence ;
-//  - une attaque ne déclenche qu'UNE interaction, puis elle est consommée
-//    ou poursuit sa trajectoire affaiblie de 30 % (weakenMul = 0,7) ;
-//  - aucun dégât gratuit supérieur à 6 %, aucune perte de contrôle
-//    supérieure à 0,5 s ;
-//  - désactivable : passer enabled:false à resolveInteraction (mode « pur »).
+// Règles communes (non négociables) :
+//  1. Aucune faiblesse de sélection : l'interaction se joue entre
+//     entités adverses (projectile, zone/effet, objet construit,
+//     surface) ou entre un coup élémentaire et un statut adverse déjà
+//     posé, jamais entre personnages. Le résultat est un phénomène
+//     NEUTRE au point de contact, sans propriétaire : il affecte les
+//     deux combattants à égalité d'exposition, ou aucun.
+//  2. Grammaire de déclenchement identique pour les 15 paires et
+//     indépendante de l'ordre (resolve(A,B) = resolve(B,A) à miroir
+//     près) : projectile×projectile = les deux consommés ;
+//     projectile×(zone/objet/surface) = projectile consommé, autre
+//     entité durée ×0,5 ; (zone/objet/surface)×(zone/objet/surface) =
+//     les deux durée ×0,5. Dans tous les cas les deux entités sont
+//     marquées (une seule interaction par entité) et affaiblies ×0,7
+//     en dégâts quand elles survivent.
+//  3. Statuts : un coup élémentaire qui TOUCHE (jamais bouclier,
+//     armure, esquive, i-frames) un combattant portant le statut de
+//     l'élément apparié nettoie ce statut ET ne pose pas le sien :
+//     nettoyage réciproque, même règle dans les deux sens
+//     (Eau sur brûlure = brûlure éteinte, pas de mouillé ; Feu sur
+//     mouillé = mouillé séché, pas de brûlure). Dégâts du coup
+//     inchangés, phénomène neutre au point de contact.
+//  4. Plafonds : dégâts créés ≤ 4 % par combattant et par
+//     interaction, perte de contrôle créée ≤ 0,25 s, aucun gel créé,
+//     ralentissement créé ≥ ×0,75. Phénomène télégraphié (nom +
+//     forme + anneau exact) 0,25 s avant tout dégât/force.
+//  5. Cooldown de paire 4 s (les deux camps partagent le même), une
+//     interaction par entité, entités d'ultime exemptées (un ultime
+//     n'est ni consommé ni affaibli par une interaction).
+//  6. Désactivable : enabled:false = mode « pur », aucune interaction,
+//     le clash générique et les statuts reprennent leur cours normal.
 //
-// Le moteur appelle resolveInteraction au moment d'une collision entre une
-// attaque entrante (attackerElement, moveKind) et une entité ou un statut
-// adverse existant (defenderElement, targetState), puis applique le
-// descripteur retourné. Ce module ne touche à aucun état de jeu.
-//
-// moveKind attendus (chaînes libres, celles reconnues sont listées par
-// règle) : 'projectile', 'jet', 'zone', 'trap', 'pillar', 'wave',
-// 'tornado', 'lightning', 'flame'.
-// targetState : soit une chaîne (le kind de la cible : 'projectile',
-// 'zone', 'trap', 'pillar', 'wave', 'fighter'…), soit un objet
-// { kind, burning, wet, frozen, slowed } décrivant l'entité ou le
-// combattant touché et ses statuts actifs.
+// Module pur : aucun état de jeu touché ici. Le moteur (src/game.js)
+// collecte les entités, teste les recouvrements, applique le
+// descripteur et fait vivre le phénomène neutre.
+
+const INTERACTION_ELEMENTS = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
+
+// Statut persistant porté par chaque élément (Terre et Air n'en posent
+// pas : leurs paires se déclenchent par entités uniquement).
+const STATUS_BY_ELEMENT = {
+  feu: 'burn', eau: 'wet', foudre: 'marked', glace: 'chill',
+};
 
 const INTERACTION_LIMITS = {
-  maxFreeDamage: 6,      // % maximum de dégâts créés par une interaction
-  maxControlLoss: 0.5,   // s maximum de perte de contrôle créée
-  weakenMul: 0.7,        // trajectoire poursuivie affaiblie de 30 %
-  onePerAttack: true,    // une seule interaction par attaque
+  maxFreeDamage: 4,       // % max créés par interaction et par combattant
+  maxControlLoss: 0.25,   // s max de perte de contrôle créée
+  minSlowFactor: 0.75,    // ralentissement créé le plus fort autorisé
+  weakenMul: 0.7,         // dégâts des entités survivantes ×0,7
+  lifeMul: 0.5,           // durée des entités non-projectiles ×0,5
+  pairCooldown: 4,        // s, partagé par les deux camps
+  telegraph: 0.25,        // s avant dégâts/forces du phénomène
+  onePerEntity: true,     // les deux entités sont marquées
+  ultExempt: true,        // les entités d'ultime ne participent pas
 };
 
 const pairKey = (a, b) => [a, b].sort().join('|');
 
-// Table des 6 paires v1. Clé : les deux éléments triés, joints par '|'.
-// trigger = déclencheur exact côté moteur.
+// Matrice complète : 15 paires. phenomenon = comportement moteur du
+// phénomène neutre ; shape = forme de télégraphe dessinée (distincte
+// par paire, lisible sans la couleur) ; damage/control/duration/radius
+// chiffrent le phénomène (plafonds ci-dessus).
 const INTERACTIONS = {
-  // Vapeur — Déclencheur moteur : collision projectile Feu × projectile
-  // Eau (les deux se détruisent, nuage de vapeur 1,2 s qui masque sans
-  // bloquer, 0 dégât) ; ou jet/zone d'Eau touchant un combattant en
-  // brûlure (la brûlure est éteinte, 0 dégât).
   'eau|feu': {
     id: 'vapeur', name: 'Vapeur', pair: ['feu', 'eau'],
-    description: 'Les projectiles se détruisent mutuellement, nuage de vapeur 1,2 s qui masque sans bloquer ; le jet éteint la brûlure.',
-    trigger: 'projectile feu × projectile eau, ou attaque eau × combattant en brûlure',
+    phenomenon: 'steam', shape: 'nuage', damage: 0, control: 0,
+    duration: 1.2, radius: 95,
+    trigger: 'entités feu × eau adverses en contact, ou coup feu/eau touchant un combattant mouillé/en brûlure',
+    effect: 'Nuage de vapeur neutre 1,2 s qui masque sans bloquer ; statuts nettoyés des deux côtés.',
   },
-  // Fonte — Déclencheur moteur : attaque Feu touchant un sol gelé (trap/
-  // zone Glace) : piège supprimé en 0,4 s, flaque glissante 1 s ; attaque
-  // Feu touchant un pilier de glace : durée du pilier -50 % ; attaque
-  // Glace touchant un combattant en brûlure : brûlure éteinte.
-  'feu|glace': {
-    id: 'fonte', name: 'Fonte', pair: ['feu', 'glace'],
-    description: 'Le feu fond sol gelé et pilier de glace, la glace éteint la brûlure. Piège supprimé en 0,4 s avec flaque glissante 1 s ; pilier -50 % de durée.',
-    trigger: 'attaque feu × piège/zone/pilier glace, ou attaque glace × combattant en brûlure',
+  'feu|terre': {
+    id: 'magma', name: 'Magma', pair: ['feu', 'terre'],
+    phenomenon: 'magma', shape: 'fissure', damage: 3, control: 0,
+    duration: 1.4, radius: 85,
+    trigger: 'entités feu × terre adverses en contact (boule ardente sur faille/boue, cône sur objet construit…)',
+    effect: 'Fissure de magma neutre télégraphiée : 3 % une fois par combattant qui y entre, les deux camps exposés.',
   },
-  // Gel de vague — Déclencheur moteur : pic/projectile Glace touchant une
-  // vague ou zone d'Eau (ou vague d'Eau touchant un projectile Glace en
-  // vol) : la vague se fige en mur de glace 120×90 px, 2,5 s, destructible
-  // en 2 coups, sert de plateforme. 0 dégât créé.
-  'eau|glace': {
-    id: 'gel-de-vague', name: 'Gel de vague', pair: ['eau', 'glace'],
-    description: 'Le pic de glace fige la vague en mur de glace temporaire 120 × 90 px, 2,5 s, destructible en 2 coups, sert de plateforme.',
-    trigger: 'projectile glace × vague/zone eau (dans les deux sens de collision)',
-  },
-  // Paratonnerre — Déclencheur moteur : éclair/projectile Foudre touchant
-  // un pilier de pierre Terre (ou pilier Terre dressé sur la trajectoire
-  // d'un éclair) : éclair annulé et absorbé, petite onde au sol 3 % dans
-  // un rayon de 70 px, sans propriétaire.
-  'foudre|terre': {
-    id: 'paratonnerre', name: 'Paratonnerre', pair: ['terre', 'foudre'],
-    description: 'Le pilier de pierre absorbe l’éclair et le décharge au sol : éclair annulé, onde au sol 3 % rayon 70 px.',
-    trigger: 'éclair/projectile foudre × pilier terre (dans les deux sens de collision)',
-  },
-  // Conduction — Déclencheur moteur : éclair/projectile Foudre touchant
-  // une zone d'Eau (vague, tourbillon, flaque) : zone électrifiée 1 s,
-  // 4 % + étourdissement 0,25 s à qui y entre, y compris l'émetteur de
-  // l'eau s'il y reste. L'éclair est consommé.
-  'eau|foudre': {
-    id: 'conduction', name: 'Conduction', pair: ['eau', 'foudre'],
-    description: 'Éclair dans une zone d’eau : zone électrifiée 1 s, 4 % + étourdissement 0,25 s à qui y entre.',
-    trigger: 'éclair/projectile foudre × zone/vague/flaque eau (dans les deux sens de collision)',
-  },
-  // Attise — Déclencheur moteur : lame de vent ou tornade Air traversant
-  // une flamme/projectile Feu : le projectile feu grossit de 30 % et gagne
-  // +2 % de dégâts ; si c'est une tornade, elle devient tornade de feu et
-  // applique une brûlure (1 %/s pendant 2 s) au contact.
   'air|feu': {
     id: 'attise', name: 'Attise', pair: ['feu', 'air'],
-    description: 'Lame de vent ou tornade traversant une flamme l’amplifie : projectile feu +30 % de taille, +2 % de dégâts ; tornade de feu + brûlure.',
-    trigger: 'tornade/lame de vent air × flamme/projectile feu, ou projectile feu × zone/tornade air',
+    phenomenon: 'thermal', shape: 'colonne', damage: 0, control: 0,
+    duration: 1.2, radius: 75,
+    trigger: 'entités feu × air adverses en contact (boule ardente dans une poche de vide, cône sur vortex…)',
+    effect: 'Colonne thermique neutre : soulève les deux combattants qui la traversent, aucun dégât, aucune amplification.',
+  },
+  'feu|foudre': {
+    id: 'plasma', name: 'Plasma', pair: ['feu', 'foudre'],
+    phenomenon: 'plasma', shape: 'etoile', damage: 4, control: 0,
+    duration: 0.5, radius: 90,
+    trigger: 'entités feu × foudre adverses en contact, ou coup feu/foudre touchant un combattant marqué/en brûlure',
+    effect: 'Explosion plasma neutre télégraphiée : 4 % et recul léger dans le rayon, sans propriétaire.',
+  },
+  'feu|glace': {
+    id: 'fonte', name: 'Fonte', pair: ['feu', 'glace'],
+    phenomenon: 'puddle', shape: 'goutte', damage: 0, control: 0,
+    duration: 1.6, radius: 110,
+    trigger: 'entités feu × glace adverses en contact, ou coup feu/glace touchant un combattant ralenti/en brûlure',
+    effect: 'Flaque neutre glissante 1,6 s pour les deux camps ; statuts nettoyés des deux côtés.',
+  },
+  'eau|terre': {
+    id: 'boue', name: 'Boue', pair: ['eau', 'terre'],
+    phenomenon: 'mud', shape: 'nappe', damage: 0, control: 0,
+    duration: 2, radius: 120,
+    trigger: 'entités eau × terre adverses en contact (surface eau sur boue, nœud de marée sur faille…)',
+    effect: 'Nappe de boue neutre 2 s : adhérence forte et déplacements ralentis pour les deux camps.',
+  },
+  'air|eau': {
+    id: 'trombe', name: 'Trombe', pair: ['eau', 'air'],
+    phenomenon: 'trombe', shape: 'spirale', damage: 0, control: 0,
+    duration: 1.2, radius: 85,
+    trigger: 'entités eau × air adverses en contact (nœud de marée sur vortex, surface eau sous une poche de vide…)',
+    effect: 'Trombe neutre : attire et soulève les deux combattants vers son centre, aucun dégât.',
+  },
+  'eau|foudre': {
+    id: 'conduction', name: 'Conduction', pair: ['eau', 'foudre'],
+    phenomenon: 'conduction', shape: 'zigzag', damage: 3, control: 0.2,
+    duration: 1.4, radius: 90,
+    trigger: 'entités eau × foudre adverses en contact, ou coup eau/foudre touchant un combattant marqué/mouillé',
+    effect: 'Zone conductrice neutre télégraphiée : 3 % + étourdissement 0,2 s une fois par combattant qui y entre, émetteurs inclus.',
+  },
+  'eau|glace': {
+    id: 'gel-de-vague', name: 'Gel de vague', pair: ['eau', 'glace'],
+    phenomenon: 'ice-wall', shape: 'mur', damage: 0, control: 0,
+    duration: 2.5, radius: 60,
+    trigger: 'entités eau × glace adverses en contact, ou coup eau/glace touchant un combattant ralenti/mouillé',
+    effect: 'Mur de glace neutre 120 × 90 px, 2,5 s, destructible en 2 coups par les deux camps, plateforme pour les deux.',
+  },
+  'air|terre': {
+    id: 'poussiere', name: 'Poussière', pair: ['terre', 'air'],
+    phenomenon: 'dust', shape: 'brume', damage: 0, control: 0,
+    duration: 1.5, radius: 100,
+    trigger: 'entités terre × air adverses en contact (faille dans une poche de vide, boue sous un vortex…)',
+    effect: 'Nuage de poussière neutre 1,5 s qui masque le sol, aucun dégât, aucun déplacement imposé.',
+  },
+  'foudre|terre': {
+    id: 'paratonnerre', name: 'Paratonnerre', pair: ['terre', 'foudre'],
+    phenomenon: 'ground-wave', shape: 'onde', damage: 3, control: 0,
+    duration: 0.5, radius: 85,
+    trigger: 'entités terre × foudre adverses en contact (balise contre faille, décharge au sol sur boue…)',
+    effect: 'Onde au sol neutre télégraphiée : 3 % dans le rayon, les deux camps exposés.',
+  },
+  'glace|terre': {
+    id: 'eclats', name: 'Éclats', pair: ['terre', 'glace'],
+    phenomenon: 'shards', shape: 'eclats', damage: 3, control: 0,
+    duration: 0.5, radius: 85,
+    trigger: 'entités terre × glace adverses en contact (aiguille sur faille, surface glace sur boue…)',
+    effect: 'Bris d’éclats neutre télégraphié : 3 % dans le rayon, sans propriétaire.',
+  },
+  'air|foudre': {
+    id: 'orage', name: 'Orage', pair: ['air', 'foudre'],
+    phenomenon: 'storm', shape: 'rafale', damage: 2, control: 0.15,
+    duration: 1.4, radius: 90,
+    trigger: 'entités air × foudre adverses en contact (poche de vide ou vortex sur balise…)',
+    effect: 'Rafale d’orage neutre télégraphiée : repousse les deux combattants vers l’extérieur, 2 % + étourdissement 0,15 s une fois par combattant.',
+  },
+  'air|glace': {
+    id: 'tempete-de-neige', name: 'Tempête de neige', pair: ['air', 'glace'],
+    phenomenon: 'snow', shape: 'flocon', damage: 0, control: 0,
+    duration: 1.6, radius: 95,
+    trigger: 'entités air × glace adverses en contact (aiguille dans une poche de vide, vortex sur surface gelée…)',
+    effect: 'Tempête neutre 1,6 s : ralentissement ×0,75 pour les deux combattants dedans, aucun dégât.',
+  },
+  'foudre|glace': {
+    id: 'bris-de-gel', name: 'Bris de gel', pair: ['foudre', 'glace'],
+    phenomenon: 'shatter', shape: 'fracture', damage: 3, control: 0,
+    duration: 0.5, radius: 85,
+    trigger: 'entités foudre × glace adverses en contact, ou coup foudre/glace touchant un combattant ralenti/marqué',
+    effect: 'Bris neutre télégraphié : 3 % dans le rayon et nettoyage marque + gel des deux combattants exposés.',
   },
 };
 
-// Règle d'une paire d'éléments, dans n'importe quel ordre, ou null si la
-// paire est hors v1 (y compris même élément, prévu en v2).
+// Règle d'une paire, dans n'importe quel ordre ; null si même élément
+// (miroir : pas d'interaction, le clash générique tranche) ou inconnu.
 function interactionFor(elementA, elementB) {
   if (!elementA || !elementB || elementA === elementB) return null;
   return INTERACTIONS[pairKey(elementA, elementB)] || null;
 }
 
-const clampDamage = (d) => Math.max(0, Math.min(INTERACTION_LIMITS.maxFreeDamage, d || 0));
+const clampDamage = (d) => Math.max(0,
+  Math.min(INTERACTION_LIMITS.maxFreeDamage, d || 0));
+const clampControl = (c) => Math.max(0,
+  Math.min(INTERACTION_LIMITS.maxControlLoss, c || 0));
 
-// Descripteur d'effet pur. Champs toujours présents : type, damageBonus
-// (plafonné à 6), status (objet ou null), duration (s), knockbackMul,
-// message (nom affiché brièvement en entraînement). Champs selon la
-// règle : consumeAttacker, consumeDefender, weakenMul, radius, sizeMul,
-// durationMul, wall {width, height, hp, platform}, removeStatus.
-function effect(rule, fields) {
+function descriptor(rule, fields = {}) {
   return {
-    type: rule.id,
-    damageBonus: clampDamage(fields.damageBonus),
-    status: fields.status || null,
-    duration: fields.duration || 0,
-    knockbackMul: fields.knockbackMul ?? 1,
+    type: rule.id, name: rule.name, pair: [...rule.pair],
+    phenomenon: rule.phenomenon, shape: rule.shape,
+    damage: clampDamage(rule.damage), control: clampControl(rule.control),
+    duration: rule.duration, radius: rule.radius,
+    telegraph: INTERACTION_LIMITS.telegraph,
+    cooldown: INTERACTION_LIMITS.pairCooldown,
+    weakenMul: INTERACTION_LIMITS.weakenMul,
+    lifeMul: INTERACTION_LIMITS.lifeMul,
     message: rule.name,
-    consumeAttacker: !!fields.consumeAttacker,
-    consumeDefender: !!fields.consumeDefender,
-    ...fields.extra,
+    consumeAttacker: false, consumeDefender: false,
+    ...fields,
   };
 }
 
-function normalizeTarget(targetState) {
-  if (!targetState) return { kind: null };
-  if (typeof targetState === 'string') return { kind: targetState };
-  return { kind: targetState.kind || targetState.type || null, ...targetState };
+// Catégories d'entités reconnues par la grammaire commune.
+const ENTITY_CATEGORIES = ['projectile', 'zone', 'object', 'surface'];
+
+// Résout le contact de deux entités adverses. a/b : { element, category,
+// ult }. Retourne le descripteur (consommation selon les catégories,
+// identique à miroir près) ou null : même élément, ultime impliqué,
+// catégorie inconnue, mode pur.
+function resolveEntityInteraction({ a, b, enabled = true } = {}) {
+  if (!enabled || !a || !b) return null;
+  if (INTERACTION_LIMITS.ultExempt && (a.ult || b.ult)) return null;
+  if (!ENTITY_CATEGORIES.includes(a.category)
+      || !ENTITY_CATEGORIES.includes(b.category)) return null;
+  const rule = interactionFor(a.element, b.element);
+  if (!rule) return null;
+  const aProj = a.category === 'projectile';
+  const bProj = b.category === 'projectile';
+  return descriptor(rule, {
+    triggerKind: 'entity',
+    consumeAttacker: aProj,
+    consumeDefender: bProj,
+  });
 }
 
-// Résout l'interaction entre une attaque entrante et une entité/statut
-// adverse. Retourne un descripteur d'effet pur, ou null si aucune règle
-// v1 ne s'applique à cette collision précise (le moteur laisse alors la
-// collision se résoudre normalement). enabled:false = mode « pur ».
-function resolveInteraction({ attackerElement, defenderElement, moveKind, targetState, enabled = true } = {}) {
-  if (!enabled) return null;
-  const rule = interactionFor(attackerElement, defenderElement);
-  if (!rule) return null;
-  const target = normalizeTarget(targetState);
-  const kind = moveKind || null;
-  const a = attackerElement;
-  const isProjectile = kind === 'projectile' || kind === 'lightning';
-  const targetIsProjectile = target.kind === 'projectile' || target.kind === 'lightning';
-
-  switch (rule.id) {
-    case 'vapeur': {
-      // Projectile contre projectile : destruction mutuelle + vapeur.
-      if (isProjectile && targetIsProjectile) {
-        return effect(rule, {
-          duration: 1.2, consumeAttacker: true, consumeDefender: true,
-          status: { kind: 'steam', blocksVision: true, blocksMovement: false },
-        });
-      }
-      // Jet/zone d'eau sur un combattant en brûlure : extinction.
-      if (a === 'eau' && target.burning) {
-        return effect(rule, { extra: { removeStatus: 'burn' } });
-      }
-      return null;
-    }
-    case 'fonte': {
-      if (a === 'feu' && (target.kind === 'trap' || target.kind === 'zone')) {
-        // Sol gelé fondu : piège supprimé en 0,4 s, flaque glissante 1 s.
-        return effect(rule, {
-          duration: 1, consumeDefender: true,
-          status: { kind: 'slippery-puddle', meltTime: 0.4 },
-          extra: { weakenMul: INTERACTION_LIMITS.weakenMul },
-        });
-      }
-      if (a === 'feu' && target.kind === 'pillar') {
-        return effect(rule, {
-          extra: { durationMul: 0.5, weakenMul: INTERACTION_LIMITS.weakenMul },
-        });
-      }
-      if (a === 'glace' && target.burning) {
-        return effect(rule, { extra: { removeStatus: 'burn' } });
-      }
-      return null;
-    }
-    case 'gel-de-vague': {
-      const glaceHitsWater = a === 'glace' && isProjectile
-        && (target.kind === 'wave' || target.kind === 'zone');
-      const waterHitsGlace = a === 'eau' && (kind === 'wave' || kind === 'zone')
-        && targetIsProjectile;
-      if (glaceHitsWater || waterHitsGlace) {
-        return effect(rule, {
-          duration: 2.5, consumeAttacker: true, consumeDefender: true,
-          status: { kind: 'ice-wall' },
-          extra: { wall: { width: 120, height: 90, hp: 2, platform: true } },
-        });
-      }
-      return null;
-    }
-    case 'paratonnerre': {
-      const lightningHitsPillar = a === 'foudre' && isProjectile && target.kind === 'pillar';
-      const pillarBlocksLightning = a === 'terre' && kind === 'pillar' && targetIsProjectile;
-      if (lightningHitsPillar || pillarBlocksLightning) {
-        return effect(rule, {
-          damageBonus: 3, consumeAttacker: a === 'foudre', consumeDefender: a === 'terre',
-          status: { kind: 'ground-wave', ownerless: true },
-          extra: { radius: 70 },
-        });
-      }
-      return null;
-    }
-    case 'conduction': {
-      const lightningHitsWater = a === 'foudre' && isProjectile
-        && (target.kind === 'zone' || target.kind === 'wave' || target.kind === 'puddle');
-      const waterCoversLightning = a === 'eau'
-        && (kind === 'zone' || kind === 'wave' || kind === 'puddle')
-        && targetIsProjectile;
-      if (lightningHitsWater || waterCoversLightning) {
-        return effect(rule, {
-          damageBonus: 4, duration: 1,
-          consumeAttacker: a === 'foudre', consumeDefender: a === 'eau',
-          status: { kind: 'electrified-zone', stun: 0.25, affectsOwner: true },
-        });
-      }
-      return null;
-    }
-    case 'attise': {
-      // Tornade d'air traversant une flamme : tornade de feu.
-      if (a === 'air' && kind === 'tornado'
-        && (target.kind === 'flame' || target.kind === 'projectile' || target.kind === 'zone')) {
-        return effect(rule, {
-          status: { kind: 'burn', dps: 1, duration: 2 },
-          extra: { transformed: 'tornade-de-feu' },
-        });
-      }
-      // Lame de vent sur un projectile feu, ou projectile feu traversant
-      // une zone/tornade d'air : projectile amplifié.
-      const windFansFire = a === 'air' && isProjectile && targetIsProjectile;
-      const fireThroughWind = a === 'feu' && isProjectile
-        && (target.kind === 'zone' || target.kind === 'tornado');
-      if (windFansFire || fireThroughWind) {
-        return effect(rule, {
-          damageBonus: 2,
-          extra: { sizeMul: 1.3, weakenMul: INTERACTION_LIMITS.weakenMul },
-        });
-      }
-      return null;
-    }
-    default:
-      return null;
+// Résout un coup élémentaire touchant un combattant portant des
+// statuts. statuses : { burn, wet, marked, chill } booléens (statut de
+// l'élément apparié présent). Nettoyage réciproque : le descripteur
+// nomme le statut retiré (celui de l'élément apparié) ; le moteur
+// supprime en échange la pose du statut du coup. null si la paire n'a
+// pas de statut des deux côtés ou si le statut apparié est absent.
+function resolveStatusInteraction({ attackerElement, statuses, enabled = true } = {}) {
+  if (!enabled || !attackerElement || !statuses) return null;
+  const own = STATUS_BY_ELEMENT[attackerElement];
+  if (!own) return null;
+  for (const other of INTERACTION_ELEMENTS) {
+    if (other === attackerElement) continue;
+    const status = STATUS_BY_ELEMENT[other];
+    if (!status || !statuses[status]) continue;
+    const rule = interactionFor(attackerElement, other);
+    if (!rule) continue;
+    return descriptor(rule, {
+      triggerKind: 'status',
+      removeStatus: status,
+      suppressStatus: own,
+    });
   }
+  return null;
+}
+
+// Compatibilité v1 : ancienne signature (attaque entrante × cible).
+// Traduit moveKind/targetState en catégories et délègue à la grammaire
+// commune ; le statut brûlure passe par resolveStatusInteraction.
+function resolveInteraction({
+  attackerElement, defenderElement, moveKind, targetState, enabled = true,
+} = {}) {
+  if (!enabled) return null;
+  const target = typeof targetState === 'string'
+    ? { kind: targetState } : (targetState || {});
+  if (target.kind === 'fighter' || target.burning || target.wet
+      || target.marked || target.chill) {
+    const fx = resolveStatusInteraction({
+      attackerElement,
+      statuses: {
+        burn: !!target.burning, wet: !!target.wet,
+        marked: !!target.marked, chill: !!target.chill,
+      },
+      enabled,
+    });
+    // L'ancien appel ne nommait que la brûlure : ne répondre que si la
+    // paire résolue est bien celle demandée.
+    if (fx && defenderElement
+        && pairKey(attackerElement, defenderElement) !== pairKey(...fx.pair)) {
+      return null;
+    }
+    return fx;
+  }
+  const categoryOf = (kind) => {
+    if (kind === 'projectile' || kind === 'lightning') return 'projectile';
+    if (kind === 'surface' || kind === 'puddle' || kind === 'trap') return 'surface';
+    if (kind === 'object') return 'object';
+    if (kind) return 'zone';
+    return null;
+  };
+  return resolveEntityInteraction({
+    a: { element: attackerElement, category: categoryOf(moveKind) },
+    b: { element: defenderElement, category: categoryOf(target.kind) },
+    enabled,
+  });
 }
 
 // assets-decor.js — Décors générés (sumi-e), post-traités luminance :
@@ -4697,11 +4782,11 @@ const TAU = Math.PI * 2;
 // dit l'élément, dans la matière encre. color2 = encre diluée / accent.
 const ELEMENT_COLORS = {
   feu:    { color: '#c93419', color2: '#e07840', glow: '#c93419' },
-  eau:    { color: '#274156', color2: '#4a7a96', glow: '#274156' },
-  terre:  { color: '#8c5a2b', color2: '#b98a52', glow: '#8c5a2b' },
+  eau:    { color: '#123d78', color2: '#2f6fb4', glow: '#123d78' },
+  terre:  { color: '#9a4d16', color2: '#c47a32', glow: '#9a4d16' },
   air:    { color: '#1f7a6d', color2: '#4aa892', glow: '#1f7a6d' },
-  foudre: { color: '#b8860b', color2: '#e0b84a', glow: '#b8860b' },
-  glace:  { color: '#3d7ea6', color2: '#9cc8de', glow: '#3d7ea6' },
+  foudre: { color: '#eab308', color2: '#ffd91a', glow: '#eab308' },
+  glace:  { color: '#57bfe6', color2: '#b9ecff', glow: '#57bfe6' },
 };
 const DEFAULT_COLORS = { color: '#131210', color2: '#8a7f6a', glow: '#131210' };
 
@@ -4714,9 +4799,11 @@ const INK_ARM_FAR = '#454545';  // bras arrière : gris lisible sur torse/aile
 const PAPER = '#efe6d4';      // papier uni
 const PAPER_HI = '#faf5ea';   // crème (œil, ligne supérieure, flash)
 const CREAM = PAPER_HI;
+const PLATFORM = '#3a3a40';   // anthracite : pieds noirs détachés de la masse
+const PLATFORM_RIM = '#f7efdc'; // liseré clair = surface moteur, appuis lisibles
 const VERM = '#c93419';       // accent unique, J2
 const GOLD = '#c99700';       // accent J1 / marqueurs seulement
-const INDIGO = '#274156';     // eau / ralenti
+const INDIGO = '#123d78';     // eau / ralenti
 
 // Gabarit par élément : épaisseur relative, rayon de poing, longueur
 // des pans du bandeau, accessoire. La hauteur et les appuis ne bougent
@@ -4725,7 +4812,7 @@ const INDIGO = '#274156';     // eau / ralenti
 const ELEMENT_BODY = {
   feu:    { thick: 0.96, fist: 6.8, tail: 1.05, accessory: 'flames' },
   eau:    { thick: 0.94, fist: 6.4, tail: 1.18, accessory: 'fin' },
-  terre:  { thick: 1.16, fist: 8.2, tail: 0.72, accessory: 'pads' },
+  terre:  { thick: 1.36, fist: 9.6, tail: 0.72, accessory: 'pads' },
   air:    { thick: 0.88, fist: 6.0, tail: 1.28, accessory: 'wings' },
   foudre: { thick: 0.92, fist: 6.5, tail: 0.95, accessory: 'bolt' },
   glace:  { thick: 1.02, fist: 7.0, tail: 0.82, accessory: 'crystals' },
@@ -4740,12 +4827,12 @@ const PLAYER_ACCENTS = ['#8a6d00', VERM];
 // Remappage des couleurs moteur connues (particules spawnées par game.js
 // avec les hex néon) vers les encres DA1, au moment du dessin.
 const DA1_REMAP = {
-  '#ff5a26': '#c93419', '#ffb347': '#e07840', '#2196ff': '#274156',
-  '#7fe7ff': '#4a7a96', '#b07a45': '#8c5a2b', '#d9b380': '#b98a52',
-  '#c8ffe8': '#4aa892', '#6fe3b5': '#1f7a6d', '#ffd91a': '#b8860b',
-  '#fff3a0': '#e0b84a', '#7fd4ff': '#3d7ea6', '#dff6ff': '#9cc8de',
-  '#e2e8f0': '#131210', '#38bdf8': '#274156', '#facc15': '#b8860b',
-  '#bae6fd': '#9cc8de', CREAM: '#faf5ea',
+  '#ff5a26': '#c93419', '#ffb347': '#e07840', '#2196ff': '#123d78',
+  '#7fe7ff': '#2f6fb4', '#b07a45': '#9a4d16', '#d9b380': '#c47a32',
+  '#c8ffe8': '#4aa892', '#6fe3b5': '#1f7a6d', '#ffd91a': '#eab308',
+  '#fff3a0': '#ffd91a', '#7fd4ff': '#57bfe6', '#dff6ff': '#b9ecff',
+  '#e2e8f0': '#131210', '#38bdf8': '#123d78', '#facc15': '#eab308',
+  '#bae6fd': '#b9ecff', CREAM: '#faf5ea',
 };
 function inkColor(color) {
   if (typeof color === 'string') return DA1_REMAP[color.toLowerCase()] || color;
@@ -4890,7 +4977,7 @@ const __da1Test = {
   loaded: () => [...decorImages.values()].filter((r) => r.ready).length,
   requested: () => decorImages.size,
   lite: () => DA1_LITE,
-  palette: Object.freeze({ PAPER, PAPER_HI, INK, INK_BODY, INK_FAR, VERM, GOLD, INDIGO }),
+  palette: Object.freeze({ PAPER, PAPER_HI, INK, INK_BODY, INK_FAR, VERM, GOLD, INDIGO, PLATFORM, PLATFORM_RIM }),
   elementColors: Object.freeze(Object.fromEntries(
     Object.entries(ELEMENT_COLORS).map(([k, v]) => [k, Object.freeze({ ...v })]))),
   // Noir plein : gabarits par élément, vérifiables sans rendu.
@@ -6232,10 +6319,14 @@ class ImpactLayer {
 // fondue papier 45 %, dessinée à globalAlpha 0,58 : opacité effective
 // ~20 %), aucun dégradé, aucun élément décor noir pur.
 const ARENA_VISUAL = Object.freeze({
-  parallax: Object.freeze({ bg: 0.1, far: 0.1, mid: 0.25, game: 1, stars: 0.05, ring: 0.14, shards: 0.26, mist: 0.32 }),
+  parallax: Object.freeze({
+    bg: 0.1, far: 0.1, mid: 0.25, game: 1,
+    clouds: 0.1, birds: 0.14, mist: 0.32, water: 0.32, motes: 0.32,
+    stars: 0.05, ring: 0.14, shards: 0.26,
+  }),
   decorAlpha: 0.58,
   horizonFrac: 0.62,
-  ambientMax: 40,        // motes d'ambiance à qualité 1
+  ambientMax: 32,        // poussière de papier à qualité 1 (DECOR_VFX.arena.motes)
   starsMax: 80,
   shardsMax: 10,
   dominantAlphaMax: 0.15,
@@ -6243,8 +6334,170 @@ const ARENA_VISUAL = Object.freeze({
 });
 
 function ambientCountForQuality(quality) {
+  return decorCountForQuality(ARENA_VISUAL.ambientMax, quality);
+}
+
+// ---------------------------------------------------------------------------
+// VFX décoratifs vivants (étape 4/4) — hors attaques, impacts et
+// apparitions : ambiance papier/encre de l'arène, du menu et des
+// cartes de sélection. Règles dures, assertées dans tests/smoke.mjs :
+// - dessinés AVANT plateformes et combattants (jamais par-dessus le
+//   gameplay, aucune hitbox masquée, aucune forme qui se lise comme
+//   une zone dangereuse : ni cercle, ni anneau, ni glyphe élémentaire
+//   dans l'arène, ni trait long droit qui se lise plateforme) ;
+// - alpha plafonné à 0,18 sur papier (contraste décor/papier ~1,4:1
+//   contre ~13:1 pour l'encre pleine des combattants) ;
+// - dérive lente (<= 18 px/s), déterministe (hash, zéro Math.random,
+//   zéro allocation par frame : boucles et chemins groupés) ;
+// - nombre d'éléments proportionnel à la qualité adaptative
+//   (perf.particleScale : 1 / 0,6 / 0,3), budgets d'ops canvas bornés
+//   par écran (opsMax ci-dessous, mesurés par les tests) ;
+// - mouvement réduit (opts.reducedMotion) : temps décoratif figé à 0,
+//   l'image devient strictement statique, gameplay inchangé.
+// ---------------------------------------------------------------------------
+const DECOR_VFX = Object.freeze({
+  alphaMax: 0.18,
+  speedMax: 18, // px/s, dérive décorative maximale
+  arena: Object.freeze({
+    motes: 32, birds: 5, clouds: 4, mist: 3, water: 18, opsMax: 160,
+  }),
+  menu: Object.freeze({ motes: 20, birds: 3, clouds: 1, mist: 1, opsMax: 70 }),
+  preview: Object.freeze({ motes: 8, birds: 2, opsMax: 36 }),
+});
+
+// Nombre d'éléments décoratifs à qualité donnée : proportionnel,
+// jamais zéro tant que max > 0 (le décor s'éclaircit, ne disparaît pas).
+function decorCountForQuality(max, quality) {
+  const m = Math.max(0, Math.floor(num(max, 0)));
+  if (m === 0) return 0;
   const q = clampR(num(quality, 1), 0.3, 1);
-  return Math.round(ARENA_VISUAL.ambientMax * q);
+  return Math.max(1, Math.round(m * q));
+}
+
+// Temps décoratif effectif : figé à 0 en mouvement réduit.
+function decorTime(time, reducedMotion) {
+  return reducedMotion ? 0 : num(time, 0);
+}
+// Position bouclée dans [min, min+span) : dérive continue sans saut.
+function wrapRange(v, min, span) {
+  const r = (v - min) % span;
+  return min + (r < 0 ? r + span : r);
+}
+
+// Poussière de papier : micro-éclats d'encre diluée (1,6 à 5 px),
+// dérive lente, trois teintes groupées (encre pâle, encre, teinte
+// optionnelle). fillRect seul : 1 op par éclat.
+function drawPaperMotes(ctx, count, t, x0, x1, y0, y1, seed, tint) {
+  if (count <= 0) return;
+  const spanX = Math.max(1, x1 - x0), spanY = Math.max(1, y1 - y0);
+  const styles = ['rgba(90,75,55,0.13)', 'rgba(19,18,16,0.16)',
+    tint ? rgba(tint, 0.15) : 'rgba(138,127,106,0.15)'];
+  for (let pass = 0; pass < 3; pass++) {
+    ctx.fillStyle = styles[pass];
+    for (let i = pass; i < count; i += 3) {
+      const driftX = t * (3 + hash(seed + i * 13) * 5);   // 3..8 px/s
+      const driftY = -t * (1.5 + hash(seed + i * 17) * 3); // monte doucement
+      const x = wrapRange(x0 + hash(seed + i * 3 + 1) * spanX + driftX, x0, spanX);
+      const y = wrapRange(y0 + hash(seed + i * 3 + 2) * spanY + driftY
+        + Math.sin(t * 0.35 + i * 1.7) * 3, y0, spanY);
+      const w = 1.8 + hash(seed + i * 7) * 3.8;
+      ctx.fillRect(x, y, w, w > 3.4 ? 1.4 : 1.9);
+    }
+  }
+}
+
+// Oiseaux d'encre lointains : double arc fin, battement lent, traversée
+// horizontale bouclée. 5 ops par oiseau, alpha <= alphaMax.
+function drawInkBirds(ctx, count, t, centerX, baseY, span, scale, seed) {
+  if (count <= 0) return;
+  ctx.strokeStyle = 'rgba(19,18,16,0.18)';
+  ctx.lineWidth = Math.max(1, 1.5 * scale);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < count; i++) {
+    const speed = 7 + hash(seed + i * 11) * 6; // 7..13 px/s
+    const x = wrapRange(centerX - span / 2
+      + hash(seed + i * 5 + 1) * span + t * speed, centerX - span / 2, span);
+    const y = baseY + (hash(seed + i * 5 + 2) - 0.5) * 130 * scale
+      + Math.sin(t * 0.5 + i * 2.1) * 5 * scale;
+    const s = (9 + hash(seed + i * 7) * 7) * scale; // demi-envergure
+    const flap = (0.35 + 0.3 * Math.sin(t * 2.2 + i * 1.9)) * s;
+    ctx.beginPath();
+    ctx.moveTo(x - s, y);
+    ctx.quadraticCurveTo(x - s * 0.45, y - flap, x, y);
+    ctx.quadraticCurveTo(x + s * 0.45, y - flap, x + s, y);
+    ctx.stroke();
+  }
+}
+
+// Bandes de nuage en lavis : trois traits de pinceau ondulés et
+// décalés par bande (jamais une lentille fermée qui se lirait objet),
+// dérive horizontale lente. 8 ops par bande, un seul chemin.
+function drawCloudBands(ctx, count, t, centerX, baseY, span, scale, seed) {
+  if (count <= 0) return;
+  ctx.strokeStyle = 'rgba(120,105,82,0.045)';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < count; i++) {
+    const w = (300 + hash(seed + i * 9) * 380) * scale;
+    const x = wrapRange(centerX - span / 2
+      + hash(seed + i * 9 + 2) * span + t * (2.5 + i), centerX - span / 2, span);
+    const y = baseY + i * 74 * scale + Math.sin(t * 0.11 + i * 2.4) * 4 * scale;
+    ctx.lineWidth = (5 + hash(seed + i * 9 + 1) * 4) * scale;
+    ctx.beginPath();
+    for (let s = 0; s < 3; s++) {
+      const len = w * (0.78 - s * 0.18);
+      const x0 = x - len / 2 + (hash(seed + i * 13 + s * 7) - 0.5) * 150 * scale;
+      const y0 = y + s * 11 * scale;
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(x0 + len * 0.5,
+        y0 - (12 + hash(seed + i * 17 + s) * 12) * scale, x0 + len, y0 + 4 * scale);
+    }
+    ctx.stroke();
+  }
+}
+
+// Brume d'horizon vivante : segments ondulés interrompus (jamais un
+// trait droit continu qui se lirait plateforme), phase lente.
+// 10 ops par bande (4 segments groupés en un chemin).
+function drawMistBands(ctx, count, t, centerX, baseY, span, scale, seed) {
+  if (count <= 0) return;
+  ctx.lineCap = 'round';
+  for (let b = 0; b < count; b++) {
+    const y = baseY + b * 34 * scale;
+    ctx.strokeStyle = `rgba(250,245,234,${0.10 - b * 0.02})`;
+    ctx.lineWidth = (7 - b * 1.6) * scale;
+    ctx.beginPath();
+    for (let s = 0; s < 4; s++) {
+      const segW = span / 4;
+      const x0 = centerX - span / 2 + s * segW
+        + Math.sin(t * 0.07 + b * 1.8 + s * 2.6) * 26 * scale;
+      const x1 = x0 + segW * (0.52 + hash(seed + b * 7 + s) * 0.2);
+      ctx.moveTo(x0, y + Math.sin(t * 0.13 + s * 1.7 + b) * 2.5 * scale);
+      ctx.quadraticCurveTo((x0 + x1) / 2,
+        y - 5 * scale + Math.sin(t * 0.1 + s) * 2 * scale, x1, y);
+    }
+    ctx.stroke();
+  }
+}
+
+// Reflets d'eau sous l'horizon : courts traits d'encre diluée
+// interrompus, dérive latérale bouclée. Un seul chemin groupé :
+// 2 ops par trait + 2.
+function drawWaterLines(ctx, count, t, centerX, baseY, span, scale, seed) {
+  if (count <= 0) return;
+  ctx.strokeStyle = 'rgba(18,61,120,0.09)';
+  ctx.lineWidth = Math.max(1, 2 * scale);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let i = 0; i < count; i++) {
+    const row = hash(seed + i * 3 + 1);
+    const y = baseY + row * 190 * scale;
+    const len = (20 + hash(seed + i * 3 + 2) * 34) * scale;
+    const x = wrapRange(centerX - span / 2
+      + hash(seed + i * 3) * span + t * (4 + row * 5), centerX - span / 2, span);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y);
+  }
+  ctx.stroke();
 }
 
 // Élément dominant = qui mène le match (vies, puis % subi, puis jauge
@@ -6322,6 +6575,14 @@ function drawArena(ctx, time = 0, opts = {}) {
   // camY + (0,62-0,5)*720/scale. À camY=-90, scale 0,92 : ~+4, la
   // ligne d'eau du lavis tombe juste sous la plateforme principale.
   const horizonY = camY + (ARENA_VISUAL.horizonFrac - 0.5) * 720 / camScale;
+  // Décor vivant (DECOR_VFX) : temps figé en mouvement réduit, nombre
+  // d'éléments proportionnel à la qualité, échelle compensée au dézoom
+  // pour rester visible sans grossir au zoom proche. Tout est dessiné
+  // avant les plateformes, donc derrière le gameplay.
+  const tDecor = decorTime(time, opts.reducedMotion);
+  const decorScale = clampR(0.92 / camScale, 1, 2.2);
+  const decorSpan = Math.max(2050, 1650 / camScale);
+  const par = ARENA_VISUAL.parallax;
   ctx.save();
 
   // Papier plein cadre (couvre les limites ±1180/-1850/780) : c'est
@@ -6355,6 +6616,16 @@ function drawArena(ctx, time = 0, opts = {}) {
     drawRidge(ctx, bgX * 1.02, horizonY - 6, 3000, 120, 97, 'rgba(138,127,106,0.10)');
   }
 
+  // Ciel vivant (parallaxes 0,1 / 0,14) : bandes de nuage en lavis et
+  // oiseaux d'encre lointains, au-dessus de la plateforme haute
+  // (base à horizon-330), derrière les crêtes intermédiaires.
+  drawCloudBands(ctx, decorCountForQuality(DECOR_VFX.arena.clouds, quality),
+    tDecor, camX * (1 - par.clouds), horizonY - 430 * decorScale,
+    decorSpan, decorScale, 1201);
+  drawInkBirds(ctx, decorCountForQuality(DECOR_VFX.arena.birds, quality),
+    tDecor, camX * (1 - par.birds), horizonY - 330 * decorScale,
+    decorSpan, decorScale, 1307);
+
   // Plan intermédiaire (parallaxe 0,25) : silhouette code de crêtes
   // seedées très pâles devant le lavis, derrière le jeu. Deux crêtes
   // décalées, alpha <= 0,16 : profondeur sans concurrence.
@@ -6373,6 +6644,22 @@ function drawArena(ctx, time = 0, opts = {}) {
   ctx.strokeStyle = rgba(VERM, 0.5);
   ctx.lineWidth = 3;
   line(ctx, -34, horizonY + 58, 34, horizonY + 58);
+
+  // Eau et air vivants (parallaxe 0,32) : brume ondulée interrompue,
+  // reflets courts sous l'horizon, poussière de papier en dérive.
+  // Teinte poussière = lumière dominante diluée (information déjà
+  // portée par le filet des plateformes, ici alpha 0,13 seulement).
+  const nearX = camX * (1 - par.motes);
+  drawMistBands(ctx, decorCountForQuality(DECOR_VFX.arena.mist, quality),
+    tDecor, nearX, horizonY + 76 * decorScale, decorSpan, decorScale, 1409);
+  drawWaterLines(ctx, decorCountForQuality(DECOR_VFX.arena.water, quality),
+    tDecor, camX * (1 - par.water), horizonY + 104 * decorScale,
+    decorSpan, decorScale, 1511);
+  drawPaperMotes(ctx, ambientCountForQuality(quality), tDecor,
+    nearX - decorSpan / 2, nearX + decorSpan / 2,
+    camY * (1 - par.motes) - 460 * decorScale,
+    camY * (1 - par.motes) + 360 * decorScale,
+    1607, light && light.element ? light.color : null);
 
   // Grain de la feuille, discret, fixe (pas de parallaxe : c'est le
   // papier, pas le décor). Réduit pour financer les plans de fond
@@ -6427,7 +6714,7 @@ function drawThinPlatform(ctx, p, light) {
   const { x, y, w } = p;
   const seed = Math.round(x * 3 + y);
   ctx.save();
-  ctx.fillStyle = INK;
+  ctx.fillStyle = PLATFORM;
   ctx.beginPath();
   ctx.moveTo(x, y + 3);
   ctx.lineTo(x + w, y + 3);
@@ -6444,12 +6731,13 @@ function drawThinPlatform(ctx, p, light) {
   ctx.moveTo(x + 18, y + 8);
   ctx.quadraticCurveTo(x + w / 2, y + 15, x + w - 18, y + 8);
   ctx.stroke();
-  // Dessus crème : bord supérieur = surface moteur exacte.
-  ctx.fillStyle = CREAM;
-  ctx.fillRect(x, y, w, 3);
+  // Liseré clair épais : bord supérieur = surface moteur exacte,
+  // pieds noirs lisibles sur l'anthracite même au dézoom.
+  ctx.fillStyle = PLATFORM_RIM;
+  ctx.fillRect(x, y, w, 4.5);
   if (light && light.element) {
     ctx.fillStyle = rgba(light.color, clampR(light.intensity * 2.2, 0, 0.4));
-    ctx.fillRect(x, y + 3, w, 2);
+    ctx.fillRect(x, y + 4.5, w, 2);
   }
   ctx.restore();
 }
@@ -6462,7 +6750,7 @@ function drawMainPlatform(ctx, light) {
   ctx.save();
   const { left, right, top } = MAIN;
   const keelY = top + 66;
-  ctx.fillStyle = INK;
+  ctx.fillStyle = PLATFORM;
   ctx.beginPath();
   ctx.moveTo(left, top + 3.5);
   ctx.lineTo(right, top + 3.5);
@@ -6486,15 +6774,16 @@ function drawMainPlatform(ctx, light) {
     ctx.quadraticCurveTo(0, top + off + 22, right - 76, top + off);
     ctx.stroke();
   }
-  // Dessus crème plat : bord supérieur = surface moteur exacte.
-  ctx.fillStyle = CREAM;
-  ctx.fillRect(left, top, right - left, 3.5);
+  // Liseré clair plat : bord supérieur = surface moteur exacte,
+  // semelles noires détachées de la masse anthracite.
+  ctx.fillStyle = PLATFORM_RIM;
+  ctx.fillRect(left, top, right - left, 5.5);
   if (light && light.element) {
     ctx.fillStyle = rgba(light.color, clampR(light.intensity * 2.2, 0, 0.4));
-    ctx.fillRect(left, top + 3.5, right - left, 2.2);
+    ctx.fillRect(left, top + 5.5, right - left, 2.2);
   }
   // Marques d'encre aux extrémités : le bord se lit sans halo.
-  ctx.fillStyle = INK;
+  ctx.fillStyle = PLATFORM;
   for (const cx of [left + 3, right - 3]) {
     ctx.beginPath();
     ctx.moveTo(cx, top - 8);
@@ -7214,6 +7503,142 @@ const CROUCH_POSES = {
   },
 };
 const CROUCH_DEFAULT = CROUCH_POSES.glace;
+
+// Poses de repos pleines par élément (étape 1/4, ordre Wez 2026-12-27 :
+// « bras bâtons bien mieux, resting position par élément plus
+// naturelle »). Avant : une seule garde générique + offsets de
+// signature — les six repos se lisaient comme le même personnage
+// penché différemment, bras repliés collés au torse. Après : chaque
+// identité a sa posture anatomique complète (appuis, bassin, torse,
+// tête, deux bras bâtons deux segments avant noir / arrière gris,
+// aucun contour blanc — drawArm inchangé), segments 10-19 px, coudes
+// pliés 60-140°, mains hors du torse, chevilles -3,5 semelle à plat
+// sauf appuis sur pointe assumés (air, talon arrière feu/foudre).
+// Micro-mouvement propre (micro) : respiration/rebond/transfert de
+// poids bornés ~2,5 px max sur les mains, pieds plantés, aucun goofy.
+// La pose sert aussi de base à la transition accroupi (continuité
+// repos -> crouch sans pop) ; les blends d'état existants portent
+// repos -> course (0,12 s) et repos -> attaque (0,03 s startup).
+const REST_POSES = {
+  // Feu, boxeur rushdown : garde haute (poings hauteur menton, coudes
+  // bas), torse penché, appui avant planté, talon arrière levé prêt à
+  // bondir, rebond léger sur les appuis.
+  feu: {
+    hip: [1, -45], chest: [6, -70], head: [10, -83], lean: 0.07, squashX: 1.0,
+    armF: [[8, -68], [18, -54], [24, -67]],
+    armB: [[4, -69], [-4, -53], [9, -62]],
+    legF: [[2, -45], [13, -25], [13, -3.5]],
+    legB: [[0, -45], [-6, -27], [-14, -5]],
+    toeF: [19, 0], heelF: [9.5, 0], toeB: [-8, 0], heelB: [-16, -6],
+    micro: { bounce: 1.7, bounceRate: 5.4, sway: 0.5, swayRate: 2.7, guard: 1.5, guardRate: 5.4, lag: 0.2 },
+  },
+  // Eau, lutteur fluide : appuis écartés souples, bras courbes ouverts
+  // (avant tendu bas devant, arrière relevé en retard), transfert de
+  // poids lent, bras déphasés derrière le torse.
+  eau: {
+    hip: [-1, -45], chest: [2, -70], head: [5, -84], lean: 0.02, squashX: 1.01,
+    armF: [[4, -68], [16, -56], [27, -62]],
+    armB: [[1, -68], [-13, -55], [-20, -64]],
+    legF: [[0, -45], [13, -24], [15, -3.5]],
+    legB: [[-2, -45], [-9, -25], [-14, -3.5]],
+    toeF: [20, 0], heelF: [10.5, 0], toeB: [-7, 0], heelB: [-16.5, 0],
+    micro: { bounce: 0, bounceRate: 0, sway: 2.0, swayRate: 1.5, guard: 1.6, guardRate: 1.9, lag: 0.9 },
+  },
+  // Terre, colosse ancré bas : bassin bas, base très large, garde
+  // basse lourde mains écartées, respiration lente à peine visible.
+  terre: {
+    hip: [0, -42], chest: [3, -66], head: [6, -80], lean: 0.03, squashX: 1.06,
+    armF: [[5, -64], [17, -49], [27, -55]],
+    armB: [[1, -64], [-12, -50], [-21, -57]],
+    legF: [[2, -42], [17, -22], [20, -3.5]],
+    legB: [[-2, -42], [-14, -22], [-20, -3.5]],
+    toeF: [26, 0], heelF: [16.5, 0], toeB: [-14, 0], heelB: [-23.5, 0],
+    micro: { bounce: 0, bounceRate: 0, sway: 0.4, swayRate: 0.8, guard: 0.5, guardRate: 1.2, lag: 0.3 },
+  },
+  // Air, acrobate léger : bassin haut, appuis sur pointes talons
+  // levés, bras ouverts en ailes équilibrées, flottement lent.
+  air: {
+    hip: [0, -49], chest: [3, -73], head: [6, -87], lean: 0.04, squashX: 0.95,
+    armF: [[5, -71], [17, -70], [28, -73]],
+    armB: [[2, -71], [-13, -63], [-24, -70]],
+    legF: [[1, -49], [9, -27], [10, -6]],
+    legB: [[-1, -49], [-7, -28], [-10, -6]],
+    toeF: [17, 0], heelF: [8, -7], toeB: [-3, 0], heelB: [-12, -7],
+    micro: { bounce: 1.2, bounceRate: 1.7, sway: 1.1, swayRate: 1.3, guard: 1.3, guardRate: 2.1, lag: 0.5 },
+  },
+  // Foudre, duelliste de profil : torse tourné, bras avant en lame
+  // horizontale précise main hauteur d'épaule, bras arrière en
+  // contrepoids bas, jambe arrière longue talon levé, tension rapide
+  // à faible amplitude.
+  foudre: {
+    hip: [2, -46], chest: [8, -70], head: [12, -84], lean: 0.09, squashX: 0.99,
+    armF: [[10, -68], [21, -67], [32, -68]],
+    armB: [[6, -69], [-6, -57], [-15, -65]],
+    legF: [[3, -46], [14, -25], [16, -3.5]],
+    legB: [[1, -46], [-9, -26], [-19, -4.5]],
+    toeF: [22, 0], heelF: [12.5, 0], toeB: [-13, 0], heelB: [-21, -5],
+    micro: { bounce: 0.5, bounceRate: 6.5, sway: 0.3, swayRate: 3.0, guard: 0.6, guardRate: 6.5, lag: 0 },
+  },
+  // Glace, trappeur rigide : posture droite symétrique, avant-bras
+  // verticaux angles droits des deux côtés, appuis symétriques,
+  // quasi-immobilité (micro-mouvement minimal).
+  glace: {
+    hip: [0, -47], chest: [2, -72], head: [4, -86], lean: -0.01, squashX: 0.99,
+    armF: [[4, -70], [16, -57], [16, -73]],
+    armB: [[1, -70], [-12, -57], [-12, -72]],
+    legF: [[1, -47], [10, -25], [11, -3.5]],
+    legB: [[-1, -47], [-9, -25], [-11, -3.5]],
+    toeF: [17, 0], heelF: [7.5, 0], toeB: [-5, 0], heelB: [-14.5, 0],
+    micro: { bounce: 0, bounceRate: 0, sway: 0.15, swayRate: 0.9, guard: 0.25, guardRate: 1.1, lag: 0 },
+  },
+};
+const REST_DEFAULT = REST_POSES.glace;
+
+// Pose de repos instanciée à l'instant time : copie profonde de la
+// table + micro-mouvement (rebond vertical pieds plantés, transfert
+// de poids latéral, garde des mains déphasée par lag). Pur.
+function restPoseOf(element, time = 0, seed = 0) {
+  const r = REST_POSES[element] || REST_DEFAULT;
+  const m = r.micro;
+  const cp = (p) => [p[0], p[1]];
+  const cpLimb = (l) => l.map(cp);
+  const pose = {
+    hip: cp(r.hip), chest: cp(r.chest), head: cp(r.head),
+    armF: cpLimb(r.armF), armB: cpLimb(r.armB),
+    legF: cpLimb(r.legF), legB: cpLimb(r.legB),
+    toeF: cp(r.toeF), heelF: cp(r.heelF), toeB: cp(r.toeB), heelB: cp(r.heelB),
+    lean: r.lean, squashX: r.squashX, squashY: 1, bob: 0, roll: 0,
+  };
+  // Rebond/flottement : soulève bassin, torse, tête, épaules ; les
+  // mains suivent à moitié, les pieds ne bougent pas (genoux vivants).
+  const bounce = m.bounceRate > 0
+    ? (0.5 - 0.5 * Math.cos(time * m.bounceRate + seed)) * m.bounce : 0;
+  pose.hip[1] -= bounce * 0.8;
+  pose.chest[1] -= bounce;
+  pose.head[1] -= bounce;
+  pose.armF[0][1] -= bounce; pose.armB[0][1] -= bounce;
+  pose.armF[1][1] -= bounce * 0.7; pose.armB[1][1] -= bounce * 0.7;
+  pose.armF[2][1] -= bounce * 0.5; pose.armB[2][1] -= bounce * 0.5;
+  pose.legF[0][1] -= bounce * 0.8; pose.legB[0][1] -= bounce * 0.8;
+  // Transfert de poids : le haut du corps dérive lentement, les bras
+  // suivent avec le retard d'identité (eau surtout).
+  const sway = Math.sin(time * m.swayRate + seed) * m.sway;
+  const swayArm = Math.sin(time * m.swayRate + seed - m.lag) * m.sway;
+  pose.hip[0] += sway * 0.4;
+  pose.chest[0] += sway * 0.7;
+  pose.head[0] += sway * 0.8;
+  pose.legF[0][0] += sway * 0.4; pose.legB[0][0] += sway * 0.4;
+  for (const key of ['armF', 'armB']) {
+    pose[key][0][0] += sway * 0.7;
+    pose[key][1][0] += swayArm * 0.85;
+    pose[key][2][0] += swayArm;
+  }
+  // Garde vivante : mains en opposition douce, coudes à moitié.
+  const guard = Math.sin(time * m.guardRate + seed * 2 - m.lag) * m.guard;
+  pose.armF[2][1] += guard; pose.armF[1][1] += guard * 0.5;
+  pose.armB[2][1] -= guard; pose.armB[1][1] -= guard * 0.5;
+  return pose;
+}
 
 // Pose en coordonnées locales : x vers l'avant du personnage, pieds en (0,0),
 // y vers le bas (donc valeurs négatives vers le haut). ~92 px de haut.
@@ -9717,19 +10142,10 @@ function computePose(f, time) {
       // tête synchrone de la hurtbox, interpolée linéairement.
       const k = rawAmt + (smoother01(rawAmt) - rawAmt) * 0.35;
       const tgt = CROUCH_POSES[f.element] || CROUCH_DEFAULT;
-      const breathe = Math.sin(time * 2.3 + seed);
-      const shift = Math.sin(time * 0.9 + seed) * 2.6;
-      const guard = Math.sin(time * 3.1 + seed * 2) * 2.2;
-      const base = {
-        hip: [shift * 0.5, -47.5],
-        chest: [3 + shift * 0.7, -72 + breathe * 0.9],
-        head: [5 + shift * 0.8 + Math.sin(time * 1.4 + seed) * 1.6, -85 + breathe * 0.9],
-        armF: [[4 + shift * 0.7, -70], [13, -57 + guard * 0.5], [19 + guard * 0.4, -64 + guard]],
-        armB: [[2 + shift * 0.7, -70], [-9, -56 - guard * 0.5], [-4 - guard * 0.4, -67 - guard]],
-        legF: [[1 + shift * 0.4, -47.5], [10, -26], [11, -3.5]],
-        legB: [[-1 + shift * 0.4, -47.5], [-9, -26], [-11, -3.5]],
-        toeF: [17, 0], heelF: [7.5, 0], toeB: [-5, 0], heelB: [-14.5, 0],
-      };
+      // Base = pose de repos de l'élément, micro-mouvement compris :
+      // à k=0 la pose accroupie égale exactement le repos (transition
+      // sans pop), l'identité se replie vers la pose accroupie propre.
+      const base = restPoseOf(f.element, time, seed);
       // Semelle cible par défaut : à plat sous la cheville, pointe avant.
       const soleOf = (ankle) => ({
         toe: [ankle[0] + 6, Math.min(0, ankle[1] + 3.5)],
@@ -9744,10 +10160,10 @@ function computePose(f, time) {
       };
       const mixPtC = (a, b) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
       const mixLimbC = (a, b) => a.map((p, i) => mixPtC(p, b[i]));
-      pose.bob = lerp(breathe * 1.7, 0, k);
-      pose.squashY = lerp(1 + breathe * 0.018, 1, k);
-      pose.squashX = lerp(1 - breathe * 0.012, tgt.squashX, k);
-      pose.lean = lerp(shift * 0.008, tgt.lean, k);
+      pose.bob = lerp(base.bob, 0, k);
+      pose.squashY = lerp(base.squashY, 1, k);
+      pose.squashX = lerp(base.squashX, tgt.squashX, k);
+      pose.lean = lerp(base.lean, tgt.lean, k);
       pose.hip = mixPtC(base.hip, target.hip);
       pose.chest = mixPtC(base.chest, target.chest);
       pose.head = mixPtC(base.head, target.head);
@@ -9778,33 +10194,27 @@ function computePose(f, time) {
     }
     case 'idle':
     default: {
-      // Respiration, transfert de poids lent, micro-mouvements de garde.
-      const breathe = Math.sin(time * 2.3 + seed);
-      const shift = Math.sin(time * 0.9 + seed) * 2.6;
-      const guard = Math.sin(time * 3.1 + seed * 2) * 2.2;
-      const headTilt = Math.sin(time * 1.4 + seed) * 1.6;
-      pose.bob = breathe * 1.7;
-      pose.squashY = 1 + breathe * 0.018;
-      pose.squashX = 1 - breathe * 0.012;
-      pose.lean = shift * 0.008;
-      // Bassin relevé, chevilles au-dessus de la semelle : genoux
-      // souplement pliés des deux côtés, jamais verrouillés ni en
-      // squat asymétrique (avant : 28° / 62°).
-      pose.hip = [shift * 0.5, -47.5];
-      pose.chest = [3 + shift * 0.7, -72 + breathe * 0.9];
-      pose.head = [5 + shift * 0.8 + headTilt, -85 + breathe * 0.9];
-      // Garde noir plein : pieds écartés ~0,8 D, genoux fléchis,
-      // poings à hauteurs différentes, bras arrière visible, espaces
-      // négatifs conservés malgré l'épaisseur pleine.
-      pose.armF = [[4 + shift * 0.7, -70], [13, -57 + guard * 0.5], [19 + guard * 0.4, -64 + guard]];
-      pose.armB = [[2 + shift * 0.7, -70], [-9, -56 - guard * 0.5], [-4 - guard * 0.4, -67 - guard]];
-      pose.legF = [[1 + shift * 0.4, -47.5], [10, -26], [11, -3.5]];
-      pose.legB = [[-1 + shift * 0.4, -47.5], [-9, -26], [-11, -3.5]];
+      // Pose de repos pleine par élément (REST_POSES) + micro-mouvement
+      // d'identité. La signature d'état ci-dessous est amortie (0,3) :
+      // elle renforce sans déformer la posture dessinée.
+      const rest = restPoseOf(f.element, time, seed);
+      pose.bob = rest.bob; pose.roll = rest.roll;
+      pose.squashX = rest.squashX; pose.squashY = rest.squashY;
+      pose.lean = rest.lean;
+      pose.hip = rest.hip; pose.chest = rest.chest; pose.head = rest.head;
+      pose.armF = rest.armF; pose.armB = rest.armB;
+      pose.legF = rest.legF; pose.legB = rest.legB;
+      pose.toeF = rest.toeF; pose.heelF = rest.heelF;
+      pose.toeB = rest.toeB; pose.heelB = rest.heelB;
       applyLanding();
       break;
     }
   }
-  applyElementPosture(pose, f, time, pose.crouchK);
+  // Posture élémentaire : déjà incarnée dans la pose de repos, donc
+  // nulle en idle, progressive pendant l'accroupissement (continuité
+  // à k=0), pleine dans les autres états comme avant.
+  applyElementPosture(pose, f, time, pose.crouchK,
+    state === 'idle' ? 0 : state === 'crouch' ? pose.crouchK : 1);
   // Vague 3 : multiplication par le MotionProfile de l'élément. Coups :
   // keyframe tracks + lags ; états : signature propre. Course/saut/chute
   // sont traités dans refinePoseV3 (la démarche y écrase la pose brute).
@@ -9812,7 +10222,8 @@ function computePose(f, time) {
       state === 'grab' || state === 'throw') {
     applyAttackProfile(pose, f, anim, state);
   } else if (state === 'idle' || state === 'shield') {
-    applyStateSignature(pose, f, time, state, state === 'shield' ? 1.15 : 1);
+    // Repos : signature amortie, la pose pleine porte l'identité.
+    applyStateSignature(pose, f, time, state, state === 'shield' ? 1.15 : 0.3);
   } else if (state === 'hurt') {
     const speedK = clampR(Math.hypot(vx, vy) / 700, 0.35, 1.35);
     applyStateSignature(pose, f, time, state, speedK);
@@ -9820,10 +10231,11 @@ function computePose(f, time) {
     applyStateSignature(pose, f, time, state, 0.9);
   } else if (state === 'crouch') {
     // Accroupi : signature amortie, tête alignée sur la hurtbox 54 px.
+    // Échelle continue depuis le repos (0,3 à k=0, comme l'idle).
     const sigPose = { ...pose, hip: [...pose.hip], chest: [...pose.chest], head: [...pose.head] };
-    applyStateSignature(pose, f, time, state, 0.32 * pose.crouchK);
-    pose.head[1] = sigPose.head[1];
-    pose.chest[1] = sigPose.chest[1];
+    applyStateSignature(pose, f, time, state, lerp(0.3, 0.32, pose.crouchK));
+    pose.head[1] = lerp(pose.head[1], sigPose.head[1], pose.crouchK);
+    pose.chest[1] = lerp(pose.chest[1], sigPose.chest[1], pose.crouchK);
   } else if (state === 'dead') {
     applyStateSignature(pose, f, time, state, 0.5);
   }
@@ -10244,6 +10656,9 @@ function spinePoints(pose, localVx) {
 // Rythme respiratoire par élément (rad/s) : la phase vit dans le cache et
 // s'intègre avec dt, jamais remise à zéro au changement d'état.
 const BREATH_RATE = { feu: 2.9, eau: 2.0, terre: 1.6, air: 2.4, foudre: 3.3, glace: 1.8 };
+// Amplitude respiratoire par identité : glace quasi figée, terre
+// lourde et lente, eau/air souples. Bornée : jamais goofy.
+const BREATH_AMP = { feu: 0.8, eau: 1.0, terre: 0.45, air: 0.9, foudre: 0.55, glace: 0.25 };
 
 // Écart bras/torse minimal (garde et course) : la main cible, puis
 // le coude après IK, sont repoussés hors de l'axe du torse jusqu'à
@@ -10600,8 +11015,9 @@ function refinePoseV3(pose, f, cache, dt) {
   cache.breathPhase += dt * (BREATH_RATE[f.element] || 2.2);
   const calm = state === 'hurt' || state === 'dead' || state === 'dodge' || state === 'ult';
   if (!calm) {
-    const ampBr = (state === 'attack' || state === 'special' || state === 'run') ? 0.35
-      : state === 'crouch' ? 0.4 : 1; // accroupi : tête alignée hurtbox, mains au sol
+    const ampBr = ((state === 'attack' || state === 'special' || state === 'run') ? 0.35
+      : state === 'crouch' ? 0.4 : 1) // accroupi : tête alignée hurtbox, mains au sol
+      * (BREATH_AMP[f.element] ?? 1);
     const br = Math.sin(cache.breathPhase + seedPhase(f));
     const sway = Math.sin(cache.breathPhase * 0.47 + seedPhase(f)) * 0.8 * ampBr;
     pose.chest[1] += br * 0.9 * ampBr;
@@ -10781,7 +11197,7 @@ function springHead(pose, cache, dt, stiff = false) {
 // Crochets de test numérique (IK, démarche, colonne) : purs, sans effet de bord.
 const __animTest = {
   solveIK, gaitFoot, gaitParams, gaitPelvis, spinePoints, blendDurationFor, strikeCurve, parseAnim, computePose,
-  BLAST_R, CROUCH_POSES, MOTION_PROFILES, motionProfileOf, archetypeOf,
+  BLAST_R, CROUCH_POSES, REST_POSES, restPoseOf, MOTION_PROFILES, motionProfileOf, archetypeOf,
   gaitStateOf: (f) => {
     const c = renderCache.get(f);
     return c ? {
@@ -10990,28 +11406,29 @@ function applyFootAnchor(pose, f, cache, x, y, facing, state) {
 // Accroupi (crouchK > 0), les offsets verticaux sont amortis : la tête
 // doit rester alignée sur le sommet de hurtbox 54 px et les appuis au
 // sol, l'identité passe alors par la pose accroupie elle-même.
-function applyElementPosture(pose, f, time, crouchK = 0) {
-  const vK = 1 - clampR(crouchK, 0, 1) * 0.85;
+function applyElementPosture(pose, f, time, crouchK = 0, scale = 1) {
+  if (scale <= 0) return pose;
+  const vK = (1 - clampR(crouchK, 0, 1) * 0.85) * scale;
   switch (f.element) {
     case 'feu': // penché en avant, agressif, garde haute vive
-      pose.lean += 0.05; pose.chest[0] += 3; pose.head[0] += 2;
+      pose.lean += 0.05 * scale; pose.chest[0] += 3 * scale; pose.head[0] += 2 * scale;
       break;
     case 'eau': // souple, ondulation lente
       pose.bob += Math.sin(time * 2.6 + seedPhase(f)) * 1.1 * vK;
-      pose.lean -= 0.012;
+      pose.lean -= 0.012 * scale;
       break;
     case 'terre': // massif, bas sur les appuis, garde basse ancrée
-      pose.squashX *= 1.07; pose.hip[1] += 3 * vK; pose.chest[1] += 2 * vK;
-      pose.lean -= 0.02;
+      pose.squashX *= 1 + 0.07 * scale; pose.hip[1] += 3 * vK; pose.chest[1] += 2 * vK;
+      pose.lean -= 0.02 * scale;
       break;
     case 'air': // léger, presque en lévitation, garde ouverte
-      pose.squashX *= 0.93; pose.bob -= 2.2 * vK; pose.lean += 0.025;
+      pose.squashX *= 1 - 0.07 * scale; pose.bob -= 2.2 * vK; pose.lean += 0.025 * scale;
       break;
     case 'foudre': // tendu, prêt à partir
-      pose.lean += 0.022; pose.head[0] += 1.5;
+      pose.lean += 0.022 * scale; pose.head[0] += 1.5 * scale;
       break;
     case 'glace': // droit, haut, impassible, garde symétrique
-      pose.lean -= 0.03; pose.head[1] -= 2 * vK; pose.chest[1] -= 1.5 * vK;
+      pose.lean -= 0.03 * scale; pose.head[1] -= 2 * vK; pose.chest[1] -= 1.5 * vK;
       break;
     default:
       break;
@@ -11052,15 +11469,21 @@ function drawElementBack(ctx, element, chest, facing, cols, t) {
         wx - facing * len, wy + i * 7 + flap);
       ctx.quadraticCurveTo(wx - facing * 8, wy + 5.5 + i * 4.5, wx, wy + 5 + i * 4.5);
       ctx.closePath();
-      // Couloir papier sous le remplissage : seul le bord extérieur
-      // (~0,15 D) sépare l'aile du dos, le lobe reste plein turquoise.
-      ctx.strokeStyle = PAPER_HI;
-      ctx.lineWidth = 8.4;
-      ctx.stroke();
-      ctx.fillStyle = cols.color;
+      // Aile teintée translucide (correction Gemini) : opacité
+      // réduite et trait teinté, plus de halo blanc épais ni de
+      // masse pleine qui rivalise avec le bras gris et le torse.
+      ctx.fillStyle = rgba(cols.color, 0.52);
       ctx.fill();
-      ctx.strokeStyle = rgba(INK, 0.75);
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = rgba(mix(cols.color, INK, 0.3), 0.78);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      // Nervure interne teintée, même opacité contenue.
+      ctx.strokeStyle = rgba(cols.color2, 0.55);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(wx - facing * 3, wy + 2 + i * 4.5);
+      ctx.quadraticCurveTo(wx - facing * (len * 0.55), wy - 3 + i * 6 + flap,
+        wx - facing * (len - 3), wy + i * 7 + flap);
       ctx.stroke();
     }
   } else if (element === 'eau') {
@@ -11078,16 +11501,16 @@ function drawElementBack(ctx, element, chest, facing, cols, t) {
     ctx.stroke();
   } else if (element === 'terre') {
     ctx.beginPath();
-    ctx.moveTo(bx + facing * 4, by - 14);
-    ctx.lineTo(bx - facing * 12, by - 20);
-    ctx.lineTo(bx - facing * 17, by - 2);
-    ctx.lineTo(bx - facing * 10, by + 16);
-    ctx.lineTo(bx + facing * 5, by + 12);
+    ctx.moveTo(bx + facing * 5, by - 17);
+    ctx.lineTo(bx - facing * 14, by - 24);
+    ctx.lineTo(bx - facing * 20, by - 2);
+    ctx.lineTo(bx - facing * 12, by + 19);
+    ctx.lineTo(bx + facing * 6, by + 14);
     ctx.closePath();
     outlined(INK);
     ctx.strokeStyle = cols.color;
     ctx.lineWidth = 2;
-    line(ctx, bx - facing * 10, by - 12, bx - facing * 4, by + 8);
+    line(ctx, bx - facing * 12, by - 14, bx - facing * 5, by + 10);
   }
   ctx.restore();
 }
@@ -11146,7 +11569,7 @@ function drawElementCrest(ctx, element, head, facing, cols, t) {
         [[hx - facing * 2, hy + 1],
          [hx - facing * (9 + i * 4), hy - 9 - i * 3 + sway],
          [hx - facing * (18 + i * 6), hy - 5 - i * 6 + sway]],
-        [5.5, 4.4, 1.6], i ? cols.color : cols.color2, rgba(INK, 0.7));
+        [5.5, 4.4, 1.6], rgba(i ? cols.color : cols.color2, 0.72), rgba(mix(cols.color, INK, 0.3), 0.65));
     }
   } else if (element === 'eau') {
     const bobY = Math.sin(t * 4.4) * 1.8;
@@ -11185,11 +11608,11 @@ function drawElementShoulders(ctx, element, chest, facing, cols) {
     const cx = chest[0] + facing * s * 6;
     const cy = chest[1] - 2;
     ctx.beginPath();
-    ctx.moveTo(cx - 8, cy + 4);
-    ctx.lineTo(cx - 5, cy - 5);
-    ctx.lineTo(cx + 3, cy - 7.5);
-    ctx.lineTo(cx + 8.5, cy - 1);
-    ctx.lineTo(cx + 6, cy + 5);
+    ctx.moveTo(cx - 9.6, cy + 4.8);
+    ctx.lineTo(cx - 6, cy - 6);
+    ctx.lineTo(cx + 3.6, cy - 9);
+    ctx.lineTo(cx + 10.2, cy - 1.2);
+    ctx.lineTo(cx + 7.2, cy + 6);
     ctx.closePath();
     ctx.fillStyle = INK;
     ctx.fill();
@@ -11271,14 +11694,14 @@ function drawSlowTrail(ctx, f, hip, head, facing, t) {
   ctx.save();
   for (let i = 3; i >= 1; i--) {
     const off = -dir * i * 13;
-    ctx.strokeStyle = `rgba(39,65,86,${0.34 - i * 0.07})`;
+    ctx.strokeStyle = `rgba(18,61,120,${0.34 - i * 0.07})`;
     ctx.lineWidth = 6.5 - i * 1.1;
     line(ctx, hip[0] + off, hip[1], head[0] + off, head[1]);
     ctx.beginPath();
     ctx.arc(head[0] + off, head[1], 11 - i * 1.4, 0, TAU);
     ctx.stroke();
   }
-  ctx.fillStyle = 'rgba(39,65,86,0.85)';
+  ctx.fillStyle = 'rgba(18,61,120,0.85)';
   for (let i = 0; i < 7; i++) {
     const phase = (t * 0.9 + hash(i * 211)) % 1;
     const dx = hip[0] + (hash(i * 223) - 0.5) * 46 - dir * phase * 16;
@@ -11329,9 +11752,9 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
       [x - 24, y + 2], [x - 29, y - 44], [x - 19, y - 92], [x - 6, y - 112],
       [x + 10, y - 108], [x + 24, y - 84], [x + 29, y - 38], [x + 22, y + 2],
     ];
-    const grad = rgba('#3d7ea6', 0.29); // aplat deux tons
+    const grad = rgba('#57bfe6', 0.29); // aplat deux tons
     ctx.fillStyle = grad;
-    ctx.strokeStyle = 'rgba(39,65,86,0.75)';
+    ctx.strokeStyle = 'rgba(18,61,120,0.75)';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
@@ -11361,7 +11784,7 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
     ctx.lineWidth = 1.6;
     for (const dx of [-20, -7, 7, 20]) line(ctx, x + dx - 2, y - 104, x + dx - 2, y);
     // Éclats de givre au sommet.
-    ctx.fillStyle = rgba('#9cc8de', 0.95);
+    ctx.fillStyle = rgba('#b9ecff', 0.95);
     for (let i = 0; i < 5; i++) {
       const sx = x - 16 + i * 8;
       const sh = 7 + hash(i * 241) * 9;
@@ -11382,7 +11805,7 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
       const phase = (t * (0.9 + hash(i * 251) * 0.6) + hash(i * 257)) % 1;
       const dx = x + (hash(i * 263) - 0.5) * 40;
       const dy = y - 92 + phase * 92;
-      ctx.fillStyle = `rgba(39,65,86,${0.85 * (1 - phase)})`;
+      ctx.fillStyle = `rgba(18,61,120,${0.85 * (1 - phase)})`;
       ctx.beginPath();
       ctx.ellipse(dx, dy, 2.2, 3.6, 0, 0, TAU);
       ctx.fill();
@@ -11507,12 +11930,20 @@ function resetTails(cache, head, facing, element) {
   const segLens = tailSegLens(element);
   const ax = head[0] - facing * 12.5;
   const ay = head[1] - 4.5;
-  cache.tails = segLens.map((seg, ti) => [0, 1, 2, 3, 4].map((i) => ({
-    x: ax - facing * i * seg * 0.92,
-    y: ay + i * i * 1.5 + ti * 2,
-    px: ax - facing * i * seg * 0.92,
-    py: ay + i * i * 1.5 + ti * 2,
-  })));
+  cache.tailAge = 0;
+  // Pose initiale en arc régulier à segments exacts : l'ancien
+  // i*i créait une pliure visible dès t=0,3 s (correction Gemini).
+  cache.tails = segLens.map((seg, ti) => {
+    const pts = [{ x: ax, y: ay + ti * 1.5, px: ax, py: ay + ti * 1.5 }];
+    let x = ax, y = ay + ti * 1.5;
+    for (let i = 1; i <= 4; i++) {
+      const ang = 0.34 + ti * 0.10 + (i - 1) * 0.055;
+      x -= facing * Math.cos(ang) * seg;
+      y += Math.sin(ang) * seg;
+      pts.push({ x, y, px: x, py: y });
+    }
+    return pts;
+  });
 }
 function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
   const knot = [head[0] - facing * 12.5, head[1] - 4.5];
@@ -11529,6 +11960,7 @@ function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
   const tail = (motionProfileOf(f.element) || {}).bandana
     || { damp: 0.86, grav: 1, wind: 1 };
   if (dt > 0.0005) {
+    cache.tailAge = (cache.tailAge || 0) + dt;
     const h = clampR(dt, 0, 0.033);
     const axFighter = clampR((vx - cache.prevVx) / h, -4200, 4200);
     const ayFighter = clampR((vy - cache.prevVy) / h, -4200, 4200);
@@ -11567,6 +11999,16 @@ function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
             const diff = (d - segLens[ti]) / d;
             b.x -= dx * diff;
             b.y -= dy * diff;
+          }
+          // Rigidité de pliure : chaque point intérieur est ramené
+          // vers le milieu de ses voisins, fort pendant la première
+          // demi-seconde (pliure t=0,3 s), souple ensuite pour
+          // garder le flottement Verlet en mouvement.
+          const stiff = (cache.tailAge || 0) < 0.6 ? 0.42 : 0.18;
+          for (let i = 1; i < tailPts.length - 1; i++) {
+            const a = tailPts[i - 1], b = tailPts[i], c = tailPts[i + 1];
+            b.x += ((a.x + c.x) / 2 - b.x) * stiff;
+            b.y += ((a.y + c.y) / 2 - b.y) * stiff;
           }
         }
       });
@@ -11678,6 +12120,66 @@ function drawDiIndicator(ctx, f, center, cols, accent) {
     const cx = center[0] + ux * d;
     const cy = center[1] + uy * d;
     line(ctx, cx - px * 6, cy - py * 6, cx + px * 6, cy + py * 6);
+  }
+  ctx.restore();
+}
+
+// Ressources de phase aérienne (étape 2/4) : 4 pips sous les pieds,
+// formes distinctes lisibles sans la couleur — cercle = double saut,
+// losange = esquive aérienne, triangle = récupération (spécial haut),
+// chevron = mouvement aérien (flottaison/dash/décrochage). Plein =
+// disponible, creux gris = dépensé. En l'air seulement, jamais en
+// aperçu ni suspendu au bord (ressources rechargées là-bas).
+function drawAirResources(ctx, f, center, cols, accent) {
+  if (f.onGround || f.ledge || f.dead || f.preview) return;
+  const res = [
+    { left: num(f.jumpsLeft, 1), shape: 'circle' },
+    { left: num(f.airDodgeLeft, 1), shape: 'diamond' },
+    { left: num(f.recoveryLeft, 1), shape: 'triangle' },
+    { left: num(f.airMoveLeft, 1), shape: 'chevron' },
+  ];
+  const cy = center[1] + 64; // pieds (center = y-46) + 18
+  ctx.save();
+  ctx.lineJoin = 'round';
+  res.forEach((r, i) => {
+    const cx = center[0] + (i - 1.5) * 18;
+    const on = r.left > 0;
+    ctx.beginPath();
+    if (r.shape === 'circle') ctx.arc(cx, cy, 5.5, 0, TAU);
+    else if (r.shape === 'diamond') {
+      ctx.moveTo(cx, cy - 7); ctx.lineTo(cx + 5.5, cy);
+      ctx.lineTo(cx, cy + 7); ctx.lineTo(cx - 5.5, cy); ctx.closePath();
+    } else if (r.shape === 'triangle') {
+      ctx.moveTo(cx, cy - 7); ctx.lineTo(cx + 6.5, cy + 5.5);
+      ctx.lineTo(cx - 6.5, cy + 5.5); ctx.closePath();
+    } else {
+      ctx.moveTo(cx - 6.5, cy + 4); ctx.lineTo(cx, cy - 5);
+      ctx.lineTo(cx + 6.5, cy + 4); ctx.lineTo(cx + 6.5, cy + 7.5);
+      ctx.lineTo(cx, cy - 1.5); ctx.lineTo(cx - 6.5, cy + 7.5);
+      ctx.closePath();
+    }
+    if (on) {
+      ctx.fillStyle = rgba(cols.color, 0.95);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(19,18,16,0.9)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = 'rgba(120,128,140,0.75)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  });
+  // Chute rapide engagée : trois traînées verticales au-dessus du
+  // corps, l'engagement (et le lag majoré au sol) se lit de loin.
+  if (f.fastFalling && num(f.vy, 0) > 200) {
+    ctx.strokeStyle = rgba(accent, 0.75);
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    for (const dx of [-20, 0, 20]) {
+      line(ctx, center[0] + dx, center[1] - 86,
+        center[0] + dx, center[1] - 58);
+    }
   }
   ctx.restore();
 }
@@ -14038,7 +14540,7 @@ function drawStickman(ctx, f, time = 0) {
   // gabarit) : plancher pour les gabarits fins (Air), plafond
   // gabarit pour Terre — avant 6,8-8,0 px (24-29 % D), arrière
   // 6,1-7,3 px. Aucun contour blanc (ordre Wez).
-  drawLimb(ctx, mapPts(pose.armB), armFarColor, Math.max(6.3 * T, 6.1),
+  drawLimb(ctx, mapPts(pose.armB), armFarColor, Math.min(7.8, Math.max(6.3 * T, 6.1)),
     { arm: true, edge });
   drawLimb(ctx, mapPts(pose.legF), nearColor, 11.4 * T,
     { speed: limbSpeeds.legF, taper: 0.68, edge, foot: footOf('toeF', 'heelF') });
@@ -14072,7 +14574,7 @@ function drawStickman(ctx, f, time = 0) {
   ctx.arc(head[0] - facing * 12.5, head[1] - 4.5, 1.3, 0, TAU);
   ctx.fill();
 
-  drawLimb(ctx, mapPts(pose.armF), armNearColor, Math.max(6.9 * T, 6.8),
+  drawLimb(ctx, mapPts(pose.armF), armNearColor, Math.min(8.4, Math.max(6.9 * T, 6.8)),
     { arm: true, edge });
   // Spark d'impact au contact, devant le corps, orienté sens du coup.
   drawAttackSpark(ctx, pose, toWorld, facing, cols, atkTier, f, animNow, f.element, t);
@@ -14232,6 +14734,8 @@ function drawStickman(ctx, f, time = 0) {
 
   // Direction d'éjection corrigée par la DI, au-dessus du corps et des effets.
   if (state !== 'dead' && !f.preview) drawDiIndicator(ctx, f, center, cols, accent);
+  // Pips de ressources aériennes + traînées de chute rapide.
+  if (state !== 'dead' && !f.preview) drawAirResources(ctx, f, center, cols, accent);
 
   // Marqueur joueur au-dessus de la tête : triangle J1, losange J2,
   // sans texte (forme et couleur encodent l'identité, le HUD et
@@ -14298,20 +14802,39 @@ function drawElementPreview(ctx, element, time = 0, opts = {}) {
   if (!ctx) return;
   const w = Math.max(40, num(opts.w, 176));
   const h = Math.max(40, num(opts.h, 104));
-  const t = num(time, 0);
+  // Mouvement réduit : décor et garde figés (temps effectif 0, la
+  // phase par élément garde des poses distinctes d'une carte à l'autre).
+  const t = decorTime(time, opts.reducedMotion);
+  const quality = clampR(num(opts.quality, 1), 0.3, 1);
   const cols = ELEMENT_COLORS[element] || DEFAULT_COLORS;
-  const phase = Math.max(0, PREVIEW_ORDER.indexOf(element)) * 0.9;
+  const elIndex = Math.max(0, PREVIEW_ORDER.indexOf(element));
+  const phase = elIndex * 0.9;
   ctx.save();
   ctx.clearRect(0, 0, w, h);
   // Papier uni + plateforme affinée ligne crème, comme l'arène.
   const groundY = h - 13;
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, w, h);
+  // Fond vivant discret (DECOR_VFX.preview, derrière socle et
+  // silhouette) : crête lointaine en lavis, oiseaux d'encre,
+  // poussière teintée de l'élément en dérive lente.
+  ctx.fillStyle = 'rgba(120,105,82,0.10)';
+  ctx.beginPath();
+  ctx.moveTo(0, groundY + 2);
+  ctx.quadraticCurveTo(w * 0.22, groundY - h * 0.30, w * 0.48, groundY + 2);
+  ctx.quadraticCurveTo(w * 0.74, groundY - h * 0.20, w, groundY + 2);
+  ctx.closePath();
+  ctx.fill();
+  drawInkBirds(ctx, decorCountForQuality(DECOR_VFX.preview.birds, quality),
+    t + phase, w / 2, h * 0.16, w * 1.15, Math.max(0.45, w / 360), 2101 + elIndex * 37);
+  drawPaperMotes(ctx, decorCountForQuality(DECOR_VFX.preview.motes, quality),
+    t + phase, 4, w - 4, 4, groundY - 6, 2203 + elIndex * 41, cols.color);
   ctx.fillStyle = 'rgba(90,75,55,0.10)';
-  for (let i = 0; i < 14; i++) {
+  const nGrain = Math.round(14 * quality);
+  for (let i = 0; i < nGrain; i++) {
     ctx.fillRect(hash(i * 3 + 1) * w, hash(i * 3 + 2) * h, 1.3, 1.3);
   }
-  ctx.fillStyle = INK;
+  ctx.fillStyle = PLATFORM;
   ctx.beginPath();
   ctx.moveTo(w * 0.18, groundY + 2);
   ctx.lineTo(w * 0.82, groundY + 2);
@@ -14319,16 +14842,16 @@ function drawElementPreview(ctx, element, time = 0, opts = {}) {
   ctx.lineTo(w * 0.28, groundY + 11);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = CREAM;
-  ctx.fillRect(w * 0.18, groundY, w * 0.64, 2.6);
+  ctx.fillStyle = PLATFORM_RIM;
+  ctx.fillRect(w * 0.18, groundY, w * 0.64, 3.6);
   ctx.fillStyle = rgba(cols.color, 0.85);
-  ctx.fillRect(w * 0.18, groundY + 2.6, w * 0.64, 1.8);
+  ctx.fillRect(w * 0.18, groundY + 3.6, w * 0.64, 1.8);
   ctx.fillStyle = 'rgba(19,18,16,0.22)';
   ctx.beginPath();
   ctx.ellipse(w / 2, groundY + 1, w * 0.20, 4.5, 0, 0, TAU);
   ctx.fill();
-  // Pas d'étincelles montantes en lite : éclaboussures réservées au
-  // combat, la carte garde papier, lavis, socle et silhouette.
+  // Pas d'étincelles d'attaque en lite : éclaboussures réservées au
+  // combat, la carte garde papier, lavis vivant, socle et silhouette.
   // Silhouette DA1 lite, échelle contenue dans la carte.
   const scale = Math.min(w / 168, h / 132);
   const f = previewFighterFor(element);
@@ -14353,7 +14876,8 @@ function drawElementPreview(ctx, element, time = 0, opts = {}) {
 // profilés sont ceux du combat, aucune silhouette générée divergente.
 // Combattants persistants (cache de rendu et bandeau continus).
 // opts : left/right (éléments, défaut feu/glace), cycle (rotation des
-// paires toutes les 7 s), groundY, centerX, scale, socle (défaut vrai).
+// paires toutes les 7 s), groundY, centerX, scale, socle (défaut vrai),
+// quality (décor adaptatif), reducedMotion (image figée).
 // ---------------------------------------------------------------------------
 const menuFighters = [null, null];
 function menuFighterFor(side, element) {
@@ -14380,7 +14904,8 @@ function drawMenuDuel(ctx, w, h, time = 0, opts = {}) {
   if (!ctx) return;
   const W = Math.max(80, num(w, 1280));
   const H = Math.max(80, num(h, 720));
-  const t = num(time, 0);
+  const t = decorTime(time, opts.reducedMotion);
+  const quality = clampR(num(opts.quality, 1), 0.3, 1);
   let left = opts.left || 'feu';
   let right = opts.right || 'glace';
   if (opts.cycle && !opts.left && !opts.right) {
@@ -14397,6 +14922,22 @@ function drawMenuDuel(ctx, w, h, time = 0, opts = {}) {
   const gap = num(opts.gap, Math.min(W * 0.40, 150 * scale));
   ctx.save();
   ctx.clearRect(0, 0, W, H); // fond transparent : décor CSS derrière
+  // Ambiance vivante (DECOR_VFX.menu, derrière socle et gardes, par-
+  // dessus le décor généré) : nuages lavis et oiseaux en haut,
+  // poussière teintée de chaque élément de son côté, brume au sol.
+  const decorScale = clampR(H / 720, 0.5, 1.4);
+  drawCloudBands(ctx, decorCountForQuality(DECOR_VFX.menu.clouds, quality),
+    t, centerX, H * 0.10, W * 1.25, decorScale, 3101);
+  drawInkBirds(ctx, decorCountForQuality(DECOR_VFX.menu.birds, quality),
+    t, centerX, H * 0.17, W * 1.2, decorScale, 3203);
+  const motesHalf = Math.ceil(
+    decorCountForQuality(DECOR_VFX.menu.motes, quality) / 2);
+  drawPaperMotes(ctx, motesHalf, t, 6, centerX, H * 0.06, groundY - 10,
+    3301, (ELEMENT_COLORS[left] || DEFAULT_COLORS).color);
+  drawPaperMotes(ctx, motesHalf, t + 40, centerX, W - 6, H * 0.06,
+    groundY - 10, 3407, (ELEMENT_COLORS[right] || DEFAULT_COLORS).color);
+  drawMistBands(ctx, decorCountForQuality(DECOR_VFX.menu.mist, quality),
+    t, centerX, groundY + 16 * decorScale, W * 1.05, decorScale, 3511);
   // Socle commun : dalle encre biseautée, dessus crème, dessous
   // irrégulier seedé, accent vermillon central — même système que
   // les plateformes d'arène, à l'échelle du menu.
@@ -14408,7 +14949,7 @@ function drawMenuDuel(ctx, w, h, time = 0, opts = {}) {
     ctx.beginPath();
     ctx.ellipse(centerX, groundY + depth * 0.55, half * 0.92, depth * 0.42, 0, 0, TAU);
     ctx.fill();
-    ctx.fillStyle = INK;
+    ctx.fillStyle = PLATFORM;
     ctx.beginPath();
     ctx.moveTo(x1, groundY + 4);
     ctx.lineTo(x2, groundY + 4);
@@ -14424,8 +14965,8 @@ function drawMenuDuel(ctx, w, h, time = 0, opts = {}) {
     ctx.moveTo(x1 + half * 0.14, groundY + depth * 0.42);
     ctx.quadraticCurveTo(centerX, groundY + depth * 0.95, x2 - half * 0.14, groundY + depth * 0.42);
     ctx.stroke();
-    ctx.fillStyle = CREAM;
-    ctx.fillRect(x1, groundY, x2 - x1, 4);
+    ctx.fillStyle = PLATFORM_RIM;
+    ctx.fillRect(x1, groundY, x2 - x1, 5.5);
     ctx.fillStyle = VERM;
     ctx.beginPath();
     ctx.moveTo(centerX, groundY + depth * 1.18);
@@ -14672,6 +15213,221 @@ function effectProgress(e) {
   return null; // durée inconnue : effet permanent pulsant
 }
 
+// Phénomène neutre d'interaction élémentaire (étape 3) : forme propre
+// à chaque paire (lisible sans la couleur), disque bicolore des deux
+// éléments, anneau au rayon moteur exact, nom en plaque au-dessus.
+// Télégraphe : anneau pâle + anneau intérieur qui se referme sur le
+// rayon exact ; actif : anneau encre plein. Aucun pointillé.
+function drawInteractionShape(ctx, shape, x, y, s, colsA, colsB, alpha, t) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const A = rgba(colsA.color, 0.95), B = rgba(colsB.color, 0.95);
+  const ink = rgba(INK, 0.9);
+  ctx.lineWidth = Math.max(2.2, s * 0.11);
+  const poly = (pts, close = true) => {
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    if (close) ctx.closePath();
+  };
+  switch (shape) {
+    case 'nuage': // Vapeur : trois volutes
+      for (let i = -1; i <= 1; i++) {
+        ctx.strokeStyle = i ? B : A;
+        ctx.beginPath();
+        ctx.arc(x + i * s * 0.55, y + (i ? s * 0.18 : -s * 0.12),
+          s * (i ? 0.42 : 0.55), Math.PI * 0.15, Math.PI * 1.5);
+        ctx.stroke();
+      }
+      break;
+    case 'fissure': // Magma : fissure dentelée au sol
+      ctx.strokeStyle = A;
+      poly([[x - s, y + s * 0.5], [x - s * 0.45, y + s * 0.1],
+        [x - s * 0.1, y + s * 0.55], [x + s * 0.35, y],
+        [x + s, y + s * 0.45]], false);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      line(ctx, x - s * 0.1, y + s * 0.55, x - s * 0.25, y + s * 0.95);
+      line(ctx, x + s * 0.35, y, x + s * 0.5, y + s * 0.8);
+      break;
+    case 'colonne': // Attise : chevrons montants
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = i % 2 ? B : A;
+        const cy = y + s * 0.7 - i * s * 0.55
+          - ((t * 30 + i * 9) % 9);
+        poly([[x - s * 0.55, cy], [x, cy - s * 0.45], [x + s * 0.55, cy]], false);
+        ctx.stroke();
+      }
+      break;
+    case 'etoile': // Plasma : étoile à 8 branches
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + t * 0.6;
+        ctx.strokeStyle = i % 2 ? B : A;
+        line(ctx, x + Math.cos(a) * s * 0.25, y + Math.sin(a) * s * 0.25,
+          x + Math.cos(a) * s, y + Math.sin(a) * s);
+      }
+      break;
+    case 'goutte': // Fonte : goutte
+      ctx.strokeStyle = A;
+      ctx.beginPath();
+      ctx.moveTo(x, y - s);
+      ctx.quadraticCurveTo(x + s * 0.75, y + s * 0.1, x + s * 0.55, y + s * 0.55);
+      ctx.quadraticCurveTo(x, y + s * 1.05, x - s * 0.55, y + s * 0.55);
+      ctx.quadraticCurveTo(x - s * 0.75, y + s * 0.1, x, y - s);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      line(ctx, x - s * 0.8, y + s * 0.95, x + s * 0.8, y + s * 0.95);
+      break;
+    case 'nappe': // Boue : nappe ondulée + bulles
+      ctx.strokeStyle = A;
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) {
+        const px = x - s + (i / 12) * s * 2;
+        const py = y + s * 0.45 + Math.sin(i * 1.4 + t * 3) * s * 0.14;
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.stroke();
+      ctx.fillStyle = B;
+      for (const dx of [-0.5, 0, 0.5]) {
+        ctx.beginPath();
+        ctx.arc(x + dx * s, y - s * 0.1 - Math.abs(dx) * s * 0.2,
+          s * 0.17, 0, TAU);
+        ctx.fill();
+      }
+      break;
+    case 'spirale': // Trombe : spirale
+      ctx.strokeStyle = A;
+      ctx.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const a = (i / 40) * TAU * 2.2 + t * 4;
+        const r = s * (0.12 + (i / 40) * 0.85);
+        const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r * 0.8;
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.stroke();
+      break;
+    case 'zigzag': // Conduction : éclair dentelé
+      ctx.strokeStyle = A;
+      poly([[x + s * 0.35, y - s], [x - s * 0.3, y - s * 0.05],
+        [x + s * 0.08, y - s * 0.05], [x - s * 0.35, y + s]], false);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      ctx.beginPath();
+      ctx.ellipse(x, y + s * 0.95, s * 0.85, s * 0.22, 0, 0, TAU);
+      ctx.stroke();
+      break;
+    case 'mur': // Gel de vague : mur crénelé
+      ctx.strokeStyle = A;
+      poly([[x - s * 0.8, y + s * 0.9], [x - s * 0.8, y - s * 0.4],
+        [x - s * 0.4, y - s * 0.4], [x - s * 0.4, y - s * 0.85],
+        [x + s * 0.1, y - s * 0.85], [x + s * 0.1, y - s * 0.4],
+        [x + s * 0.8, y - s * 0.4], [x + s * 0.8, y + s * 0.9]]);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      line(ctx, x - s * 0.8, y + s * 0.25, x + s * 0.8, y + s * 0.25);
+      break;
+    case 'brume': // Poussière : traits horizontaux décalés
+      for (let i = 0; i < 4; i++) {
+        ctx.strokeStyle = i % 2 ? B : A;
+        const cy = y - s * 0.6 + i * s * 0.4;
+        const off = Math.sin(t * 2 + i * 1.7) * s * 0.15;
+        line(ctx, x - s * 0.85 + off, cy, x + s * (i % 2 ? 0.45 : 0.85) + off, cy);
+      }
+      break;
+    case 'onde': // Paratonnerre : ondes au sol
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = i % 2 ? B : A;
+        ctx.beginPath();
+        ctx.ellipse(x, y + s * 0.75, s * (0.35 + i * 0.3),
+          s * (0.12 + i * 0.1), 0, Math.PI * 1.05, Math.PI * 1.95);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = ink;
+      line(ctx, x, y - s * 0.9, x, y + s * 0.7);
+      break;
+    case 'eclats': // Éclats : triangles projetés
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + 0.4;
+        const cx = x + Math.cos(a) * s * 0.62, cy = y + Math.sin(a) * s * 0.62;
+        ctx.fillStyle = i % 2 ? B : A;
+        poly([[cx + Math.cos(a) * s * 0.34, cy + Math.sin(a) * s * 0.34],
+          [cx + Math.cos(a + 2.4) * s * 0.2, cy + Math.sin(a + 2.4) * s * 0.2],
+          [cx + Math.cos(a - 2.4) * s * 0.2, cy + Math.sin(a - 2.4) * s * 0.2]]);
+        ctx.fill();
+      }
+      break;
+    case 'rafale': // Orage : rafales divergentes
+      for (const side of [-1, 1]) {
+        ctx.strokeStyle = side < 0 ? A : B;
+        for (let i = 0; i < 3; i++) {
+          const cy = y - s * 0.5 + i * s * 0.5;
+          poly([[x + side * s * 0.15, cy],
+            [x + side * s * 0.6, cy - s * 0.18],
+            [x + side * s, cy]], false);
+          ctx.stroke();
+        }
+      }
+      break;
+    case 'flocon': // Tempête de neige : flocon à 6 branches
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + t * 0.3;
+        ctx.strokeStyle = i % 2 ? B : A;
+        line(ctx, x, y, x + Math.cos(a) * s, y + Math.sin(a) * s);
+        const bx = x + Math.cos(a) * s * 0.62, by = y + Math.sin(a) * s * 0.62;
+        line(ctx, bx, by, bx + Math.cos(a + 0.7) * s * 0.3,
+          by + Math.sin(a + 0.7) * s * 0.3);
+        line(ctx, bx, by, bx + Math.cos(a - 0.7) * s * 0.3,
+          by + Math.sin(a - 0.7) * s * 0.3);
+      }
+      break;
+    case 'fracture': // Bris de gel : fracture rayonnante
+      ctx.strokeStyle = A;
+      poly([[x, y - s], [x - s * 0.15, y - s * 0.3], [x + s * 0.2, y],
+        [x - s * 0.1, y + s * 0.45], [x + s * 0.15, y + s]], false);
+      ctx.stroke();
+      ctx.strokeStyle = B;
+      line(ctx, x - s * 0.15, y - s * 0.3, x - s * 0.85, y - s * 0.6);
+      line(ctx, x + s * 0.2, y, x + s * 0.9, y - s * 0.25);
+      line(ctx, x - s * 0.1, y + s * 0.45, x - s * 0.8, y + s * 0.75);
+      break;
+    default:
+      ctx.strokeStyle = ink;
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.7, 0, TAU);
+      ctx.stroke();
+      break;
+  }
+  ctx.restore();
+}
+function drawInteractionLabel(ctx, e, x, yTop, fade) {
+  const name = String(e.interactionName || '').toUpperCase();
+  if (!name) return;
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.font = '800 15px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const w = ctx.measureText(name).width + 22;
+  ctx.fillStyle = rgba(CREAM, 0.92);
+  rr(ctx, x - w / 2, yTop - 13, w, 26, 4);
+  ctx.fill();
+  ctx.strokeStyle = rgba(INK, 0.9);
+  ctx.lineWidth = 2.2;
+  rr(ctx, x - w / 2, yTop - 13, w, 26, 4);
+  ctx.stroke();
+  // Deux pastilles élémentaires : la paire se lit sans le texte.
+  const colsA = colorsOf({ element: e.pair?.[0] || e.element });
+  const colsB = colorsOf({ element: e.pair?.[1] || e.element2 });
+  ctx.fillStyle = rgba(colsA.color, 1);
+  ctx.fillRect(x - w / 2, yTop - 13, 7, 26);
+  ctx.fillStyle = rgba(colsB.color, 1);
+  ctx.fillRect(x + w / 2 - 7, yTop - 13, 7, 26);
+  ctx.fillStyle = rgba(INK, 1);
+  ctx.fillText(name, x, yTop + 1);
+  ctx.restore();
+}
+
 function drawEffect(ctx, e, time = 0) {
   if (!ctx || !e) return;
   const t = num(time, 0);
@@ -14736,7 +15492,46 @@ function drawEffect(ctx, e, time = 0) {
     ctx.globalAlpha = fade;
   }
 
-  if (kind === 'arc' || kind === 'reseau-orage') {
+  if (kind === 'interaction') {
+    // Phénomène neutre : disque bicolore, anneau au rayon exact,
+    // forme de la paire, nom au-dessus. Télégraphe pâle puis actif plein.
+    const r = Math.max(24, num(e.radius, 80));
+    const tele = Math.max(0.01, num(e.telegraph, 0.25));
+    const teleK = clampR(fxAge / tele, 0, 1);
+    const active = fxAge >= tele;
+    const colsA = colorsOf({ element: e.pair?.[0] || e.element });
+    const colsB = colorsOf({ element: e.pair?.[1] || e.element2 });
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = rgba(colsA.color, active ? 0.20 : 0.10);
+    ctx.beginPath(); ctx.arc(x, y, r, Math.PI / 2, Math.PI * 1.5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = rgba(colsB.color, active ? 0.20 : 0.10);
+    ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, Math.PI / 2); ctx.closePath(); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    // Anneau exact : pâle et fin en télégraphe, encre plein en actif.
+    ctx.strokeStyle = rgba(INK, active ? 0.9 : 0.4);
+    ctx.lineWidth = active ? 3 : 1.8;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+    if (!active) {
+      // Anneau intérieur qui se referme sur le rayon exact à l'activation.
+      ctx.strokeStyle = rgba(colsA.color, 0.85);
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(x, y, r * (0.35 + 0.65 * teleK), 0, TAU); ctx.stroke();
+    } else {
+      ctx.strokeStyle = rgba(colsA.color, 0.9);
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(x, y, r - 4, Math.PI / 2, Math.PI * 1.5); ctx.stroke();
+      ctx.strokeStyle = rgba(colsB.color, 0.9);
+      ctx.beginPath(); ctx.arc(x, y, r - 4, -Math.PI / 2, Math.PI / 2); ctx.stroke();
+    }
+    drawInteractionShape(ctx, e.shape, x, y, Math.min(42, r * 0.48),
+      colsA, colsB, fade * (active ? 1 : 0.55 + 0.45 * teleK), t);
+    drawElementGlyph(ctx, e.pair?.[0] || e.element, x - r * 0.68, y,
+      11, -Math.PI / 2, colsA, 0.9 * fade, 31);
+    drawElementGlyph(ctx, e.pair?.[1] || e.element2, x + r * 0.68, y,
+      11, -Math.PI / 2, colsB, 0.9 * fade, 47);
+    drawInteractionLabel(ctx, e, x, y - r - 20, fade);
+    ctx.globalAlpha = 1;
+  } else if (kind === 'arc' || kind === 'reseau-orage') {
     // Arc électrique entre points : polyline dentelée régénérée par
     // frame. Télégraphie = trait plein fin pâle + anneau de visée
     // plein (aucun pointillé en production) ; décharge = épais,
@@ -15445,6 +16240,16 @@ function drawEffect(ctx, e, time = 0) {
     ctx.globalCompositeOperation = 'source-over';
   }
 
+  // Mur/flaque neutres d'interaction : nom + forme au-dessus de
+  // l'emprise, même lecture que les phénomènes en zone.
+  if (e.interactionName && kind !== 'interaction') {
+    const topY = kind.includes('pillar') ? y - num(e.h, 90) : y;
+    const colsA2 = colorsOf({ element: e.pair?.[0] || e.element });
+    const colsB2 = colorsOf({ element: e.pair?.[1] || e.element2 });
+    drawInteractionShape(ctx, e.shape, x, topY - 34, 20,
+      colsA2, colsB2, fade, t);
+    drawInteractionLabel(ctx, e, x, topY - 66, fade);
+  }
   // Pas de motif superposé : la forme de l'action porte seule la
   // lecture, aucune image dominante par-dessus la hitbox.
   // Couche d'impact commune : anneau d'onde qui s'étend à l'apparition,
@@ -16634,7 +17439,7 @@ function drawVelocityVector(ctx, f, accent, ui = 1) {
     ctx.strokeStyle = 'rgba(250,245,234,0.92)';
     ctx.lineWidth = 6 * ui;
     line(ctx, x, y, ex, ey);
-    ctx.strokeStyle = '#274156';
+    ctx.strokeStyle = '#123d78';
     ctx.lineWidth = 3 * ui;
     line(ctx, x, y, ex, ey);
     ctx.fillStyle = '#1d1a16';
@@ -17907,21 +18712,43 @@ const CHARGE = {
 // f.dodgeTime (s écoulées, 0 = inactive), f.dodgeKind
 // 'ground'|'air', f.dodgeDirX/f.dodgeDirY (vecteur unitaire),
 // f.dodgeTotal (durée totale), f.state='dodge'.
+//
+// Plancher de momentum (étape 1/4, ordre Wez 2026-12-27 : « roulades
+// conserver vitesse déplacement avant déclenchement »). Avant : le
+// profil écrasait l'entrée — mesuré moteur réel, roulade sol 190,3 px
+// et sortie 212 px/s quelle que soit l'entrée (lente 150, course feu
+// 431, course foudre 552, dash foudre 634) : rouler en pleine course
+// freinait plus que courir. Après : la composante de la vitesse
+// d'entrée projetée sur la direction choisie devient un plancher
+// directionnel — la vitesse du profil ne descend jamais dessous, la
+// sortie vaut max(fin de profil, entrée projetée), aucune friction
+// pendant (profil piloté chaque pas, inchangé). Direction opposée à
+// l'élan : projection négative, plancher 0, profil historique (on
+// choisit de casser son élan). Composante perpendiculaire en l'air :
+// abandonnée, direction figée comme avant. Plafonds anti-abus du
+// plancher (900 sol / 850 air) : au-delà du dash maximal (634) seule
+// une éjection peut fournir plus ; sans plafond, rouler en sortant
+// de hitstun à 1 200 px/s deviendrait un outil de fuite/récupération
+// gratuit. I-frames, durées, cooldown, une esquive aérienne par phase
+// et landing lag inchangés : la distance gagnée se paie toujours en
+// engagement (queue vulnérable) et en sortie rapide à contrôler
+// (friction 1 900 à axe neutre, overspeed decay 1 500 axe tenu).
 const DODGE = {
   groundDuration: 0.40, airDuration: 0.36, cooldown: 0.85,
   groundPeak: 800, groundEnd: 240, groundPow: 1.6,
   airPeak: 700, airEnd: 260, airPow: 1.5,
   airUpScale: 0.55, airDownScale: 0.8, airExitVyCap: -60,
   airLandLag: 0.16,
+  floorCapGround: 900, floorCapAir: 850,
 };
 const dodgeTotalOf = (kind) => kind === 'air' ? DODGE.airDuration : DODGE.groundDuration;
-function dodgeSpeedAt(kind, t) {
+function dodgeSpeedAt(kind, t, floor = 0) {
   const total = dodgeTotalOf(kind);
   const u = Math.max(0, Math.min(1, t / total));
   const peak = kind === 'air' ? DODGE.airPeak : DODGE.groundPeak;
   const end = kind === 'air' ? DODGE.airEnd : DODGE.groundEnd;
   const pow = kind === 'air' ? DODGE.airPow : DODGE.groundPow;
-  return end + (peak - end) * Math.pow(1 - u, pow);
+  return Math.max(end + (peak - end) * Math.pow(1 - u, pow), floor);
 }
 // Accrochage au bord (ledge grab, branche B, ordre Wez : « attraper
 // bord arène principale remonter comme Smash »). Bords de la seule
@@ -17959,6 +18786,97 @@ const LEDGE = {
   axis: 0.55,        // seuil d'axe des options (haut/bas/avant/arrière)
 };
 
+// Phase aérienne approfondie (étape 2/4, 2026-12-27). Audit avant :
+// double saut à hauteur fixe sans visée, DI horizontale seule (±12°),
+// aucun contrôle pendant le hitstun, atterrissage d'aérienne à lag fixe
+// par slot avec l'attaque qui continuait au sol et annulation du lag en
+// seconde moitié même au whiff/sur bouclier, et trois vecteurs de stall
+// mesurés moteur réel : Vol plané (Air) en chaîne = 9 usages, 2 181 px
+// horizontaux pour 366 px de chute en 10 s ; Double impulsion (Foudre)
+// deuxième impulsion vers le haut en chaîne = 15 usages, y 250 -> -1 363
+// en 20 s (montée sans borne) ; dashs spéciaux aériens répétés
+// réinitialisaient vy à <= 40 à chaque recharge. Réponse universelle,
+// aucune faiblesse de sélection (mêmes règles pour les six, les
+// identités restent dans physics/frame data) :
+// - Ressource « mouvement aérien » (f.airMoveLeft, 1 par phase
+//   aérienne, rechargée au sol, au bord, à la réapparition et quand on
+//   reçoit un coup net — comme la récupération) : la première
+//   flottaison d'aérienne (Vol plané), le premier dash/double-dash/
+//   décrochage spécial EN L' AIR consomme la ressource et garde son
+//   effet vertical (flottaison, vy plafonnée, impulsion ascendante,
+//   invulnérabilité du décrochage). Les répétitions dans la même phase
+//   gardent déplacement horizontal et dégâts mais perdent l'effet
+//   vertical : pas de stall, pas de montée en chaîne, la récupération
+//   (spécial haut), le double saut et l'esquive aérienne restent des
+//   ressources séparées et garanties. Usage au sol : gratuit.
+// - DI bidimensionnelle : rotation totale toujours plafonnée à ±12°
+//   (0,21 rad, seuils KO à DI optimale inchangés), mais l'axe vertical
+//   compte aussi (haut = trajectoire relevée sur un lancement
+//   horizontal, bas = trajectoire abaissée contre le KO par le haut),
+//   pondéré par |cos(angle)| pour ne pas voler la DI horizontale sur
+//   les lancements verticaux. Dérive de hitstun : l'axe horizontal
+//   pousse à 420 px/s² pendant le hitstun (jamais au-delà du plafond
+//   d'air dans le sens tenu) — anti-juggle sans casser les liens :
+//   sans entrée, trajectoires strictement inchangées.
+// - Double saut visé : l'axe horizontal tenu mélange vx vers le
+//   plafond d'air (jamais de freinage d'un momentum supérieur dans le
+//   même sens) ; bas tenu au double saut = double saut bas (×0,72),
+//   feinte d'atterrissage / bait, le plein reste le défaut.
+// - Atterrissage d'aérienne légère : l'attaque se termine au contact
+//   du sol (plus de hitbox qui continue au sol). Lag par slot
+//   inchangé, modulé par le contact : touché ×0,6, whiff ×1,15,
+//   bouclier ×1,4, chute rapide engagée ×1,25 (sauf contact net),
+//   atterrissage en startup >= 0,14 s. Whiff/bouclier/startup :
+//   lag NON annulable en seconde moitié (la punition existe) ;
+//   contact net et autocancel (atterrir dans les 35 % finaux de la
+//   recovery, hors bouclier : lag 0,05 s) gardent l'annulation.
+//   Dérive réduite à 55 % pendant la recovery d'aérienne : l'angle
+//   d'approche s'engage, le whiff se punit.
+// - Tech d'atterrissage : esquive pressée en hitstun aérien dans les
+//   0,18 s avant un impact >= 180 px/s (cooldown d'esquive prêt) =
+//   roulade directionnelle (profil/i-frames d'esquive sol) ou tech
+//   neutre (0,14 s, invulnérabilité 0,12 s), hitstun effacé. Impact
+//   dur > 620 px/s sans tech = lag de chute 0,16 s non annulable.
+//   Presser trop tôt consomme l'appui (pas d'esquive aérienne
+//   différée) : le timing se lit et se punit.
+// - Télégraphes rendu : 4 pips sous les pieds en l'air (double saut,
+//   esquive aérienne, récupération, mouvement aérien ; formes
+//   distinctes, plein = disponible, creux = dépensé), traînées de
+//   chute rapide, flèche de DI existante. État exposé : f.airMoveLeft,
+//   f._techWindow, f._landingNoCancel, at._contact, at.airMoveBoost.
+const AIR = {
+  diMax: 0.21,            // rad, plafond historique ±12°
+  hitstunDrift: 420,      // px/s² d'influence horizontale en hitstun
+  djLowMul: 0.72,         // double saut bas (bas tenu)
+  djDriftBlend: 0.45,     // mélange vx vers le plafond d'air au double saut
+  recoveryDriftMul: 0.55, // dérive pendant la recovery d'aérienne
+  landHitMul: 0.6, landWhiffMul: 1.15, landShieldMul: 1.4,
+  landFastFallMul: 1.25, landStartupLag: 0.14,
+  autocancelFrom: 0.65,   // fraction de recovery écoulée
+  autocancelLag: 0.05,
+  techWindow: 0.18, techMinFall: 180, techNeutralLag: 0.14,
+  techNeutralInvuln: 0.12, missedTechFall: 620, missedTechLag: 0.16,
+};
+// Recharge des ressources de phase aérienne (sol, bord, réapparition).
+function resetAirResources(f) {
+  f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; f.airMoveLeft = 1;
+}
+// Consomme la ressource de mouvement aérien pour un effet vertical
+// (flottaison/dash/décrochage). Au sol : gratuit et toujours actif.
+// En l'air : actif une fois par phase, ensuite at.airMoveBoost=false.
+function consumeAirMove(f, at) {
+  if (!at) return true;
+  if (at.airMoveBoost !== undefined) return at.airMoveBoost;
+  if (f.onGround) { at.airMoveBoost = true; return true; }
+  if ((f.airMoveLeft ?? 1) > 0) {
+    f.airMoveLeft--; at.airMoveBoost = true;
+    particles.burst(f.x, f.y - 6, f.color, 8, 170);
+    return true;
+  }
+  at.airMoveBoost = false;
+  return false;
+}
+
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 // Canvas net : backing store = taille CSS × DPR (plafonné à 2 et ~2560 px
@@ -17995,7 +18913,7 @@ const perf = new PerfMonitor();
 // ---------- Réglages de match persistés ----------
 const SETTINGS_KEY = 'stickman-elementaire:settings:v1';
 const TIME_OPTIONS = [60, 120, 180, 300, 420, 600, 0]; // 0 = temps infini
-const settings = { stocks: 3, time: 300, ults: true, interactions: true, perfOverlay: false, tapJump: true };
+const settings = { stocks: 3, time: 300, ults: true, interactions: true, perfOverlay: false, tapJump: true, reducedMotion: false };
 function loadSettings() {
   try {
     const raw = globalThis.localStorage?.getItem(SETTINGS_KEY);
@@ -18003,7 +18921,7 @@ function loadSettings() {
     const data = JSON.parse(raw);
     if (Number.isInteger(data.stocks)) settings.stocks = Math.min(5, Math.max(1, data.stocks));
     if (TIME_OPTIONS.includes(data.time)) settings.time = data.time;
-    for (const k of ['ults', 'interactions', 'perfOverlay', 'tapJump']) {
+    for (const k of ['ults', 'interactions', 'perfOverlay', 'tapJump', 'reducedMotion']) {
       if (typeof data[k] === 'boolean') settings[k] = data[k];
     }
   } catch { /* stockage inaccessible : valeurs par défaut */ }
@@ -18012,6 +18930,26 @@ function saveSettings() {
   try { globalThis.localStorage?.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* session seulement */ }
 }
 loadSettings();
+
+// Mouvement réduit du décor (étape 4/4) : réglage du jeu OU préférence
+// système prefers-reduced-motion. Fige le décor vivant (arène, menu,
+// sélection, fond CSS), jamais la simulation ni les attaques.
+const reducedMotionQuery = typeof matchMedia === 'function'
+  ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+function reducedMotionEffective() {
+  return settings.reducedMotion || !!reducedMotionQuery?.matches;
+}
+function syncReducedMotionClass() {
+  document.body?.classList?.toggle('reduced-motion', reducedMotionEffective());
+}
+function applyReducedMotionSetting(value) {
+  settings.reducedMotion = !!value;
+  saveSettings();
+  syncReducedMotionClass();
+  return reducedMotionEffective();
+}
+reducedMotionQuery?.addEventListener?.('change', syncReducedMotionClass);
+syncReducedMotionClass();
 
 const game = {
   screen: 'menu', time: 0, shake: 0, trauma: 0, hitstop: 0, slowmo: 0,
@@ -18165,10 +19103,16 @@ function announce(text, ms = 700) {
   clearTimeout(announce._t);
   announce._t = setTimeout(() => el.classList.add('hidden'), ms);
 }
-// Interactions élémentaires : aucun texte en zone de combat
-// (vapeur/conduction se lisent dans l'effet). Fonction conservée
-// comme point d'appel unique, volontairement sans affichage.
-function showInteractionMsg() {}
+// Interactions élémentaires : le phénomène neutre porte son nom et sa
+// forme dans l'arène (rendu, anneau exact) ; en entraînement le nom
+// est aussi annoncé brièvement (journal de lecture, backlog §4).
+// Point d'appel unique, journalise la dernière interaction.
+function showInteractionMsg(fx, x, y) {
+  if (!fx) return;
+  game.lastInteraction = { type: fx.type, name: fx.name, pair: [...fx.pair],
+    x, y, t: game.time, triggerKind: fx.triggerKind || 'entity' };
+  if (game.mode === 'training') announce(fx.name.toUpperCase(), 700);
+}
 // Petits helpers DOM pour les écrans injectés (classes de styles.css).
 function mkEl(tag, className, text) {
   const el = document.createElement(tag);
@@ -18512,22 +19456,33 @@ const cardEls = ELEMENT_ORDER.map((key, i) => {
 });
 // Silhouettes animées des cartes (vague 5) : un canvas par élément,
 // dessinées par drawElementPreview (même rendu stickman que le combat),
-// à 30 Hz maximum et seulement sur l'écran de sélection. Le contexte est
-// résolu une fois ; en DOM simulé, getContext rend un proxy inerte.
+// seulement sur l'écran de sélection. Fréquence adaptative (étape 4/4) :
+// 30 Hz en qualité haute, 20 Hz en moyenne, 15 Hz en basse ; mouvement
+// réduit : un seul dessin statique par entrée sur l'écran (et par
+// changement de qualité). Le contexte est résolu une fois ; en DOM
+// simulé, getContext rend un proxy inerte.
 const cardPreviews = cardEls.map((card, i) => {
   const cv = card.querySelector('.card-preview');
   if (cv) { cv.width = 176; cv.height = 104; }
   return { key: ELEMENT_ORDER[i], ctx: cv?.getContext?.('2d') || null };
 });
-const previewStats = { draws: 0, lastAt: -1 };
+const previewStats = { draws: 0, lastAt: -1, quality: 1, reduced: false, reducedDrawnQuality: null };
 function drawSelectPreviews() {
-  if (game.time - previewStats.lastAt < 1 / 30) return;
+  const quality = perf.particleScale();
+  const reduced = reducedMotionEffective();
+  previewStats.quality = quality;
+  previewStats.reduced = reduced;
+  if (reduced && previewStats.reducedDrawnQuality === quality) return;
+  const interval = quality >= 1 ? 1 / 30 : quality >= 0.6 ? 1 / 20 : 1 / 15;
+  if (!reduced && game.time - previewStats.lastAt < interval) return;
   previewStats.lastAt = game.time;
   for (const pv of cardPreviews) {
     if (!pv.ctx) continue;
-    drawElementPreview(pv.ctx, pv.key, game.time, { w: 176, h: 104 });
+    drawElementPreview(pv.ctx, pv.key, game.time,
+      { w: 176, h: 104, quality, reducedMotion: reduced });
     previewStats.draws++;
   }
+  if (reduced) previewStats.reducedDrawnQuality = quality;
 }
 function refreshSelect() {
   cardEls.forEach((card, i) => {
@@ -18575,6 +19530,7 @@ function lockChoice(p) {
 const selectTrackers = [{ dir: null, next: 0 }, { dir: null, next: 0 }];
 function openSelect() {
   cancelLockTimer();
+  previewStats.reducedDrawnQuality = null; // redessin statique à l'entrée
   game.locked = [false, false];
   for (let p = 0; p < 2; p++) {
     selectTrackers[p] = {
@@ -18593,7 +19549,8 @@ function makeFighter(playerIndex, elementKey) {
     playerIndex, element: elementKey, color: e.color, color2: e.color2, glow: e.glow,
     x: playerIndex === 0 ? -190 : 190, y: -2, vx: 0, vy: 0,
     facing: playerIndex === 0 ? 1 : -1,
-    percent: 0, stocks: settings.stocks, onGround: true, jumpsLeft: 1, airDodgeLeft: 1, recoveryLeft: 1,
+    percent: 0, stocks: settings.stocks, onGround: true, jumpsLeft: 1, airDodgeLeft: 1, recoveryLeft: 1, airMoveLeft: 1,
+    _techWindow: 0, _landingNoCancel: false, _diAxis: 0, _diAxisY: 0,
     state: 'idle', stateTime: 0, attackAnim: null,
     diAngle: 0, diTime: 0, grabbedBy: null, hitbox: null, hitFlash: 0,
     hitstun: 0, stun: 0, frozen: 0, freezeImmune: 0, freezeGauge: 0, freezeGaugeDelay: 0, slow: 0, slowFactor: 1,
@@ -18601,11 +19558,11 @@ function makeFighter(playerIndex, elementKey) {
     burn: 0, burnDps: 0, invuln: 0, shieldHp: 60, shielding: false, shieldStun: 0, shieldRegenDelay: 0,
     // Statuts vague 1 (voir section primitives) : durées restantes en
     // secondes, lues par le rendu (wet/marked > 0), source pour les
-    // interactions (surcharge, conduction). Aucune immobilisation propre.
+    // interactions (nettoyage réciproque, conduction neutre). Aucune immobilisation propre.
     wet: 0, wetBy: null, wetTotal: 0, marked: 0, markedBy: null, markedTotal: 0,
     _statusEvent: null, grapple: null, _axisX: 0, _axisY: 0, _landObjectPending: null,
     dodgeTime: 0, dodgeCooldown: 0, dodgeKind: 'ground', dodgeDirX: 1, dodgeDirY: 0,
-    dodgeTotal: DODGE.groundDuration,
+    dodgeTotal: DODGE.groundDuration, dodgeFloor: 0,
     ledge: null, _ledgeGrabs: 0, _ledgeLock: 0,
     attack: null, cooldowns: { attack: 0, special: 0 },
     // Ressenti : buffer d'entrées, combo jab, signaux pour le rendu.
@@ -18685,6 +19642,7 @@ function startMatch() {
   clearPendingPressed();
   game.fighters = [makeFighter(0, game.choices[0]), makeFighter(1, game.choices[1])];
   game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = []; particles.clear();
+  game._interactionCooldowns = {}; game.lastInteraction = null;
   // Apparition de début de match, pendant le compte à rebours existant
   // (3,2 s) : terminée bien avant le GO, aucun retard ajouté. En
   // entraînement (compte à rebours annulé), elle joue contrôle en main.
@@ -18984,7 +19942,7 @@ const canAffect = (f) => !f.dead && f.invuln <= 0 && !dodgeIframe(f) && !shieldU
 //    (marque, télégraphie def.telegraph, décharge suivant la
 //    balise, plafond 32 %) ; stun Foudre plafonné à 0,4 s dans
 //    applyHit. Aucune conduction inter-éléments nouvelle :
-//    interactions.js intact, mouillé/marque restent des statuts.
+//    interactions symétriques (étape 3) : mouillé/marque sont des statuts nettoyables.
 // 15. Refonte identités 2026-12-27 (84 attaques + 6 grabs renommés,
 //     voir src/elements.js) : extensions génériques déclaratives —
 //     a) Contre/garde : spécial kind 'counter' + def.counter
@@ -19064,7 +20022,7 @@ const canAffect = (f) => !f.dead && f.invuln <= 0 && !dodgeIframe(f) && !shieldU
 //    def.surfaceTrail surfaces gelées, cristaux surgissants
 //    def.crystalInterval/crystalDamage, slow + jauge au contact,
 //    projection de brisure finale, plafond 32 %). Interactions
-//    v2 mises de côté : interactions.js intact.
+//    interactions symétriques (étape 3) : surfaces/objets glace participent à la matrice.
 // =====================================================================
 let _objectSeq = 0;
 const statusDuration = (v) => v == null ? 0 : (typeof v === 'number' ? v : (v.duration || 0));
@@ -19677,31 +20635,6 @@ function updateSurfaces(dt) {
     }
   }
   game.surfaces = game.surfaces.filter(s => s.life > 0);
-  // Conduction sur flaque (interaction eau×foudre) : surface
-  // électrifiée 1 s, 4 % + stun 0,25 s une fois par combattant,
-  // propriétaire de l'eau inclus ; bouclier/esquive = pas consommé,
-  // nouvelle tentative après 0,3 s (même règle que la zone d'eau).
-  for (const s of game.surfaces) {
-    if (!(s.electrified > 0)) continue;
-    s.electrified -= dt;
-    const src = game.fighters[s._electrifiedBy ?? s.owner];
-    for (const f of game.fighters) {
-      if (f.dead || !f.onGround || s._zapped?.has(f.playerIndex)) continue;
-      if (s.age < (s._zapNext?.[f.playerIndex] ?? 0)) continue;
-      if (Math.abs(f.x - s.x) > s.w / 2 || Math.abs(f.y - s.y) >= 8) continue;
-      s._zapNext ??= {};
-      s._zapNext[f.playerIndex] = s.age + 0.3;
-      queueHit(src, f, { damage: 4, knockback: 160, angle: 60, stun: 0.25,
-        dir: f.x >= s.x ? 1 : -1, move: 'Conduction', elemental: true,
-        moveKind: 'zone' },
-        { source: s, onResult: (result) => {
-          if (result === 'hit' || result === 'armor') {
-            s._zapped ??= new Set();
-            s._zapped.add(f.playerIndex);
-          }
-        } });
-    }
-  }
   // Tics de dégâts : la surface qui gouverne la friction
   // (surfaceEffectFor, la plus récente sous les pieds) est aussi
   // celle qui ticque — sélection alignée. Une surface propre plus
@@ -19877,12 +20810,16 @@ function manageDoubleDash(f, at, inp, dt) {
   if (dd.phase === 1) {
     at.dashActive = at.t >= startup && at.t <= startup + dur1
       && Math.hypot(f.x - at.dashStartX, f.y - at.dashStartY) < (def.distance ?? 9999);
-    if (at.dashActive) { f.vx = dd.dirX * speed1; f.vy = dd.dirY * speed1; f.fastFalling = false; }
+    if (at.dashActive) { f.vx = dd.dirX * speed1;
+      // Répétition sans ressource (voir AIR) : la chute continue,
+      // l'impulsion horizontale ne suspend plus vy.
+      if (dd.dirY !== 0 || at.airMoveBoost !== false) f.vy = dd.dirY * speed1;
+      f.fastFalling = false; }
     else if (at.t > startup) {
       dd.phase = 'window'; dd.windowStart = at.t;
       dd.neutralSeen = Math.hypot(inp.axisX, inp.axisY) < 0.3;
       at.dashHit = false;
-      f.vx *= 0.35; if (f.vy > 60) f.vy = 60; // suspension brève
+      f.vx *= 0.35; if (at.airMoveBoost !== false && f.vy > 60) f.vy = 60; // suspension brève, ressource requise en l'air
     }
   } else if (dd.phase === 'window') {
     at.dashActive = false;
@@ -19895,16 +20832,23 @@ function manageDoubleDash(f, at, inp, dt) {
     const newDir = (qx !== 0 || qy !== 0)
       && (qx !== Math.sign(dd.dirX) || qy !== Math.sign(dd.dirY));
     if (mag > 0.55 && (qx || qy) && (pressedDir || dd.neutralSeen || newDir)) {
-      const l = Math.hypot(qx, qy) || 1;
+      // Sans ressource de mouvement aérien, la deuxième impulsion
+      // ne monte plus : diagonale ascendante -> horizontale pleine,
+      // haut pur -> horizontale dans le facing (voir AIR, anti-chaîne).
+      let ex = qx, ey = qy;
+      if (ey < 0 && at.airMoveBoost === false) { ey = 0; if (!ex) ex = f.facing; }
+      const l = Math.hypot(ex, ey) || 1;
       dd.phase = 2; dd.phaseStart = at.t;
-      dd.dirX = qx / l; dd.dirY = qy / l;
+      dd.dirX = ex / l; dd.dirY = ey / l;
       at.hitDone = false; // hitDone séparé par impulsion
       at._clashed?.clear();
       at.dashHit = true; at.dashStopped = false;
       at.dashStartX = f.x; at.dashStartY = f.y;
       if (qx) f.facing = qx;
       const sp = def.secondSpeed ?? speed1;
-      f.vx = dd.dirX * sp; f.vy = dd.dirY * sp; f.fastFalling = false;
+      f.vx = dd.dirX * sp;
+      if (dd.dirY !== 0 || at.airMoveBoost !== false) f.vy = dd.dirY * sp;
+      f.fastFalling = false;
       at.totalOverride = at.t + (def.secondDuration ?? dur1) + (def.recovery ?? 0.3);
       particles.burst(f.x, f.y - 46, f.color, 16, 300);
       playAt('swingHeavy', f);
@@ -19920,7 +20864,9 @@ function manageDoubleDash(f, at, inp, dt) {
       && Math.hypot(f.x - at.dashStartX, f.y - at.dashStartY) < dist2;
     if (at.dashActive) {
       const sp = def.secondSpeed ?? speed1;
-      f.vx = dd.dirX * sp; f.vy = dd.dirY * sp; f.fastFalling = false;
+      f.vx = dd.dirX * sp;
+      if (dd.dirY !== 0 || at.airMoveBoost !== false) f.vy = dd.dirY * sp;
+      f.fastFalling = false;
     } else if (dd.phase === 2) {
       dd.phase = 'done'; at.dashHit = false;
       at.totalOverride = Math.min(at.totalOverride ?? Infinity,
@@ -20072,20 +21018,6 @@ function applyHit(attacker, target, hit) {
       }
     }
   }
-  // Interaction de statut : une attaque eau/glace éteint la brûlure (vapeur/fonte).
-  if (settings.interactions && hit.elemental && target.burn > 0
-      && (attacker.element === 'eau' || attacker.element === 'glace')) {
-    const fx = resolveInteraction({
-      attackerElement: attacker.element, defenderElement: 'feu',
-      moveKind: hit.moveKind || 'zone',
-      targetState: { kind: 'fighter', burning: true }, enabled: true,
-    });
-    if (fx?.removeStatus === 'burn') {
-      target.burn = 0; target.burnDps = 0;
-      showInteractionMsg(fx.message);
-      particles.burst(target.x, target.y - 56, '#e2e8f0', 16, 220);
-    }
-  }
   const el = ELEMENTS[target.element];
   if (target.shielding && target.shieldHp > 0 && target.onGround) {
     target.shieldHp -= hit.damage * 1.4; // proportionnel, aucun plat (D12)
@@ -20157,6 +21089,29 @@ function applyHit(attacker, target, hit) {
     }
     return 'armor';
   }
+  // Interaction de statut (étape 3, symétrique) : coup touché — donc
+  // jamais bouclier/armure/esquive/i-frames, déjà sortis plus haut —
+  // sur un statut de l'élément apparié : statut retiré, pose du statut
+  // du coup supprimée en échange, phénomène neutre au contact.
+  // Ultimes et coups du phénomène lui-même exemptés, cooldown de paire.
+  if (settings.interactions && !hit.ult && !hit.interaction
+      && attacker !== target && attacker.element) {
+    const fx = resolveStatusInteraction({
+      attackerElement: attacker.element,
+      statuses: {
+        burn: target.burn > 0, wet: target.wet > 0,
+        marked: target.marked > 0,
+        chill: target.slow > 0 || (target.freezeGauge || 0) >= 20,
+      },
+      enabled: true,
+    });
+    if (fx && interactionReady(fx)) {
+      armInteractionCooldown(fx);
+      cleanseStatus(target, fx.removeStatus);
+      suppressHitStatus(hit, fx.suppressStatus);
+      spawnInteractionPhenomenon(fx, target.x, target.y - 46, target.y);
+    }
+  }
   clearSpawn(target); // touché pendant l'apparition : corps plein aussitôt
   target.percent += hit.damage;
   target.stats.taken += hit.damage;
@@ -20188,9 +21143,14 @@ function applyHit(attacker, target, hit) {
   const crouchMul = target.crouching ? CROUCH.knockbackMul : 1;
   const V = (base + growth * target.percent) * KNOCKBACK_MUL * crouchMul / el.physics.weightKg;
   let ang = (hit.angle ?? 35) * Math.PI / 180;
-  // DI : la cible incline sa trajectoire de ±12° avec son axe horizontal
+  // DI bidimensionnelle (voir AIR) : rotation totale plafonnée à
+  // ±12° comme avant ; l'axe vertical relève/abaisse la trajectoire
+  // sur les lancements horizontaux (|cos|), l'horizontal domine sur
+  // les lancements verticaux. Diagonale parfaite = même plafond.
   const di = clamp(target._diAxis || 0, -1, 1);
-  ang += di * (hit.dir || 1) * -0.21;
+  const diY = clamp(target._diAxisY || 0, -1, 1);
+  const diRot = clamp(-(di * (hit.dir || 1)) - diY * Math.abs(Math.cos(ang)), -1, 1);
+  ang += diRot * AIR.diMax;
   const dir = hit.dir || attacker.facing || 1;
   target.vx = Math.cos(ang) * V * dir;
   target.vy = -Math.sin(ang) * V;
@@ -20214,6 +21174,8 @@ function applyHit(attacker, target, hit) {
   target._dropFastFallLatch = false; target._dropJumpGrace = 0; // récupération libre après un coup
   target.dashTime = 0; target.skidTime = 0; target.landingLag = 0; target.landingLagTotal = 0;
   target.recoveryLeft = 1; // un coup reçu rend le spécial haut, sinon éjection = mort certaine
+  target.airMoveLeft = 1; // idem mouvement aérien : l'anti-juggle repart, le stall reste borné par phase
+  target._techWindow = 0; target._landingNoCancel = false;
   target.state = 'hurt'; target.stateTime = 0;
   target.nextComboStep = 0; target.comboWindow = 0; target.comboQueued = false; // un coup reçu casse le combo
   if (target._ultPending) { target._ultPending = null; target.ulting = 0; } // ultime interrompu pendant son startup
@@ -20437,6 +21399,11 @@ function meleeHitEntry(f) {
       move: def.name || at.key,
       elemental: at.kind === 'special', moveKind: def.kind },
     onResult: (result) => {
+      // Contact lu à l'atterrissage d'aérienne (voir AIR) : net,
+      // bouclier, ou esquivé/contré = whiff punissable.
+      if (result === 'hit' || result === 'armor') at._contact = 'hit';
+      else if (result === 'shield') at._contact = 'shield';
+      else if (result === 'dodged' || result === 'countered') at._contact = 'whiff';
       if (result === 'dodged' || result === 'countered') at.hitDone = true; // esquive/contre : activation consommée
       if (result === 'hit' || result === 'shield' || result === 'armor') {
         if (result === 'hit' && def.hits && (at.hitsDone || 0) < def.hits - 1) {
@@ -20726,6 +21693,10 @@ function startCommonAttack(f, inp) {
     // Charge (branche G) : toutes les légères sauf jab 2/3 (combo).
     chargeable: comboStep <= 0, holdAction: 'attack', holdT: inp.pressAge || 0,
     released: false, charging: false, chargeRatio: 0, fullCharge: false, neutralVariant: false };
+  // Flottaison d'aérienne (Vol plané) : ressource de mouvement
+  // aérien, une fois par phase (voir AIR). Répétition : même coup,
+  // gravité normale, plus de traversée en chaîne.
+  if (!f.onGround && a.floatGravityMul) consumeAirMove(f, f.attack);
   f.state = 'attack'; f.stateTime = 0; f.attackAnim = a.anim;
   f.attackProgress = 0; f.attackPhase = 'startup'; f.charge = 0; f.chargeState = null; setAttackTiming(f, a);
   f.cooldowns.attack = a.startup + a.active + a.recovery + (comboStep === lights.jabs.length - 1 ? 0.12 : 0);
@@ -20824,8 +21795,13 @@ function spawnSpecial(f, def, dirKey) {
         spawnSpecial(f, { ...def, kind: 'doubleDash' }, dirKey);
         break;
       }
-      f.vx = f.facing * def.speed; if (!f.onGround) f.vy = Math.min(f.vy, 40);
-      if (def.invuln) f.invuln = Math.max(f.invuln, def.invuln);
+      // Dash spécial en l'air : ressource de mouvement aérien pour
+      // l'effet vertical (vy plafonnée) et l'invulnérabilité ;
+      // répétition = dash horizontal seul, chute conservée (AIR).
+      const dashBoost = consumeAirMove(f, f.attack);
+      f.vx = f.facing * def.speed;
+      if (!f.onGround && dashBoost) f.vy = Math.min(f.vy, 40);
+      if (def.invuln && dashBoost) f.invuln = Math.max(f.invuln, def.invuln);
       f.attack.dashHit = true; f.attack.dashStartX = f.x; f.attack.dashStopped = false;
       particles.burst(f.x, f.y - 46, f.color, 16, 260);
       break;
@@ -21027,12 +22003,16 @@ function spawnSpecial(f, def, dirKey) {
       particles.burst(f.x, f.y - 52, f.color, 16, 260);
       break;
     case 'stall': // Décrochage sous le vent : recul + chute franche.
+      // Invulnérabilité = ressource de mouvement aérien en l'air
+      // (répétition : recul/chute seuls, pas de chaîne d'i-frames).
+      const stallBoost = consumeAirMove(f, f.attack);
       f.vx = -f.facing * (def.retreatSpeed ?? 380);
       if (!f.onGround) { f.vy = Math.max(f.vy, def.dropVel ?? 520); f.fastFalling = false; }
-      if (def.invuln) f.invuln = Math.max(f.invuln, def.invuln);
+      if (def.invuln && stallBoost) f.invuln = Math.max(f.invuln, def.invuln);
       particles.burst(f.x, f.y - 46, f.color, 18, 320);
       break;
     case 'doubleDash': {
+      consumeAirMove(f, f.attack); // voir AIR : montée une fois par phase
       // Double impulsion : phase 1 ici, fenêtre + phase 2 dans
       // manageDoubleDash. Total étendu pour couvrir les deux temps.
       const startup = def.startup ?? 0.1, dur = def.duration ?? 0.2;
@@ -21261,11 +22241,16 @@ function standingPlatform(f) {
 }
 // Démarrage d'esquive (sol ou air, voir DODGE) : direction figée,
 // profil de vitesse appliqué chaque pas dans le bloc mouvement.
+// Plancher de momentum : composante d'entrée projetée sur la direction
+// choisie (sol : vx seule ; air : vecteur complet), bornée [0, plafond].
 function startDodge(f, kind, dirX, dirY) {
   if (f.grapple) releaseGrapple(f); // esquive = lâcher la corde
   f.dodgeKind = kind;
   f.dodgeDirX = dirX; f.dodgeDirY = dirY;
   f.dodgeTotal = dodgeTotalOf(kind);
+  const entry = kind === 'air' ? f.vx * dirX + f.vy * dirY : f.vx * dirX;
+  f.dodgeFloor = clamp(entry, 0,
+    kind === 'air' ? DODGE.floorCapAir : DODGE.floorCapGround);
   f.dodgeTime = 0.0001; f.dodgeCooldown = DODGE.cooldown;
   f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
   f.dashTime = 0; f.skidTime = 0;
@@ -21273,7 +22258,7 @@ function startDodge(f, kind, dirX, dirY) {
     f.airDodgeLeft--;
     f.jumpHold = false; f._tapJumpHold = false; f.fastFalling = false;
   }
-  const speed = dodgeSpeedAt(kind, 0);
+  const speed = dodgeSpeedAt(kind, 0, f.dodgeFloor);
   f.vx = dirX * speed; if (kind === 'air') f.vy = dirY * speed;
   f.state = 'dodge'; f.stateTime = 0;
   playAt('dodge', f);
@@ -21347,7 +22332,7 @@ function tryLedgeGrab(f, inp) {
     f.x = edgeX + side * LEDGE.hangOut;
     f.y = main.y + LEDGE.hangY;
     f.vx = 0; f.vy = 0; f.onGround = false; f.facing = -side;
-    f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1;
+    resetAirResources(f);
     f.fastFalling = false; f.jumpHold = false; f._tapJumpHold = false;
     f.shielding = false; f.crouching = false; f.crouchAmount = 0;
     f.landingLag = 0; f.landingLagTotal = 0; f.dashTime = 0; f.skidTime = 0;
@@ -21511,7 +22496,7 @@ function stickYVelocity(f, currentY) {
 function updateFighter(f, inp, dt) {
   const el = ELEMENTS[f.element];
   const foe = game.fighters[1 - f.playerIndex];
-  f._diAxis = inp.axisX;
+  f._diAxis = inp.axisX; f._diAxisY = inp.axisY;
   f._axisX = inp.axisX; f._axisY = inp.axisY; // visée grappin/double dash
   f.stateTime += dt;
   advanceSpawn(f, dt); // visuel seul, jamais un verrou de contrôle
@@ -21537,7 +22522,7 @@ function updateFighter(f, inp, dt) {
   f._prevAxisY = inp.axisY;
   const prevAxisX = f._prevAxisX ?? 0;
   f._prevAxisX = inp.axisX;
-  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', '_dropJumpGrace', 'ulting', 'diTime', 'wet', 'marked', 'hitFlash', '_ledgeLock']) {
+  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', '_dropJumpGrace', 'ulting', 'diTime', 'wet', 'marked', 'hitFlash', '_ledgeLock', '_techWindow']) {
     if (f[k] > 0) f[k] = Math.max(0, f[k] - dt);
   }
   if (f.wet <= 0) { f.wet = 0; f.wetBy = null; }
@@ -21584,7 +22569,7 @@ function updateFighter(f, inp, dt) {
       f.landingLag = 0; f.landingLagTotal = 0; f.skidTime = 0; f.dashTime = 0; f.dashDir = 0;
       f.crouching = false; f.crouchAmount = 0;
       f.jumpHold = false; f._tapJumpHold = false; f._jumpTap = false; f.jumpHeldTime = 0; f.fastFalling = false;
-      f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; f.dropThrough = 0;
+      resetAirResources(f); f._techWindow = 0; f._landingNoCancel = false; f.dropThrough = 0;
       f._dropPlatform = null; f._dropFastFallLatch = false; f._dropJumpGrace = 0;
       clearAttack(f);
       f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false; f.inputBuffer = {}; f.jumpBuffer = 0;
@@ -21623,7 +22608,8 @@ function updateFighter(f, inp, dt) {
     f.landingTime = Math.max(0, f.landingTime - dt);
     f.landing = f.landingStrength * (f.landingTime / 0.18);
   } else f.landing = 0;
-  if (f.landingLag > 0) f.landingLag = Math.max(0, f.landingLag - dt);
+  if (f.landingLag > 0) { f.landingLag = Math.max(0, f.landingLag - dt);
+    if (f.landingLag <= 0) f._landingNoCancel = false; }
   if (f.skidTime > 0) f.skidTime = Math.max(0, f.skidTime - dt);
   if (f.dashTime > 0) f.dashTime = Math.max(0, f.dashTime - dt);
   f._downTimer = inp.axisY > 0.6 ? 0.15 : Math.max(0, (f._downTimer || 0) - dt);
@@ -21632,6 +22618,13 @@ function updateFighter(f, inp, dt) {
     if (f._ultPending.t <= 0) { const def = f._ultPending.def; f._ultPending = null; spawnUlt(f, def); }
   }
   captureBuffers(f, inp);
+  // Tech d'atterrissage (voir AIR) : esquive pressée en hitstun
+  // aérien arme la fenêtre et consomme l'appui (pas d'esquive
+  // aérienne différée si le timing est raté).
+  if (inp.pressed.dodge && !f.onGround && f.hitstun > 0 && f.frozen <= 0) {
+    f._techWindow = AIR.techWindow;
+    delete f.inputBuffer.dodge;
+  }
   // Un appui directionnel bref pendant une attaque ou un bouclier ne doit pas
   // être perdu : l'intention de retournement s'applique dès que possible.
   if ((f.attack || f.shielding) && (inp.pressed.left || inp.pressed.right)) {
@@ -21818,7 +22811,7 @@ function updateFighter(f, inp, dt) {
         }
         // Surf : trajectoire ondulante en l'air (au sol, la vague glisse
         // au ras du sol, pas de décollage parasite).
-        if (def.waveAmp && !f.onGround) {
+        if (def.waveAmp && !f.onGround && at.airMoveBoost !== false) {
           f.vy = Math.cos((at.t - startup) * (def.waveFreq || 18)) * def.waveAmp;
           f.fastFalling = false;
         }
@@ -21907,7 +22900,7 @@ function updateFighter(f, inp, dt) {
   }
   // Landing lag annulable dans sa seconde moitié par esquive ou bouclier :
   // la première moitié reste punissable, la sortie défensive est réactive.
-  if (f.landingLag > 0 && f.landingLag <= f.landingLagTotal * 0.5
+  if (f.landingLag > 0 && !f._landingNoCancel && f.landingLag <= f.landingLagTotal * 0.5
       && (f.inputBuffer.dodge || inp.held.shield)) {
     f.landingLag = 0; f.landingLagTotal = 0;
   }
@@ -22046,9 +23039,19 @@ function updateFighter(f, inp, dt) {
       }
       f.jumpBuffer = 0; f._jumpTap = false;
     } else if (f.jumpsLeft > 0) {
-      // Double saut à hauteur fixe : fiabilité de récupération prioritaire.
+      // Double saut : hauteur pleine par défaut (fiabilité de
+      // récupération), bas tenu = double saut bas ×0,72 (feinte),
+      // axe horizontal tenu = vx mélangée vers le plafond d'air sans
+      // freiner un momentum supérieur dans le même sens (voir AIR).
       // Second appui haut au stick = double saut, diagonale incluse.
-      f.vy = -el.physics.doubleJumpVel; f.jumpsLeft--; f.jumpBuffer = 0;
+      const djLow = !f._jumpTap && (inp.axisY > 0.5 || f.jumpAxisY > 0.5);
+      f.vy = -el.physics.doubleJumpVel * (djLow ? AIR.djLowMul : 1);
+      f.jumpsLeft--; f.jumpBuffer = 0;
+      if (!f._jumpTap && Math.abs(inp.axisX) > 0.3) {
+        const target = moveFactor(inp.axisX) * el.physics.airSpeed * MOVE.topMul * slowMul;
+        if (Math.sign(f.vx) !== Math.sign(target) || Math.abs(f.vx) < Math.abs(target))
+          f.vx += (target - f.vx) * AIR.djDriftBlend;
+      }
       if (f._jumpTap) applyTapImpulse(f, slowMul);
       f._jumpTap = false;
       f.jumpHold = false; f._tapJumpHold = false; f.fastFalling = false;
@@ -22099,9 +23102,10 @@ function updateFighter(f, inp, dt) {
   }
   if (f.dodgeTime > 0 && !busy) {
     // Profil d'esquive : vitesse imposée chaque pas, ni friction ni
-    // axe (direction figée au départ). En l'air, vy suit aussi le
-    // profil ; la gravité est suspendue ce pas (voir plus bas).
-    const speed = dodgeSpeedAt(f.dodgeKind, f.dodgeTime);
+    // axe (direction figée au départ), jamais sous le plancher de
+    // momentum d'entrée. En l'air, vy suit aussi le profil ; la
+    // gravité est suspendue ce pas (voir plus bas).
+    const speed = dodgeSpeedAt(f.dodgeKind, f.dodgeTime, f.dodgeFloor || 0);
     f.vx = f.dodgeDirX * speed;
     if (f.dodgeKind === 'air' && !f.onGround) f.vy = f.dodgeDirY * speed;
   } else if (!busy && f.frozen <= 0 && !f.shielding && f.dodgeTime === 0 && f.landingLag <= 0
@@ -22144,7 +23148,10 @@ function updateFighter(f, inp, dt) {
           : f.onGround
             ? (turning ? MOVE.groundTurnAccel : MOVE.groundAccel)
             : (turning ? MOVE.airTurnAccel : MOVE.airAccel))
-          * (f.onGround ? surf.accelMul : 1);
+          * (f.onGround ? surf.accelMul : 1)
+          // Recovery d'aérienne : dérive engagée (voir AIR).
+          * (!f.onGround && f.attack?.kind === 'common'
+            && f.attackPhase === 'recovery' ? AIR.recoveryDriftMul : 1);
         f.vx += clamp(target - f.vx, -accel * dt, accel * dt);
       }
       if (!f.attack) { f.facing = dir; f._faceIntent = 0; }
@@ -22166,7 +23173,24 @@ function updateFighter(f, inp, dt) {
     // la contrainte de corde fait le reste (tangentiel conservé).
     f.vx += inp.axisX * (f.grapple.pumpAccel || 900) * dt;
   } else if (f.hitstun > 0) {
-    f.vx -= clamp(f.vx, -520 * dt, 520 * dt); // décélération d'éjection
+    // Dérive de hitstun (voir AIR) : influence horizontale bornée,
+    // jamais au-delà du plafond d'air dans le sens tenu. La
+    // décélération d'éjection (520 px/s²) ne s'applique qu'à
+    // l'excès au-delà du plafond quand l'axe pousse dans le sens de
+    // vx, sinon elle mangerait la dérive frame par frame. Sans
+    // entrée, trajectoire inchangée (seuils KO préservés).
+    const axis = clamp(inp.axisX, -1, 1);
+    const airCap = el.physics.airSpeed * MOVE.topMul;
+    if (!f.onGround && Math.abs(axis) > MOVE.moveThreshold
+        && Math.sign(f.vx) === Math.sign(axis) && f.vx !== 0) {
+      const excess = Math.max(0, Math.abs(f.vx) - airCap);
+      f.vx -= Math.sign(f.vx) * Math.min(excess, 520 * dt);
+      if (Math.abs(f.vx) < airCap) f.vx += axis * AIR.hitstunDrift * dt;
+    } else {
+      f.vx -= clamp(f.vx, -520 * dt, 520 * dt);
+      if (!f.onGround && Math.abs(axis) > MOVE.moveThreshold)
+        f.vx += axis * AIR.hitstunDrift * dt;
+    }
   } else if (f.attack?.charging && f.onGround) {
     // Charge maintenue au sol : enraciné, freinage dur dès le point prêt
     // (le momentum du startup ne doit pas faire glisser la charge),
@@ -22221,6 +23245,7 @@ function updateFighter(f, inp, dt) {
     // Flottaison (Bulle de flottaison / Vol plané, primitive 15c).
     const floatDef = f.attack?.def;
     const floating = !fastFall && floatDef?.floatGravityMul
+      && f.attack.airMoveBoost !== false
       && f.attack.t <= (floatDef.startup ?? 0.1) + (floatDef.floatTime ?? 0)
       && f.vy > -100;
     // Esquive aérienne : gravité suspendue, vy = profil (branche
@@ -22285,21 +23310,69 @@ function updateFighter(f, inp, dt) {
       }
       f._landObjectPending = null;
     }
-    // Landing lag différencié : attaque aérienne > chute rapide > chute
-    // dure > chute douce. Annulable en seconde moitié (esquive/bouclier).
-    // En hitstun ou esquive, ces états gouvernent déjà, pas de double peine.
+    // Landing lag différencié (voir AIR) : tech > esquive aérienne >
+    // aérienne légère modulée par contact > chute. Annulation en
+    // seconde moitié sauf lag marqué _landingNoCancel (whiff,
+    // bouclier, startup, chute dure sans tech : punition réelle).
     let lag = 0;
-    if (f.dodgeTime > 0 && f.dodgeKind === 'air' && f.hitstun <= 0) {
+    f._landingNoCancel = false;
+    if (f.hitstun > 0 && f.stun <= 0 && f.frozen <= 0
+        && landedSpeed >= AIR.techMinFall
+        && f._techWindow > 0 && f.dodgeCooldown <= 0) {
+      // Tech réussi : hitstun effacé, roulade directionnelle ou
+      // tech neutre bref invulnérable. Direction lue à l'impact.
+      f.hitstun = 0; f._techWindow = 0;
+      particles.burst(f.x, f.y - 8, f.color, 14, 260);
+      playAt('dodge', f);
+      if (Math.abs(inp.axisX) > 0.3) {
+        startDodge(f, 'ground', Math.sign(inp.axisX), 0);
+      } else {
+        f.vx *= 0.25;
+        f.invuln = Math.max(f.invuln, AIR.techNeutralInvuln);
+        lag = AIR.techNeutralLag;
+      }
+    } else if (f.hitstun > 0 && f.stun <= 0 && f.frozen <= 0
+        && landedSpeed > AIR.missedTechFall) {
+      // Impact dur sans tech : chute au sol, lag non annulable.
+      f.hitstun = 0; f._techWindow = 0;
+      lag = AIR.missedTechLag; f._landingNoCancel = true;
+    } else if (f.dodgeTime > 0 && f.dodgeKind === 'air' && f.hitstun <= 0) {
       // Touchdown pendant l'esquive aérienne : elle se termine au sol
       // avec un landing lag franc (pas de wavedash gratuit). Une
       // roulade sol qui retombe, elle, continue sans lag.
       f.dodgeTime = 0;
       lag = DODGE.airLandLag;
     } else if (f.hitstun <= 0 && f.dodgeTime === 0) {
-      if (f.attack?.airborne) {
-        lag = f.attack.key === 'airDown' ? 0.20
-          : f.attack.key === 'airUp' || f.attack.key === 'airBack' ? 0.12
-          : f.attack.kind === 'special' ? 0.14 : 0.10;
+      if (f.attack?.airborne && f.attack.kind === 'common') {
+        // Aérienne légère : fin au contact du sol, lag par slot
+        // modulé par contact/chute rapide/autocancel (voir AIR).
+        const at = f.attack, def = at.def;
+        const startup = def.startup ?? 0.1;
+        const active = def.active ?? def.duration ?? 0.12;
+        const recovery = def.recovery ?? 0.25;
+        lag = at.key === 'airDown' ? 0.20
+          : at.key === 'airUp' || at.key === 'airBack' ? 0.12 : 0.10;
+        const contact = at._contact || 'whiff';
+        const inRecovery = at.t > startup + active;
+        const autocancel = inRecovery && contact !== 'shield'
+          && at.t >= startup + active + recovery * AIR.autocancelFrom;
+        if (autocancel) lag = AIR.autocancelLag;
+        else if (contact === 'hit') lag *= AIR.landHitMul;
+        else if (contact === 'shield') {
+          lag *= AIR.landShieldMul; f._landingNoCancel = true;
+        } else {
+          lag *= AIR.landWhiffMul; f._landingNoCancel = true;
+        }
+        if (!autocancel && contact !== 'hit' && f.fastFalling)
+          lag *= AIR.landFastFallMul;
+        if (at.charging || at.t < startup) {
+          lag = Math.max(lag, AIR.landStartupLag);
+          if (contact !== 'hit') f._landingNoCancel = true;
+        }
+        clearAttack(f);
+        f.cooldowns.attack = Math.min(f.cooldowns.attack, lag);
+      } else if (f.attack?.airborne) {
+        lag = 0.14; // spécial aérien : comportement historique
       } else if (landedSpeed > 900) lag = MOVE.landingLagFast;
       else if (landedSpeed > 520) lag = MOVE.landingLagHard;
       else if (landedSpeed > 120) lag = MOVE.landingLagSoft;
@@ -22326,7 +23399,7 @@ function updateFighter(f, inp, dt) {
   if (f.onGround) {
     const supported = allPlatforms().some(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8 && !dropImmune(f, p));
     if (!supported) { f.onGround = false; f.coyote = 0.1; }
-    else { f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; f._ledgeGrabs = 0; if (f.hitstun > 0 && Math.abs(f.vx) < 240) f.hitstun = 0; }
+    else { resetAirResources(f); f._ledgeGrabs = 0; if (f.hitstun > 0 && Math.abs(f.vx) < 240) f.hitstun = 0; }
   }
   if (wasGround && !f.onGround && f.vy >= 0) f.coyote = Math.max(f.coyote, 0.1);
   // Accroche au bord de la principale (voir tryLedgeGrab) : après
@@ -22506,6 +23579,7 @@ function separateFighters(dt = STEP) {
 function startSuddenDeath() {
   game.suddenDeath = true; game.matchOver = false; game.timer = 30;
   game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = [];
+  game._interactionCooldowns = {}; game.lastInteraction = null;
   game.fighters.forEach((f, i) => {
     f.dead = false; f.stocks = 1; f.percent = 150;
     f.x = i === 0 ? -190 : 190; f.y = -2; f.vx = 0; f.vy = 0;
@@ -22525,7 +23599,7 @@ function resolveMatchOver() {
   endMatch(a.stocks > 0 ? 0 : 1, 'élimination');
 }
 
-// ---------- Interactions élémentaires v1 ----------
+// ---------- Interactions élémentaires (matrice 15 paires, symétrique) ----------
 function entityMoveKind(ent, isProjectile) {
   if (isProjectile) return ent.element === 'foudre' ? 'lightning' : 'projectile';
   if (ent.type === 'beam') return 'wave';
@@ -22583,154 +23657,234 @@ const zoneHitsFighter = (e, f) => {
   return ellipseHitsFighter(cx, cy, rx, ry, f);
 };
 
-function applyInteractionFx(fx, att, def, attIsProj, defIsProj) {
-  showInteractionMsg(fx.message);
-  const cx = (att.x + def.x) / 2, cy = (att.y + def.y) / 2 - 30;
-  particles.burst(cx, cy, '#e2e8f0', 22, 340);
-  playAt('heavy', cx);
-  att._interactionDone = true;
-  if (fx.consumeAttacker) att.life = 0;
-  if (fx.consumeDefender) def.life = 0;
-  if (fx.weakenMul && !fx.consumeAttacker) att.damageMul = (att.damageMul ?? 1) * fx.weakenMul;
+// Cooldown de paire partagé par les deux camps (étape 3) : une
+// interaction par paire toutes les INTERACTION_LIMITS.pairCooldown
+// secondes, quel que soit le camp qui la déclenche. Horloge de match
+// (game.time), remise à zéro au départ, mort subite et reset entraînement.
+function interactionReady(fx) {
+  const until = (game._interactionCooldowns || {})[pairKey(...fx.pair)] || 0;
+  return game.time >= until;
+}
+function armInteractionCooldown(fx) {
+  game._interactionCooldowns ??= {};
+  game._interactionCooldowns[pairKey(...fx.pair)] =
+    game.time + (fx.cooldown ?? INTERACTION_LIMITS.pairCooldown);
+}
+// Nettoyage réciproque des statuts (voir interactions.js règle 3).
+function cleanseStatus(f, status) {
+  if (status === 'burn') { f.burn = 0; f.burnDps = 0; }
+  else if (status === 'wet') { f.wet = 0; f.wetBy = null; }
+  else if (status === 'marked') { f.marked = 0; f.markedBy = null; }
+  else if (status === 'chill') { f.slow = 0; f.freezeGauge = 0; }
+}
+function suppressHitStatus(hit, status) {
+  if (status === 'burn') hit.burn = null;
+  else if (status === 'wet') hit.wet = null;
+  else if (status === 'marked') hit.mark = null;
+  else if (status === 'chill') { hit.slow = null; hit.freezeGauge = 0; }
+}
 
-  if (fx.type === 'vapeur') {
-    // Nuage de vapeur 1,2 s : masque sans bloquer, aucun dégât.
-    game.effects.push({ owner: att.owner, element: 'eau', color: '#e2e8f0', color2: '#ffffff',
-      glow: '#cbd5e1', def: {}, type: 'zone', x: cx, y: cy, radius: 95, h: 130,
-      life: fx.duration || 1.2, age: 0, inert: true, hitDone: true });
-  } else if (fx.type === 'fonte') {
-    if (fx.durationMul) def.life *= fx.durationMul; // pilier de glace -50 %
-    if (fx.consumeDefender) {
-      // Flaque glissante 1 s à la place du sol gelé fondu.
-      game.effects.push({ owner: att.owner, element: 'eau', color: '#7dd3fc', color2: '#e0f2fe',
-        glow: '#38bdf8', def: {}, type: 'trap', x: def.x, y: def.y, w: def.w || 200, h: 20,
-        life: 1, age: 0, trap: true, hitDone: true, noDamage: true, frictionScale: 0.18 });
+// Phénomène neutre d'interaction : entité inerte sans propriétaire
+// (owner -1), télégraphiée par son nom, sa forme et l'anneau de son
+// rayon exact (rendu drawEffect, type 'interaction'). Aucun dégât ni
+// force avant la fin du télégraphe. Cas particuliers portés par des
+// entités existantes neutres : mur de glace (plateforme solide,
+// destructible par les deux camps) et flaques/nappe (pièges de
+// friction owner -1 : la friction s'applique aux deux camps).
+function spawnInteractionPhenomenon(fx, x, y, groundY) {
+  showInteractionMsg(fx, x, y);
+  const [elA, elB] = fx.pair;
+  // Signature sonore de la paire : les deux matières, panoramiquées
+  // au point de contact, jamais un son de camp.
+  const pan = panForX(x);
+  sound.play('hit', { pan, element: elA, intensity: 0.45 });
+  sound.play('hit', { pan, element: elB, intensity: 0.45 });
+  particles.spawnElement(x, y, elA, { count: 12, angle: -Math.PI / 2, spread: 2.4, speed: 260 });
+  particles.spawnElement(x, y, elB, { count: 12, angle: -Math.PI / 2, spread: 2.4, speed: 260 });
+  const base = {
+    owner: -1, element: elA, element2: elB,
+    color: ELEMENTS[elA].color, color2: ELEMENTS[elB].color,
+    glow: ELEMENTS[elA].glow, def: {}, inert: true, hitDone: true,
+    age: 0, damageMul: 1, damageBonus: 0, _interactionDone: true,
+    interaction: fx.type, interactionName: fx.name, shape: fx.shape,
+    pair: [...fx.pair],
+  };
+  if (fx.phenomenon === 'ice-wall') {
+    const gy = groundY ?? groundAt(x, y) ?? 0;
+    const wall = { ...base, type: 'pillar', x, y: gy, w: 120, h: 90,
+      hp: 2, life: fx.duration, iceWall: true,
+      telegraph: fx.telegraph, radius: fx.radius };
+    game.effects.push(wall);
+    return wall;
+  }
+  if (fx.phenomenon === 'puddle' || fx.phenomenon === 'mud') {
+    const gy = groundY ?? groundAt(x, y) ?? 0;
+    const trap = { ...base, type: 'trap', x, y: gy,
+      w: fx.radius * 2, h: 20, life: fx.telegraph + fx.duration,
+      trap: true, noDamage: true,
+      // Flaque glissante (friction quasi nulle) ou boue (adhérence
+      // forte) : même friction pour les deux camps (owner -1).
+      frictionScale: fx.phenomenon === 'puddle' ? 0.18 : 2.6,
+      telegraph: fx.telegraph, radius: fx.radius };
+    game.effects.push(trap);
+    return trap;
+  }
+  const zone = { ...base, type: 'interaction', x, y,
+    radius: fx.radius, h: fx.radius * 1.5,
+    life: fx.telegraph + fx.duration,
+    phenomenon: fx.phenomenon, damage: fx.damage, control: fx.control,
+    telegraph: fx.telegraph, _hitFighters: new Set(), _nextTry: {} };
+  game.effects.push(zone);
+  return zone;
+}
+
+// Vie du phénomène neutre (appelé depuis la boucle des effets, âge et
+// durée déjà avancés là). Télégraphe : rien ne touche. Ensuite, selon
+// le phénomène : dégâts une fois par combattant (bouclier/esquive =
+// non consommé, nouvel essai après 0,3 s, règle D10), soulèvement,
+// aspiration, répulsion ou ralentissement — toujours les deux camps.
+function updateInteractionPhenomenon(e, dt) {
+  if (e.age < (e.telegraph || 0)) return;
+  const inside = (f) => !f.dead
+    && Math.hypot(f.x - e.x, (f.y - 46) - e.y) <= e.radius;
+  for (const f of game.fighters) {
+    if (!inside(f)) continue;
+    switch (e.phenomenon) {
+      case 'thermal': // Attise : colonne ascendante, aucun dégât
+        if (canAffect(f)) { f.vy = Math.min(f.vy, -300); f.onGround = false; }
+        break;
+      case 'trombe': // Trombe : aspiration + soulèvement vers le centre
+        if (canAffect(f)) {
+          f.vx += clamp(e.x - f.x, -1, 1) * 1500 * dt;
+          f.vy = Math.min(f.vy, -240); f.onGround = false;
+        }
+        break;
+      case 'storm': // Orage : répulsion horizontale vers l'extérieur
+        if (canAffect(f)) f.vx += (f.x >= e.x ? 1 : -1) * 1700 * dt;
+        break;
+      case 'snow': // Tempête de neige : slow plafonné, rafraîchi dedans
+        if (canAffect(f)) {
+          f.slow = Math.max(f.slow, 0.3);
+          f.slowFactor = Math.max(INTERACTION_LIMITS.minSlowFactor,
+            Math.min(f.slowFactor || 1, INTERACTION_LIMITS.minSlowFactor));
+        }
+        break;
+      default:
+        break; // vapeur/poussière : masque seul, aucun effet mécanique
     }
-  } else if (fx.type === 'gel-de-vague' && fx.wall) {
-    const groundY = defIsProj ? att.y : def.y;
-    game.effects.push({ owner: att.element === 'glace' ? att.owner : def.owner,
-      element: 'glace', color: ELEMENTS.glace.color, color2: ELEMENTS.glace.color2,
-      glow: ELEMENTS.glace.glow, def: {}, type: 'pillar', x: cx, y: groundY,
-      w: fx.wall.width, h: fx.wall.height, hp: fx.wall.hp,
-      life: fx.duration || 2.5, age: 0, inert: true, iceWall: true, hitDone: true });
-  } else if (fx.type === 'paratonnerre') {
-    // Onde au sol sans propriétaire : 3 % dans le rayon, pour les deux.
-    const pillar = att.type === 'pillar' ? att : def;
-    const src = game.fighters[pillar.owner];
-    for (const f of game.fighters) {
-      if (Math.abs(f.x - pillar.x) <= (fx.radius || 70) && Math.abs(f.y - pillar.y) < 90) {
-        queueHit(src, f, { damage: fx.damageBonus || 3, knockback: 180, angle: 55,
-          dir: f.x >= pillar.x ? 1 : -1, move: 'Paratonnerre' });
+    if (!(e.damage > 0) || e._hitFighters.has(f.playerIndex)) continue;
+    if (e.age < (e._nextTry[f.playerIndex] ?? 0)) continue;
+    e._nextTry[f.playerIndex] = e.age + 0.3;
+    // Coup sans propriétaire : attaquant = cible (aucun crédit de
+    // dégâts/journal/ultime pour un camp), éjection depuis le centre.
+    queueHit(f, f, {
+      damage: Math.min(e.damage, INTERACTION_LIMITS.maxFreeDamage),
+      knockback: 210, angle: 55, dir: f.x >= e.x ? 1 : -1,
+      stun: Math.min(e.control || 0, INTERACTION_LIMITS.maxControlLoss),
+      move: e.interactionName || 'Interaction',
+      elemental: false, interaction: true, moveKind: 'interaction',
+    }, { source: e, onResult: (result) => {
+      if (result === 'hit' || result === 'armor') {
+        e._hitFighters.add(f.playerIndex);
+        // Bris de gel : le bris nettoie marque + gel de l'exposé,
+        // quel que soit son camp (réciproque).
+        if (e.phenomenon === 'shatter') {
+          cleanseStatus(f, 'marked'); cleanseStatus(f, 'chill');
+        }
       }
+    } });
+  }
+}
+
+// Collecte des entités participant à la matrice : projectiles, zones/
+// effets actifs, objets construits, surfaces — des deux camps, hors
+// ultimes, hors entités déjà marquées ou inertes (phénomènes, vapeur,
+// mur de glace neutre : pas de chaîne d'interactions).
+function interactionEntities() {
+  const out = [];
+  for (const p of game.projectiles) {
+    if (p.life <= 0 || p._interactionDone || p.ult) continue;
+    out.push({ ent: p, category: 'projectile', box: p._swept || entityBox(p, true) });
+  }
+  for (const e of game.effects) {
+    if (e.life <= 0 || e._interactionDone || e.inert || e.ult || e.ultZone) continue;
+    if (['spawner', 'strikes', 'rupture', 'reseau-orage', 'arc', 'phenix']
+        .includes(e.type)) continue;
+    out.push({ ent: e, category: 'zone', box: entityBox(e, false) });
+  }
+  for (const o of game.objects || []) {
+    // Objets-plateformes (rempart, bloc, plaque, disque, bulles) :
+    // terrain temporaire, pas une attaque — hors matrice, un
+    // projectile adverse les détruit normalement par leurs PV.
+    if (o.life <= 0 || o._interactionDone || o.platform) continue;
+    out.push({ ent: o, category: 'object', box: objectBox(o) });
+  }
+  for (const s of game.surfaces || []) {
+    if (s.life <= 0 || s._interactionDone) continue;
+    // Boîte rasante : un projectile à hauteur de jambes ou un objet
+    // posé sur la surface la rencontre ; une surface adverse qui la
+    // recouvre aussi (même hauteur de sol exigée par le recouvrement).
+    out.push({ ent: s, category: 'surface',
+      box: { x: s.x - s.w / 2, y: s.y - 26, w: s.w, h: 30 } });
+  }
+  return out;
+}
+
+// Application symétrique du descripteur : les deux entités marquées,
+// projectiles consommés, autres durées ×0,5 et dégâts ×0,7, phénomène
+// neutre au centre du recouvrement. Aucun camp ne gagne l'échange.
+function applyEntityInteraction(fx, A, B) {
+  armInteractionCooldown(fx);
+  const weaken = (item, consume) => {
+    item.ent._interactionDone = true;
+    if (consume) { item.ent.life = 0; return; }
+    item.ent.life *= fx.lifeMul;
+    if (item.ent.damageMul !== undefined) {
+      item.ent.damageMul = (item.ent.damageMul ?? 1) * fx.weakenMul;
     }
-  } else if (fx.type === 'conduction') {
-    const water = [att, def].find(e => ['wave', 'beam', 'zone'].includes(e.type));
-    if (water) {
-      water.electrified = fx.duration || 1;
-      water._zapped = new Set();
-      water.color2 = '#fde68a';
-      if (water.life < 1) water.life = 1;
+    if (item.category === 'object' && item.ent.damage != null) {
+      item.ent.damage *= fx.weakenMul;
     }
-  } else if (fx.type === 'attise') {
-    if (fx.transformed) {
-      // Tornade de feu : brûlure au contact.
-      att.burnOnHit = fx.status ? { dps: fx.status.dps, duration: fx.status.duration } : { dps: 1, duration: 2 };
-      att.color = ELEMENTS.feu.color; att.color2 = ELEMENTS.feu.color2; att.glow = ELEMENTS.feu.glow;
-    } else {
-      const fire = [att, def].find(e => e.element === 'feu');
-      if (fire) {
-        fire.radius = (fire.radius || 15) * (fx.sizeMul || 1.3);
-        fire.damageBonus = (fire.damageBonus ?? 0) + (fx.damageBonus || 2);
-        fire._interactionDone = true;
-      }
+  };
+  weaken(A, fx.consumeAttacker);
+  weaken(B, fx.consumeDefender);
+  // Projectiles consommés : leurs coups en file sont annulés (D4).
+  for (const item of [A, B]) {
+    if (item.category === 'projectile' && item.ent.life <= 0) {
+      for (const en of pendingHits) if (en.source === item.ent) en.cancelled = true;
     }
   }
-  void attIsProj; void defIsProj;
+  const cx = (Math.max(A.box.x, B.box.x)
+    + Math.min(A.box.x + A.box.w, B.box.x + B.box.w)) / 2;
+  const cy = (Math.max(A.box.y, B.box.y)
+    + Math.min(A.box.y + A.box.h, B.box.y + B.box.h)) / 2;
+  const groundY = [A, B].find((i) => i.category === 'surface')?.ent.y
+    ?? groundAt(cx, cy) ?? undefined;
+  spawnInteractionPhenomenon(fx, cx, cy, groundY);
 }
-function tryInteraction(att, def, attIsProj, defIsProj) {
-  if (!settings.interactions || att._interactionDone) return false;
-  if (att.owner === def.owner || att.life <= 0 || def.life <= 0) return false;
-  const fx = resolveInteraction({
-    attackerElement: att.element, defenderElement: def.element,
-    moveKind: entityMoveKind(att, attIsProj),
-    targetState: { kind: entityMoveKind(def, defIsProj) },
-    enabled: true,
-  });
-  if (!fx) return false;
-  applyInteractionFx(fx, att, def, attIsProj, defIsProj);
-  return true;
-}
+
 function resolveInteractions() {
-  if (!settings.interactions) return;
-  const projs = game.projectiles;
-  // Surfaces posées au sol : fonte (projectile feu rasant une surface
-  // glace adverse : surface fondue en 0,4 s, flaque glissante 1 s,
-  // projectile affaibli ×0,7) et conduction (projectile foudre rasant
-  // une flaque eau adverse : surface électrifiée 1 s, projectile
-  // consommé). Une interaction par projectile, comme les autres.
-  for (const p of projs) {
-    if (p.life <= 0 || p._interactionDone) continue;
-    for (const s of game.surfaces || []) {
-      if (s.owner === p.owner || s.life <= 0) continue;
-      const family = surfaceFamily(s.type);
-      const kind = family === 'glace' ? 'trap'
-        : family === 'eau' ? 'puddle' : null;
-      if (!kind) continue;
-      const box = { x: s.x - s.w / 2, y: s.y - 26, w: s.w, h: 30 };
-      if (!overlap(entityBox(p, true), box)) continue;
-      const fx = resolveInteraction({
-        attackerElement: p.element, defenderElement: s.element,
-        moveKind: entityMoveKind(p, true),
-        targetState: { kind }, enabled: true,
+  if (!settings.interactions || game.countdown > 0) return;
+  const items = interactionEntities();
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const A = items[i], B = items[j];
+      if (A.ent.owner === B.ent.owner) continue; // jamais son propre camp
+      if (A.ent.life <= 0 || B.ent.life <= 0) continue;
+      if (A.ent._interactionDone || B.ent._interactionDone) continue;
+      if (!overlap(A.box, B.box)) continue;
+      const fx = resolveEntityInteraction({
+        a: { element: A.ent.element, category: A.category, ult: !!A.ent.ult },
+        b: { element: B.ent.element, category: B.category, ult: !!B.ent.ult },
+        enabled: true,
       });
-      if (!fx) continue;
-      p._interactionDone = true;
-      particles.burst(p.x, s.y - 10, '#e2e8f0', 20, 320);
-      playAt('heavy', p.x);
-      if (fx.type === 'fonte') {
-        if (fx.weakenMul) p.damageMul = (p.damageMul ?? 1) * fx.weakenMul;
-        s.life = Math.min(s.life, 0.4);
-        game.effects.push({ owner: p.owner, element: 'eau',
-          color: '#7dd3fc', color2: '#e0f2fe', glow: '#38bdf8', def: {},
-          type: 'trap', x: s.x, y: s.y, w: s.w, h: 20, life: 1, age: 0,
-          trap: true, hitDone: true, noDamage: true, frictionScale: 0.18 });
-      } else if (fx.type === 'conduction') {
-        p.life = 0;
-        s.electrified = fx.duration || 1;
-        s._zapped = new Set();
-        s._zapNext = {};
-        s._electrifiedBy = p.owner;
-      }
-      break;
-    }
-  }
-  for (let i = 0; i < projs.length; i++) {
-    for (let j = i + 1; j < projs.length; j++) {
-      const a = projs[i], b = projs[j];
-      if (a.owner === b.owner) continue;
-      if (Math.hypot(a.x - b.x, a.y - b.y) > a.radius + b.radius) continue;
-      if (!tryInteraction(a, b, true, true)) tryInteraction(b, a, true, true);
-    }
-  }
-  const ents = game.effects.filter(e => !e.inert && e.type !== 'spawner' && e.type !== 'strikes' && e.type !== 'rupture' && e.type !== 'reseau-orage');
-  for (const p of projs) {
-    for (const e of ents) {
-      if (p.owner === e.owner || p.life <= 0) continue;
-      if (!overlap(entityBox(p, true), entityBox(e, false))) continue;
-      if (!tryInteraction(p, e, true, false)) tryInteraction(e, p, false, true);
-    }
-  }
-  for (let i = 0; i < ents.length; i++) {
-    for (let j = i + 1; j < ents.length; j++) {
-      const a = ents[i], b = ents[j];
-      if (a.owner === b.owner) continue;
-      if (!overlap(entityBox(a, false), entityBox(b, false))) continue;
-      if (!tryInteraction(a, b, false, false)) tryInteraction(b, a, false, false);
+      if (!fx || !interactionReady(fx)) continue;
+      applyEntityInteraction(fx, A, B);
     }
   }
 }
 
-// Clash générique (D9), après les 6 interactions élémentaires qui gardent
+// Clash générique (D9), après les interactions élémentaires qui gardent
 // priorité (une entité ayant interagi est exemptée). Projectile contre
 // projectile : supérieur détruit inférieur (durabilité réduite d'autant),
 // égalité = annulation mutuelle. Projectile contre effet : l'effet détruit
@@ -22898,30 +24052,12 @@ function updateEntities(dt) {
 
   for (const e of game.effects) {
     e.age += dt; e.life -= dt;
-    if (e.inert) continue; // vapeur, mur de glace : visuel/plateforme seulement
+    if (e.inert) { // phénomène neutre / mur de glace : pas de hitbox de camp
+      if (e.type === 'interaction') updateInteractionPhenomenon(e, dt);
+      continue;
+    }
     const foe = game.fighters[1 - e.owner], owner = game.fighters[e.owner];
     const def = e.def || {};
-    // Zone d'eau électrifiée (conduction) : 4 % + étourdissement 0,25 s à
-    // qui y entre, y compris l'émetteur de l'eau. Une fois par combattant.
-    if (e.electrified > 0) {
-      e.electrified -= dt;
-      e._zapNext ??= {};
-      for (const f of game.fighters) {
-        if (e._zapped?.has(f.playerIndex)) continue;
-        if (e.age < (e._zapNext[f.playerIndex] ?? 0)) continue;
-        if ((e.type === 'zone' || e.type === 'tornado' ? zoneHitsFighter(e, f)
-          : overlap(entityBox(e, false), hurtbox(f)))) {
-          // D10 : bloquée/esquivée, la décharge n'est pas consommée
-          // (nouvelle tentative après 0,3 s, pas de drain par frame).
-          e._zapNext[f.playerIndex] = e.age + 0.3;
-          queueHit(owner, f, { damage: 4, knockback: 160, angle: 60, stun: 0.25,
-            dir: f.x >= e.x ? 1 : -1, move: 'Conduction' },
-            { source: e, onResult: (result) => {
-              if (result === 'hit' || result === 'armor') e._zapped?.add(f.playerIndex);
-            } });
-        }
-      }
-    }
     if (e.type === 'reseau-orage') {
       // Réseau d'orage : télégraphie (lignes suivent lanceur, balise
       // et adversaire en temps réel), puis décharge unique suivant la
@@ -23233,7 +24369,7 @@ function updateEntities(dt) {
         const dir = foe.x >= e.x ? 1 : -1;
         e._queued = true;
         queueHit(owner, foe, { damage: entDamage(e, e.damage ?? def.damage), knockback: e.knockback ?? def.knockback,
-          angle: e.angle ?? def.angle, dir, burn: e.burnOnHit || def.burn, slow: def.slow, stun: def.stun, push: def.push,
+          angle: e.angle ?? def.angle, dir, burn: def.burn, slow: def.slow, stun: def.stun, push: def.push,
           pull: def.pull, pullDecay: def.pullDecay,
           freezeGauge: def.freezeGauge, ...hitStatusFields(def),
           move: def.name || e.type, ult: !!e.ult, ultUid: e.ultUid, elemental: true, moveKind: entityMoveKind(e, false) },
@@ -23597,11 +24733,19 @@ function trainingBoxes(dispFighters = game.fighters) {
     const base = { category: 'entities', owner: e.owner,
       label: def.name || e.type, damage: entDamage(e, e.damage ?? def.damage ?? 0) };
     if (e.inert) {
-      // Mur de glace : solide/plateforme, boîte exacte du moteur.
+      // Mur de glace neutre : solide/plateforme, boîte exacte du moteur.
       if (e.iceWall) rect({ ...base, kind: 'wall', phase: 'plateforme',
-        label: 'Mur de glace', damage: null },
+        label: 'Mur de glace (neutre)', damage: null },
         { x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h }, dx, dy);
-      continue; // vapeur et autres visuels inertes : aucune boîte
+      // Phénomène neutre : anneau exact du rayon, phase télégraphe/active.
+      if (e.type === 'interaction') ellipse({ ...base, kind: 'interaction',
+        phase: e.age < (e.telegraph || 0) ? 'startup' : 'active',
+        label: e.interactionName || 'Interaction',
+        damage: e.damage || null }, e.x + dx, e.y + dy, e.radius, e.radius);
+      if (e.trap) rect({ ...base, kind: 'trap', phase: 'surface',
+        label: e.interactionName || 'Flaque neutre', damage: null },
+        { x: e.x - e.w / 2, y: e.y - 10, w: e.w, h: 20 }, dx, dy);
+      continue;
     }
     // Générateurs : aucune boîte propre, leurs enfants sont dessinés.
     if (e.type === 'spawner' || e.type === 'strikes' || e.type === 'rupture') continue;
@@ -23642,8 +24786,7 @@ function trainingBoxes(dispFighters = game.fighters) {
     } else {
       // Zones/explosions/tornades : ellipse croissante exacte (D7).
       const { cx, cy, rx, ry } = zoneRadii(e);
-      ellipse({ ...base, kind: 'zone', phase: 'active',
-        ...(e.electrified > 0 ? { label: 'Conduction', damage: 4 } : {}) },
+      ellipse({ ...base, kind: 'zone', phase: 'active' },
         cx, cy, rx, ry, dx, dy);
     }
   }
@@ -23708,6 +24851,7 @@ function drawFight(opts = {}) {
   drawArena(ctx, game.time, {
     camX: game.cam.x, camY: game.cam.y,
     fighters: dispFighters, quality: perf.particleScale(),
+    reducedMotion: reducedMotionEffective(),
   });
   for (const s2 of game.surfaces || []) drawSurface(ctx, displayEntity(s2), game.time);
   for (const e of game.effects) {
@@ -23782,18 +24926,21 @@ function drawBackdrop() {
   ctx.fillStyle = '#070b16'; ctx.fillRect(0, 0, W, H);
   ctx.translate(W / 2, H / 2 + 40); ctx.scale(0.92, 0.92); ctx.translate(0, 90);
   // Fond de menu vivant : dérive lente de la parallaxe, lumière neutre.
-  drawArena(ctx, game.time, {
-    camX: Math.sin(game.time * 0.07) * 150,
-    camY: -90 + Math.cos(game.time * 0.05) * 26,
-    quality: perf.particleScale(),
+  // Mouvement réduit : cadre et décor figés, aucune particule décorative.
+  const reduced = reducedMotionEffective();
+  const backdropTime = reduced ? 0 : game.time;
+  drawArena(ctx, backdropTime, {
+    camX: Math.sin(backdropTime * 0.07) * 150,
+    camY: -90 + Math.cos(backdropTime * 0.05) * 26,
+    quality: perf.particleScale(), reducedMotion: reduced,
   });
   const demo = [
     { ...makeFighter(0, 'feu'), x: -170, state: 'idle' },
     { ...makeFighter(1, 'glace'), x: 170, state: 'idle' },
   ];
-  for (const f of demo) drawStickman(ctx, f, game.time);
+  for (const f of demo) drawStickman(ctx, f, backdropTime);
   particles.draw(ctx);
-  if (Math.random() < 0.25) particles.spawn((Math.random() - 0.5) * 900, -320, { count: 1, color: '#38bdf8', speed: 26, life: 2.4, size: 3, gravity: -14 });
+  if (!reduced && Math.random() < 0.25) particles.spawn((Math.random() - 0.5) * 900, -320, { count: 1, color: '#38bdf8', speed: 26, life: 2.4, size: 3, gravity: -14 });
   drawFade();
 }
 
@@ -24178,11 +25325,13 @@ function resetTraining() {
   if (game.mode !== 'training') return;
   const t = game.training;
   game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = [];
+  game._interactionCooldowns = {}; game.lastInteraction = null;
   particles.clear();
   const [a, b] = game.fighters;
   for (const g of game.fighters) {
     g.wet = 0; g.wetBy = null; g.marked = 0; g.markedBy = null; g.grapple = null;
     g.ledge = null; g._ledgeGrabs = 0; g._ledgeLock = 0; g.dodgeTime = 0; g.dodgeCooldown = 0;
+    resetAirResources(g); g._techWindow = 0; g._landingNoCancel = false; g.landingLag = 0; g.landingLagTotal = 0;
     clearSpawn(g); // reset explicite : pas d'apparition rejouée
   }
   Object.assign(a, { x: -190, y: -2, vx: 0, vy: 0, percent: 0, dead: false, attack: null, hitstun: 0, grabbedBy: null,
@@ -24210,7 +25359,7 @@ function openSettings() {
     () => { const i = TIME_OPTIONS.indexOf(settings.time); settings.time = TIME_OPTIONS[(i + 1) % TIME_OPTIONS.length]; saveSettings(); openSettings(); })));
   list.appendChild(settingsRow('Ultimes', '',
     toggleBtn(settings.ults, () => { settings.ults = !settings.ults; saveSettings(); openSettings(); })));
-  list.appendChild(settingsRow('Interactions élémentaires', '',
+  list.appendChild(settingsRow('Interactions élémentaires (off = mode pur)', '',
     toggleBtn(settings.interactions, () => { settings.interactions = !settings.interactions; saveSettings(); openSettings(); })));
   list.appendChild(settingsRow('Overlay performance', '',
     toggleBtn(settings.perfOverlay, () => { settings.perfOverlay = !settings.perfOverlay; saveSettings(); openSettings(); })));
@@ -24232,6 +25381,10 @@ function openSettings() {
       sound.setMuted(!sound.isMuted()); // persisté côté audio
       openSettings();
       sound.play('select'); // audible seulement si on vient de réactiver
+    })));
+  list.appendChild(settingsRow('Mouvement réduit (décor)', '',
+    toggleBtn(settings.reducedMotion, () => {
+      applyReducedMotionSetting(!settings.reducedMotion); openSettings();
     })));
   scr.appendChild(list);
   const actions = mkEl('div', 'panel-actions');
@@ -24423,7 +25576,7 @@ function updatePerfOverlay(now) {
   domHTML(el,
     `<b>${s.fps.toFixed(0)} FPS</b> · frame ${s.frameMsAvg.toFixed(1)} ms (p95 ${s.frameMsP95.toFixed(1)})<br>`
     + `latence entrée→affichage ${s.inputLatencyMsAvg ? s.inputLatencyMsAvg.toFixed(1) + ' ms' : '—'}`
-    + ` · particules ×${perf.particleScale()}`
+    + ` · particules/décor ×${perf.particleScale()}`
     + (warn ? `<br><span class="perf-warn">qualité ${perf.quality()} (adaptative)</span>` : ''));
 }
 addEventListener('keydown', (e) => {
@@ -24621,9 +25774,7 @@ const menuDuelDraw = (typeof renderModule !== 'undefined'
   : (typeof drawMenuDuel === 'function' ? drawMenuDuel : null);
 const menuDuelCanvas = $('menu-duel');
 const menuDuelCtx = menuDuelCanvas?.getContext?.('2d') || null;
-const menuDuelStats = { draws: 0, fallback: !menuDuelDraw, w: 0, h: 0 };
-const menuDuelReduced = typeof matchMedia === 'function'
-  ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+const menuDuelStats = { draws: 0, fallback: !menuDuelDraw, w: 0, h: 0, quality: 1, reduced: false };
 // Repli sans drawMenuDuel : drawElementPreview feu (gauche) et glace
 // (droite, retourné horizontalement car l'aperçu regarde à droite),
 // face à face sur le décor. L'aperçu peint un fond papier opaque :
@@ -24633,7 +25784,7 @@ const menuDuelReduced = typeof matchMedia === 'function'
 // à 640 px de large ; échec de lecture des pixels (DOM simulé) :
 // aperçu papier tel quel, jamais de plantage.
 const menuDuelOff = [null, null];
-function menuDuelPreview(element, pw, ph, scale, time) {
+function menuDuelPreview(element, pw, ph, scale, time, quality, reduced) {
   const idx = element === 'feu' ? 0 : 1;
   let cv = menuDuelOff[idx];
   if (!cv) { cv = document.createElement('canvas'); menuDuelOff[idx] = cv; }
@@ -24642,7 +25793,8 @@ function menuDuelPreview(element, pw, ph, scale, time) {
   if (cv.height !== bh) cv.height = bh;
   const c = cv.getContext?.('2d');
   if (!c) return null;
-  drawElementPreview(c, element, time, { w: bw, h: bh });
+  drawElementPreview(c, element, time,
+    { w: bw, h: bh, quality, reducedMotion: reduced });
   try {
     const img = c.getImageData(0, 0, bw, bh);
     const d = img?.data;
@@ -24658,7 +25810,7 @@ function menuDuelPreview(element, pw, ph, scale, time) {
   } catch { /* pixels illisibles : aperçu papier tel quel */ }
   return cv;
 }
-function drawMenuDuelFallback(ctx, w, h, time, dpr) {
+function drawMenuDuelFallback(ctx, w, h, time, dpr, quality, reduced) {
   ctx.clearRect(0, 0, w, h);
   const pw = Math.max(80, Math.round(w * 0.60));
   const ph = Math.max(80, Math.round(pw * 0.95));
@@ -24666,9 +25818,9 @@ function drawMenuDuelFallback(ctx, w, h, time, dpr) {
   // Sol de l'aperçu à ph-13 : les deux socles s'alignent à 90 % de h,
   // centres des combattants à 29 % et 71 % de la largeur du duel.
   const y = h * 0.90 - (ph - 13);
-  const left = menuDuelPreview('feu', pw, ph, scale, time);
+  const left = menuDuelPreview('feu', pw, ph, scale, time, quality, reduced);
   if (left) ctx.drawImage(left, w * 0.29 - pw / 2, y, pw, ph);
-  const right = menuDuelPreview('glace', pw, ph, scale, time);
+  const right = menuDuelPreview('glace', pw, ph, scale, time, quality, reduced);
   if (right) {
     ctx.save();
     ctx.translate(w * 0.71 + pw / 2, y);
@@ -24677,14 +25829,16 @@ function drawMenuDuelFallback(ctx, w, h, time, dpr) {
     ctx.restore();
   }
 }
-// Dessin seulement quand l'écran menu est actif, 30 Hz maximum,
-// boucle propre (le combat et sa boucle ne sont pas touchés).
+// Dessin seulement quand l'écran menu est actif, fréquence adaptative
+// (30 Hz qualité haute, 20 Hz moyenne, 15 Hz basse), boucle propre
+// (le combat et sa boucle ne sont pas touchés).
 // Redimensionnement lu à chaque tick menu : backing store au DPR
 // (plafond 2), redessin immédiat au changement de taille, donc
 // fenêtre, plein écran et bascule responsive couverts. Duel masqué
-// (petit écran, taille nulle) : aucun dessin. Mouvement réduit :
-// image fixe à t=0, redessinée au seul redimensionnement.
-let menuDuelLast = -Infinity, menuDuelSizeKey = '';
+// (petit écran, taille nulle) : aucun dessin. Mouvement réduit
+// (réglage ou système) : image fixe à t=0, redessinée au seul
+// changement de taille, de qualité ou de réglage.
+let menuDuelLast = -Infinity, menuDuelSizeKey = '', menuDuelStaticKey = '';
 function menuDuelTick(now) {
   requestAnimationFrame(menuDuelTick);
   if (game.screen !== 'menu' || !menuDuelCtx || !menuDuelCanvas) return;
@@ -24701,16 +25855,24 @@ function menuDuelTick(now) {
     menuDuelStats.w = w;
     menuDuelStats.h = h;
   }
-  const reduced = !!menuDuelReduced?.matches;
-  if (!resized && (reduced || now - menuDuelLast < 33)) return;
+  const reduced = reducedMotionEffective();
+  const quality = perf.particleScale();
+  menuDuelStats.quality = quality;
+  menuDuelStats.reduced = reduced;
+  const staticKey = `${sizeKey}|${quality}|${reduced}`;
+  if (reduced && !resized && staticKey === menuDuelStaticKey) return;
+  const intervalMs = quality >= 1 ? 33 : quality >= 0.6 ? 50 : 67;
+  if (!reduced && !resized && now - menuDuelLast < intervalMs) return;
   menuDuelLast = now;
+  menuDuelStaticKey = staticKey;
   menuDuelCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const time = reduced ? 0 : game.time;
   if (menuDuelDraw) {
     menuDuelCtx.clearRect(0, 0, w, h);
-    menuDuelDraw(menuDuelCtx, w, h, time);
+    menuDuelDraw(menuDuelCtx, w, h, time,
+      { quality, reducedMotion: reduced });
   } else {
-    drawMenuDuelFallback(menuDuelCtx, w, h, time, dpr);
+    drawMenuDuelFallback(menuDuelCtx, w, h, time, dpr, quality, reduced);
   }
   menuDuelStats.draws++;
 }
@@ -24843,11 +26005,13 @@ window.__stick = {
   entityBox, meleeBoxOf, meleeBoxGeometry, attackPhaseOf, trainingBoxes,
   clashPowerOf, meleeClashPower, hurtbox, CHARGE, DROP, JOSTLE,
   spawnObject, triggerObject, spawnSurface, surfaceEffectFor,
+  INTERACTIONS, INTERACTION_LIMITS, resolveInteractions,
   lockChoice, cancelLockTimer, backdropStats,
   getPendingPressed: () => pendingPressed.map((p) => (p ? { ...p.pressed } : null)),
   SURFACE_TICKS, surfaceTickProfile,
   juice, JUICE, hitstopFramesFor, traumaForDamage, addTrauma, contactPoint,
   cardPreviews, previewStats, drawSelectPreviews, menuDuelStats,
+  reducedMotionEffective, applyReducedMotionSetting,
   startSpawn, clearSpawn, advanceSpawn, materializeSpawn, particles,
   SPAWN_TIME_SCALE, spawnDuration, spawnInvuln, claimTrainingPad,
   startGrapple, releaseGrapple, isWet, isMarked, deflectActive, counterActive,

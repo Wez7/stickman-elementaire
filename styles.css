@@ -44,6 +44,29 @@ canvas{width:min(100vw,177.78vh);height:min(56.25vw,100vh);display:block;
 .screen:not(.hidden){animation:screen-in .22s ease-out}
 @keyframes screen-in{from{opacity:0}to{opacity:1}}
 .screen{scrollbar-width:thin;scrollbar-color:var(--ink-55) transparent}
+/* Décor papier vivant (étape 4/4) : poussière d'encre diluée en dérive
+   très lente, derrière tout le contenu (z-index 0, enfants à 1),
+   jamais interactive, alpha <= .16 — lisibilité du texte intacte.
+   Coupé par le réglage du jeu (body.reduced-motion) et par la
+   préférence système (media query en fin de fichier). */
+.screen::before{content:"";position:absolute;left:0;top:0;width:3px;
+  height:3px;z-index:0;pointer-events:none;
+  background:rgba(19,18,16,.14);
+  box-shadow:
+    7vw 11vh 0 -1px rgba(19,18,16,.10), 15vw 74vh 0 0 rgba(90,75,55,.13),
+    23vw 28vh 0 -1px rgba(19,18,16,.08), 31vw 88vh 0 0 rgba(19,18,16,.11),
+    38vw 16vh 0 1px rgba(90,75,55,.09), 46vw 63vh 0 -1px rgba(19,18,16,.12),
+    54vw 34vh 0 0 rgba(19,18,16,.09), 61vw 82vh 0 -1px rgba(90,75,55,.12),
+    68vw 21vh 0 0 rgba(19,18,16,.10), 75vw 55vh 0 1px rgba(19,18,16,.08),
+    82vw 90vh 0 -1px rgba(90,75,55,.11), 89vw 38vh 0 0 rgba(19,18,16,.12),
+    94vw 68vh 0 -1px rgba(19,18,16,.09), 12vw 46vh 0 0 rgba(90,75,55,.08),
+    57vw 7vh 0 -1px rgba(19,18,16,.11), 85vw 12vh 0 0 rgba(90,75,55,.10);
+  animation:decor-drift 18s ease-in-out infinite alternate}
+@keyframes decor-drift{
+  from{transform:translate3d(0,0,0)}
+  to{transform:translate3d(16px,-12px,0)}}
+.screen>*{position:relative;z-index:1}
+body.reduced-motion .screen::before{animation:none}
 .screen::-webkit-scrollbar{width:9px}
 .screen::-webkit-scrollbar-thumb{background:var(--ink-55);
   border:2px solid var(--paper)}
@@ -191,18 +214,17 @@ button.primary:hover{background:var(--paper);color:var(--ink)}
   grid-template-columns:repeat(6,minmax(0,1fr));background:var(--paper);
   border-top:4px solid var(--ink);font-size:13px;letter-spacing:.18em;
   color:var(--ink)}
-.menu-element{display:flex;align-items:center;gap:10px;
-  padding:13px 16px;border-left:2px solid var(--ink);
-  white-space:nowrap;overflow:hidden}
+.menu-element{display:flex;align-items:center;justify-content:center;
+  padding:13px 16px;border-left:2px solid var(--ink)}
 .menu-element:first-child{border-left:none}
 .menu-element::before{content:"";flex:0 0 auto;width:12px;height:12px;
   background:var(--el,var(--ink))}
 .el-feu{--el:#c93419}
-.el-eau{--el:#274156}
-.el-terre{--el:#8c5a2b}
+.el-eau{--el:#123d78}
+.el-terre{--el:#9a4d16}
 .el-air{--el:#1f7a6d}
-.el-foudre{--el:#b8860b}
-.el-glace{--el:#3d7ea6}
+.el-foudre{--el:#eab308}
+.el-glace{--el:#57bfe6}
 
 /* --- Panneaux génériques : cadre d'encre, trait plein en tête --- */
 .controls-grid{display:grid;grid-template-columns:repeat(3,minmax(210px,1fr));
@@ -411,11 +433,6 @@ button.primary:hover{background:var(--paper);color:var(--ink)}
 .panel-title{font-size:clamp(26px,3.8vw,42px);font-weight:800;margin:0;
   letter-spacing:-.01em;line-height:1.18;padding-top:2px;color:var(--ink);
   text-transform:uppercase}
-/* Sur-titre éditorial en CSS pur, réservé au h2 de titre d'écran :
-   les valeurs des statistiques réutilisent .panel-title sur des div. */
-h2.panel-title::before{content:"Stickman élémentaire";display:block;
-  font-size:11px;font-weight:700;letter-spacing:.34em;
-  text-transform:uppercase;color:var(--ink-70);margin-bottom:8px}
 h2.panel-title::after{content:"";display:block;width:72px;height:7px;
   margin:14px auto 0;background:var(--ink)}
 .panel-subtitle{color:var(--ink-70);font-size:15.5px;margin:0;
@@ -569,19 +586,6 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
 .perf-overlay .perf-warn{color:var(--paper);background:var(--ink);
   font-weight:700;padding:0 4px}
 
-/* Message bref d'interaction : noir plein, texte papier. */
-.panel-interaction{position:absolute;left:50%;top:34%;
-  transform:translate(-50%,-50%);z-index:6;pointer-events:none;
-  font-size:clamp(22px,3.6vw,40px);font-weight:800;letter-spacing:.08em;
-  text-transform:uppercase;color:var(--paper);background:var(--ink);
-  padding:8px 26px;white-space:nowrap;
-  animation:panel-interaction-pop 1.1s ease-out forwards}
-@keyframes panel-interaction-pop{
-  0%{opacity:0;transform:translate(-50%,-38%)}
-  16%{opacity:1;transform:translate(-50%,-50%)}
-  78%{opacity:1}
-  100%{opacity:0;transform:translate(-50%,-62%)}
-}
 
 /* =====================================================================
    RESPONSIVE ET COMPACITÉ VERTICALE
@@ -702,10 +706,10 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
 }
 /* Mouvement réduit : clignotements et transitions coupés, jeu inchangé. */
 @media (prefers-reduced-motion:reduce){
+  .screen::before{animation:none !important}
   .hud-percent.tier-3,.hud-ult.ready span,#hud-timer.timer-low,
   .panel-key.listening{animation:none !important}
-  .screen:not(.hidden),#announce.announce-pop,
-  .panel-interaction{animation:none !important}
+  .screen:not(.hidden),#announce.announce-pop{animation:none !important}
   button,#screen-menu nav button::before,.card,.hud-percent,
   .hud-ult-fill{transition:none !important}
 }
