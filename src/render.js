@@ -3,13 +3,18 @@
 // limites docs/DOCUMENTATION_DA.md). Coordonnées monde : origine au
 // centre de l'arène, y vers le bas (voir docs/CONTRACT.md).
 // Corps : formes pleines fuselées continues #131210, membres arrière
-// #2e2c29, œil crème, bandeau frontal à nœud et pans rubans Verlet,
-// gabarit/accessoire/gestuelle par élément. Zéro texture interne,
-// zéro reflet, zéro pointillé en production (entraînement conservé).
-// Effets : sprites postérisés deux tons cerclés d'encre, alpha et
-// taille plafonnés pour ne jamais masquer un combattant. Aucune frame
-// data, hitbox ni équilibrage touchés : seule la couche dessin change.
+// #2e2c29, bras au profil effilé cinq points (0,26→0,30 D) à liseré
+// crème de séparation, œil crème, bandeau frontal à nœud et pans
+// rubans Verlet, gabarit/accessoire/gestuelle par élément. Zéro
+// texture interne, zéro reflet, zéro pointillé en production.
+// Arène : lavis généré DECOR_ARENA en parallaxe 0,1, crêtes code
+// 0,25, plateformes biseautées à surface crème exacte. Attaques :
+// budget 1v1 doublé, cinq couches (anticipation, forme, traînée,
+// spark orienté, débris), sprites postérisés deux tons cerclés
+// d'encre, grandes surfaces diluées à pic bref. Aucune frame data,
+// hitbox ni équilibrage touchés : seule la couche dessin change.
 import { DA1_SPRITES, DA1_TEXTURE } from './assets-da1.js';
+import { DECOR_ARENA } from './assets-decor.js';
 
 const TAU = Math.PI * 2;
 
@@ -181,6 +186,10 @@ function line(ctx, x1, y1, x2, y2) {
 // ---------------------------------------------------------------------------
 const DA1_SPRITE_DATA = typeof DA1_SPRITES !== 'undefined' ? DA1_SPRITES : {};
 const DA1_TEXTURE_DATA = typeof DA1_TEXTURE !== 'undefined' ? DA1_TEXTURE : null;
+// Décor d'arène généré (lavis sumi-e déjà fondu papier 45 %, luminance
+// min 147) : même typeof-guard, le bundle inclut assets-decor avant
+// render ; sans lui, drawArena retombe sur les plans code seuls.
+const DECOR_ARENA_DATA = typeof DECOR_ARENA !== 'undefined' ? DECOR_ARENA : null;
 const da1Images = new Map();
 // Mode lite aperçu (cartes de sélection, 6 aperçus à 30 Hz) : silhouette
 // noir plein conservée (membres fuselés, crête, dos, bandeau), zéro sprite. Posé uniquement par drawElementPreview, restauré en
@@ -270,8 +279,10 @@ function posterized(img, tone, tone2) {
   return rec;
 }
 // Dessine un sprite postérisé deux tons cerclé d'encre, centré sur son
-// ancre (cx, cy), largeur w. opts : alpha (plafonné à 0,82 : aucun
-// effet ne masque un combattant), capW (largeur max), tone/tone2,
+// ancre (cx, cy), largeur w. opts : alpha (plafonné à 0,88, relevé
+// prudemment pour le budget 1v1 : les zones claires postérisées sont
+// transparentes et les grandes surfaces restent diluées à l'appel),
+// capW (largeur max), tone/tone2,
 // rot, flip, squashY, outline (défaut vrai). Rend false si non chargé
 // (repli code à l'appelant).
 function drawSprite(ctx, family, frame, cx, cy, w, opts = {}) {
@@ -287,7 +298,7 @@ function drawSprite(ctx, family, frame, cx, cy, w, opts = {}) {
   const tones = FAMILY_TONES[family] || [INK, VERM];
   const post = posterized(img, opts.tone || tones[0], opts.tone2 || tones[1]);
   ctx.save();
-  ctx.globalAlpha *= clamp(opts.alpha === undefined ? 0.75 : opts.alpha, 0, 0.82);
+  ctx.globalAlpha *= clamp(opts.alpha === undefined ? 0.75 : opts.alpha, 0, 0.88);
   ctx.translate(cx, cy);
   if (opts.rot) ctx.rotate(opts.rot);
   if (opts.flip) ctx.scale(-1, 1);
@@ -526,15 +537,18 @@ function drawElementGlyph(ctx, element, x, y, s, angle, cols, alpha, seed = 0) {
     ctx.arc(px(-0.8, 0), py(-0.8, 0), s * 1.0, angle - 0.8, angle + 0.8);
     ctx.stroke();
   } else if (element === 'foudre') {
-    // Zigzag + afterimage décalée (copie fantôme derrière).
+    // Zigzag sec + afterimage décalée (copie fantôme derrière) :
+    // cinq segments droits par copie, aucun remplissage ni courbe —
+    // la signature foudre est du lineTo pur, à l'opposé des ellipses
+    // et facettes pleines de la terre.
     for (const [off, al, wdt] of [[-0.55, a * 0.35, 0.5], [0, a, 0.3]]) {
       ctx.strokeStyle = rgba(off ? cols.color : cols.color2, al);
       ctx.lineWidth = Math.max(1, s * wdt);
       ctx.beginPath();
       ctx.moveTo(px(off - 1.3, 0), py(off - 1.3, 0));
-      for (let i = 1; i <= 4; i++) {
-        const lx = off - 1.3 + (i / 4) * 2.6;
-        const ly = i === 4 ? 0 : (hash(seed * 17 + i * 41) - 0.5) * 1.5;
+      for (let i = 1; i <= 5; i++) {
+        const lx = off - 1.3 + (i / 5) * 2.6;
+        const ly = i === 5 ? 0 : (hash(seed * 17 + i * 41) - 0.5) * 1.5;
         ctx.lineTo(px(lx, ly), py(lx, ly));
       }
       ctx.stroke();
@@ -597,10 +611,23 @@ function drawElementMotif(ctx, element, x, y, w, h, cols, t, alpha = 1) {
       const gy = y + h * 0.36 - hash(seed) * 10;
       drawElementGlyph(ctx, element, gx, gy, 8 + hash(seed * 3) * 7,
         hash(seed * 5) * TAU, cols, a, seed);
-      // Poussière au sol.
+      // Ondes de sol : anneau elliptique plein fin et nappe de
+      // poussière elliptique diluée autour de chaque éclat — la
+      // signature terre est l'ellipse au sol, jamais le zigzag.
+      const groundY = y + h * 0.42;
+      const waveR = 20 + hash(seed) * 14;
       ctx.fillStyle = rgba(cols.color2, a * 0.16);
       ctx.beginPath();
-      ctx.ellipse(gx + 10, y + h * 0.42, 20 + hash(seed) * 14, 6, 0, 0, TAU);
+      ctx.ellipse(gx + 10, groundY, waveR, 6, 0, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = rgba(cols.color, a * 0.55);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(gx + 10, groundY, waveR * 0.72, 4.2, 0, 0, TAU);
+      ctx.stroke();
+      ctx.fillStyle = rgba(cols.color, a * 0.10);
+      ctx.beginPath();
+      ctx.ellipse(gx + 10, groundY, waveR * 1.35, 8.5, 0, 0, TAU);
       ctx.fill();
     } else if (element === 'air') {
       const gy = y + (hash(seed) - 0.5) * h * 0.55 + Math.sin(t * 6 + i * 1.7) * 5;
@@ -922,9 +949,9 @@ export class ImpactLayer {
       const cols = ELEMENT_COLORS[im.element];
       const k = clamp(im.life / im.maxLife, 0, 1); // 1 -> 0
       const frame = k > 0.66 ? 0 : k > 0.33 ? 1 : 2;
-      const size = im.r * (2.6 + frame * 0.55);
+      const size = im.r * (3.6 + frame * 0.8);
       const drawn = drawSprite(ctx, 'impact', frame, im.x, im.y, size,
-        { alpha: 0.5, capW: 96, rot: im.angle * 0.35, flip: Math.cos(im.angle) < 0,
+        { alpha: 0.62, capW: 168, rot: im.angle * 0.35, flip: Math.cos(im.angle) < 0,
           tone: cols.color, tone2: cols.color2 });
       if (!drawn) {
         ctx.globalCompositeOperation = 'multiply';
@@ -991,11 +1018,15 @@ export class ImpactLayer {
 // Arène
 // ---------------------------------------------------------------------------
 
-// Budgets visuels de l'arène : papier uni + grain discret, aucune
-// parallaxe décorative (les valeurs restent exportées pour les
-// consommateurs), lumière dominante plafonnée, aucun dégradé.
+// Budgets visuels de l'arène : papier + lavis généré en fond
+// (parallaxe 0,1), silhouette code intermédiaire (0,25), jeu (1,0),
+// horizon à 62 % du cadre, contraste décor plafonné (image déjà
+// fondue papier 45 %, dessinée à globalAlpha 0,58 : opacité effective
+// ~20 %), aucun dégradé, aucun élément décor noir pur.
 export const ARENA_VISUAL = Object.freeze({
-  parallax: Object.freeze({ stars: 0.05, far: 0.11, ring: 0.14, mid: 0.19, shards: 0.26, mist: 0.32 }),
+  parallax: Object.freeze({ bg: 0.1, far: 0.1, mid: 0.25, game: 1, stars: 0.05, ring: 0.14, shards: 0.26, mist: 0.32 }),
+  decorAlpha: 0.58,
+  horizonFrac: 0.62,
   ambientMax: 40,        // motes d'ambiance à qualité 1
   starsMax: 80,
   shardsMax: 10,
@@ -1044,26 +1075,107 @@ export function dominantArenaLight(fighters) {
   };
 }
 
+// Crête seedée d'un plan de fond : polygone plat très pâle, sommets
+// irréguliers déterministes (hash), base sous l'horizon. Aucun arc,
+// aucun noir : le contraste du décor reste plafonné loin sous celui
+// des combattants. centerX = centre monde du plan (parallaxe déjà
+// appliquée par l'appelant), baseY = ligne d'horizon du plan.
+function drawRidge(ctx, centerX, baseY, span, amp, seed, style) {
+  const n = 26;
+  ctx.fillStyle = style;
+  ctx.beginPath();
+  ctx.moveTo(centerX - span / 2, baseY + 260);
+  for (let i = 0; i <= n; i++) {
+    const fx = centerX - span / 2 + (i / n) * span;
+    const edge = Math.sin((i / n) * Math.PI); // crêtes plus basses aux bords
+    const peak = (0.35 + hash(seed + i * 17) * 0.85)
+      * (0.55 + 0.45 * Math.sin(i * 0.9 + seed));
+    ctx.lineTo(fx, baseY - amp * edge * Math.max(0.12, peak));
+  }
+  ctx.lineTo(centerX + span / 2, baseY + 260);
+  ctx.closePath();
+  ctx.fill();
+}
+
 export function drawArena(ctx, time = 0, opts = {}) {
   if (!ctx) return;
   const quality = clamp(num(opts.quality, 1), 0.3, 1);
   const light = opts.light || dominantArenaLight(opts.fighters);
+  // Caméra lue défensivement : game.js passe camX/camY (combat et
+  // fond de menu) ; camScale/scale/zoom optionnels si un appelant les
+  // fournit un jour, repli 0,92 (échelle du fond de menu / caméra
+  // proche). Le ctx arrive déjà translaté -cam et scalé : un plan de
+  // parallaxe p se dessine décalé de cam*(1-p) en coordonnées monde
+  // pour ne bouger que de p fois la caméra à l'écran.
+  const camX = num(opts.camX, num(opts.cameraX, 0));
+  const camY = num(opts.camY, num(opts.cameraY, -90));
+  const camScale = clamp(num(opts.camScale, num(opts.scale, num(opts.zoom, 0.92))), 0.2, 1.4);
+  // Horizon à 62 % de la hauteur cadre (720 px logiques) : en monde,
+  // camY + (0,62-0,5)*720/scale. À camY=-90, scale 0,92 : ~+4, la
+  // ligne d'eau du lavis tombe juste sous la plateforme principale.
+  const horizonY = camY + (ARENA_VISUAL.horizonFrac - 0.5) * 720 / camScale;
   ctx.save();
 
-  // Papier uni plein cadre (couvre les limites ±1180/-1850/780).
-  // Soustraction noir plein : aucun soleil, aucun cercle décoratif,
-  // aucune colline, aucun dégradé, aucun cadre pointillé. Le grain
-  // discret est la seule matière ; il ne bouge pas avec la caméra,
-  // c'est la feuille, pas le décor.
+  // Papier plein cadre (couvre les limites ±1180/-1850/780) : c'est
+  // la feuille, elle ne bouge pas avec la caméra.
   ctx.fillStyle = PAPER;
   ctx.fillRect(-1500, -2100, 3000, 3050);
+
+  // Plan fond (parallaxe 0,1) : lavis généré DECOR_ARENA, déjà fondu
+  // papier 45 %, dessiné à 0,58 par-dessus le papier (opacité
+  // effective ~20 %, luminance min relevée : aucun noir pur décor).
+  // Largeur calée pour garder temple/torii aux bords du cadre au zoom
+  // de combat et couvrir le cadre au dézoom ; la ligne d'eau de
+  // l'image (~68 % de sa hauteur) est posée sur l'horizon 62 %.
+  // Repli code si l'image n'est pas chargée : crête lointaine pâle.
+  const bgX = camX * (1 - ARENA_VISUAL.parallax.bg);
+  const bgY = camY * (1 - ARENA_VISUAL.parallax.bg);
+  const decorImg = DECOR_ARENA_DATA ? da1Image(DECOR_ARENA_DATA) : null;
+  if (decorImg) {
+    const imgW = clamp(1650 / camScale, 1850, 4300);
+    const aspect = decorImg.naturalHeight / Math.max(1, decorImg.naturalWidth);
+    const imgH = imgW * (Number.isFinite(aspect) && aspect > 0 ? aspect : 9 / 16);
+    ctx.save();
+    ctx.globalAlpha = ARENA_VISUAL.decorAlpha;
+    ctx.drawImage(decorImg,
+      bgX - imgW / 2,
+      horizonY - imgH * 0.68 + (bgY - camY) * 0.1,
+      imgW, imgH);
+    ctx.restore();
+  } else {
+    drawRidge(ctx, bgX, horizonY - 26, 3400, 190, 41, 'rgba(138,127,106,0.13)');
+    drawRidge(ctx, bgX * 1.02, horizonY - 6, 3000, 120, 97, 'rgba(138,127,106,0.10)');
+  }
+
+  // Plan intermédiaire (parallaxe 0,25) : silhouette code de crêtes
+  // seedées très pâles devant le lavis, derrière le jeu. Deux crêtes
+  // décalées, alpha <= 0,16 : profondeur sans concurrence.
+  const midX = camX * (1 - ARENA_VISUAL.parallax.mid);
+  drawRidge(ctx, midX, horizonY + 34, 3000, 96, 211, 'rgba(120,105,82,0.15)');
+  drawRidge(ctx, midX * 0.98 + 140, horizonY + 74, 2800, 58, 307, 'rgba(120,105,82,0.11)');
+
+  // Brume d'horizon : deux filets papier qui fondent la base des
+  // crêtes dans la feuille, aucun trait qui se lise plateforme.
+  ctx.strokeStyle = 'rgba(250,245,234,0.5)';
+  ctx.lineWidth = 10;
+  line(ctx, midX - 1500, horizonY + 40, midX + 1500, horizonY + 40);
+  ctx.strokeStyle = 'rgba(138,127,106,0.20)';
+  ctx.lineWidth = 2;
+  line(ctx, midX - 1100, horizonY + 58, midX + 1100, horizonY + 58);
+  ctx.strokeStyle = rgba(VERM, 0.5);
+  ctx.lineWidth = 3;
+  line(ctx, -34, horizonY + 58, 34, horizonY + 58);
+
+  // Grain de la feuille, discret, fixe (pas de parallaxe : c'est le
+  // papier, pas le décor). Réduit pour financer les plans de fond
+  // dans le budget d'ops de l'arène.
   {
-    const nDots = Math.round(110 * quality);
+    const nDots = Math.round(64 * quality);
     ctx.fillStyle = 'rgba(90,75,55,0.10)';
     for (let i = 0; i < nDots; i++) {
       ctx.fillRect(-1250 + hash(i * 3 + 1) * 2500, -1000 + hash(i * 3 + 2) * 1800, 1.4, 1.4);
     }
-    const nFib = Math.round(22 * quality);
+    const nFib = Math.round(14 * quality);
     ctx.strokeStyle = 'rgba(138,127,106,0.12)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -1078,94 +1190,117 @@ export function drawArena(ctx, time = 0, opts = {}) {
     ctx.stroke();
   }
 
-  // Ligne d'horizon encre très diluée sous l'arène : elle ancre le
-  // tiers inférieur sans décor et sans se lire comme une plateforme
-  // (aucune épaisseur, aucun dessus clair). Un seul accent vermillon.
-  ctx.strokeStyle = 'rgba(19,18,16,0.16)';
-  ctx.lineWidth = 2;
-  line(ctx, -820, 228, 820, 228);
-  ctx.strokeStyle = rgba(VERM, 0.55);
-  ctx.lineWidth = 3;
-  line(ctx, -34, 228, 34, 228);
-
-  // Plateformes affinées, ligne supérieure crème lisible (géométrie
-  // moteur inchangée). La lumière dominante ne teinte que le filet
-  // sous le dessus : information, pas décor.
+  // Plateformes du plan de jeu (parallaxe 1,0) : biseau, bord
+  // supérieur crème = surface moteur exacte, dessous irrégulier
+  // seedé. La lumière dominante ne teinte que le filet sous le
+  // dessus : information, pas décor.
   for (const p of THIN_PLATFORMS) drawThinPlatform(ctx, p, light);
   drawMainPlatform(ctx, light);
 
   ctx.restore();
 }
 
-// Plateforme fine : lame noire affinée (10 px), extrémités effilées,
-// dessus crème plein = surface solide lisible.
+// Dessous irrégulier seedé d'une plateforme : de (x1,yTop) à (x2,yTop)
+// en passant par des points de profondeur depthAt(frac) + bruit hash,
+// extrémités relevées (biseau). Déterministe : même roche chaque frame.
+function platformUnderside(ctx, x1, x2, yTop, depthAt, seed, steps) {
+  for (let i = 1; i < steps; i++) {
+    const frac = i / steps;
+    const px = lerp(x1, x2, frac);
+    const jitter = (hash(seed + i * 29) - 0.5) * 7;
+    ctx.lineTo(px, yTop + Math.max(3, depthAt(frac) + jitter));
+  }
+}
+
+// Plateforme fine : lame noire biseautée, dessus crème dont le bord
+// supérieur est exactement la surface moteur (y), dessous rocheux
+// irrégulier seedé, extrémités effilées relevées.
 function drawThinPlatform(ctx, p, light) {
   const { x, y, w } = p;
+  const seed = Math.round(x * 3 + y);
   ctx.save();
   ctx.fillStyle = INK;
   ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x + w, y);
-  ctx.lineTo(x + w - 22, y + 10);
-  ctx.lineTo(x + 22, y + 10);
+  ctx.moveTo(x, y + 3);
+  ctx.lineTo(x + w, y + 3);
+  ctx.lineTo(x + w - 14, y + 9);
+  platformUnderside(ctx, x + w - 14, x + 14, y + 3,
+    (frac) => 9 + Math.sin(frac * Math.PI) * 7, seed, 7);
+  ctx.lineTo(x + 14, y + 9);
   ctx.closePath();
   ctx.fill();
+  // Strate claire dans la masse, suit le dessous.
+  ctx.strokeStyle = 'rgba(250,245,234,0.22)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x + 18, y + 8);
+  ctx.quadraticCurveTo(x + w / 2, y + 15, x + w - 18, y + 8);
+  ctx.stroke();
+  // Dessus crème : bord supérieur = surface moteur exacte.
   ctx.fillStyle = CREAM;
-  ctx.fillRect(x, y - 3, w, 3);
+  ctx.fillRect(x, y, w, 3);
   if (light && light.element) {
     ctx.fillStyle = rgba(light.color, clamp(light.intensity * 2.2, 0, 0.4));
-    ctx.fillRect(x, y, w, 2);
+    ctx.fillRect(x, y + 3, w, 2);
   }
   ctx.restore();
 }
 
-// Île principale : dessus crème sur toute la largeur moteur, masse
-// noire affinée aux bords, quille centrale qui ancre le bas du cadre
-// (pas de tiers vide), une réserve papier, accent vermillon unique.
+// Île principale : dessus crème sur toute la largeur moteur (bord
+// supérieur = surface exacte), flancs biseautés, dessous rocheux
+// irrégulier seedé jusqu'à la quille centrale, strates pâles, accent
+// vermillon unique à la pointe.
 function drawMainPlatform(ctx, light) {
   ctx.save();
   const { left, right, top } = MAIN;
+  const keelY = top + 66;
   ctx.fillStyle = INK;
   ctx.beginPath();
-  ctx.moveTo(left, top);
-  ctx.lineTo(right, top);
-  ctx.lineTo(right - 120, top + 14);
-  ctx.lineTo(150, top + 28);
-  ctx.lineTo(0, top + 54);
-  ctx.lineTo(-150, top + 28);
-  ctx.lineTo(left + 120, top + 16);
+  ctx.moveTo(left, top + 3.5);
+  ctx.lineTo(right, top + 3.5);
+  ctx.lineTo(right - 46, top + 18);
+  // Dessous droit -> quille : profondeur croissante vers le centre,
+  // encoches seedées.
+  platformUnderside(ctx, right - 46, 0, top + 3.5,
+    (frac) => 14 + frac * frac * 46, 733, 9);
+  ctx.lineTo(0, keelY);
+  platformUnderside(ctx, 0, left + 46, top + 3.5,
+    (frac) => 60 - frac * frac * 46, 911, 9);
+  ctx.lineTo(left + 46, top + 18);
   ctx.closePath();
   ctx.fill();
-  // Réserve papier unique dans la masse.
-  ctx.strokeStyle = 'rgba(250,245,234,0.20)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(left + 70, top + 12);
-  ctx.quadraticCurveTo(0, top + 30, right - 70, top + 12);
-  ctx.stroke();
-  // Dessus crème plat, exactement la surface moteur.
+  // Strates papier dans la masse, parallèles au dessous.
+  for (const [off, alpha] of [[13, 0.20], [26, 0.13]]) {
+    ctx.strokeStyle = `rgba(250,245,234,${alpha})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(left + 76, top + off);
+    ctx.quadraticCurveTo(0, top + off + 22, right - 76, top + off);
+    ctx.stroke();
+  }
+  // Dessus crème plat : bord supérieur = surface moteur exacte.
   ctx.fillStyle = CREAM;
-  ctx.fillRect(left, top - 3.5, right - left, 3.5);
+  ctx.fillRect(left, top, right - left, 3.5);
   if (light && light.element) {
     ctx.fillStyle = rgba(light.color, clamp(light.intensity * 2.2, 0, 0.4));
-    ctx.fillRect(left, top, right - left, 2.2);
+    ctx.fillRect(left, top + 3.5, right - left, 2.2);
   }
   // Marques d'encre aux extrémités : le bord se lit sans halo.
   ctx.fillStyle = INK;
   for (const cx of [left + 3, right - 3]) {
     ctx.beginPath();
-    ctx.moveTo(cx, top - 10);
-    ctx.lineTo(cx + (cx < 0 ? 11 : -11), top - 3);
-    ctx.lineTo(cx, top + 3);
+    ctx.moveTo(cx, top - 8);
+    ctx.lineTo(cx + (cx < 0 ? 11 : -11), top - 1);
+    ctx.lineTo(cx, top + 5);
     ctx.closePath();
     ctx.fill();
   }
   // Accent vermillon unique, pointe de quille.
   ctx.fillStyle = VERM;
   ctx.beginPath();
-  ctx.moveTo(0, top + 54);
-  ctx.lineTo(6, top + 41);
-  ctx.lineTo(-6, top + 41);
+  ctx.moveTo(0, keelY);
+  ctx.lineTo(6, keelY - 13);
+  ctx.lineTo(-6, keelY - 13);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
@@ -3927,7 +4062,68 @@ function drawGhostLimb(ctx, pts, color, width) {
 // opts : taper, speed (amincissement léger en frappe, jamais fin),
 // fist + fistR (poing rond), foot {toe, heel} (pied identifiable
 // talon->pointe dans la continuité du tibia), edge (cerclage flash).
+// Profil d'épaisseur du bras en fractions du diamètre de tête
+// (D = 28 px) : épaule 0,26, biceps 0,24, coude pincé 0,17,
+// avant-bras 0,20, poignet 0,13, poing fuselé intégré 0,30.
+// L'effilement et le pincement du coude portent la lecture en
+// silhouette pleine ; le poing est la terminaison fuselée du membre,
+// plus un disque séparé. Multiplié par le gabarit d'élément (thick)
+// et par le facteur poing propre à l'élément.
+const HEAD_D = 28;
+const ARM_PROFILE = [0.26, 0.24, 0.17, 0.20, 0.13, 0.30];
+function drawArm(ctx, pts, coreColor, width, opts = {}) {
+  const [root, elbow, hand] = pts;
+  const thick = width / 9.4; // width arrive à 9,4*thick (appel historique)
+  const speedThin = clamp(1 - (opts.speed || 0) * 0.004, 0.88, 1);
+  // Épaisseur écran minimale compensée au dézoom : sous ~0,53 de
+  // zoom l'épaule passerait sous 4 px écran ; on épaissit le profil
+  // (plafond 1,9x pour ne pas gonfler le bras au zoom blast 0,25).
+  const screenScale = num(opts.screenScale, 1);
+  const zoomComp = screenScale > 0 && screenScale < 0.53
+    ? clamp(4 / (ARM_PROFILE[0] * HEAD_D * thick * screenScale), 1, 1.9)
+    : 1;
+  const fistD = (opts.fistR ? opts.fistR * 2 : ARM_PROFILE[5] * HEAD_D * thick);
+  const dirX = hand[0] - elbow[0], dirY = hand[1] - elbow[1];
+  const dirL = Math.hypot(dirX, dirY) || 1;
+  const fistC = [hand[0] + (dirX / dirL) * fistD * 0.34,
+    hand[1] + (dirY / dirL) * fistD * 0.34];
+  const P = [
+    root,
+    [lerp(root[0], elbow[0], 0.48), lerp(root[1], elbow[1], 0.48)],
+    elbow,
+    [lerp(elbow[0], hand[0], 0.42), lerp(elbow[1], hand[1], 0.42)],
+    [lerp(elbow[0], hand[0], 0.84), lerp(elbow[1], hand[1], 0.84)],
+    fistC,
+  ];
+  const W = ARM_PROFILE.map((frac, i) => {
+    if (i === 5) return fistD * Math.min(zoomComp, 1.35);
+    const thin = (i === 1 || i === 3) ? speedThin : 1;
+    return frac * HEAD_D * thick * thin * zoomComp;
+  });
+  // Ligne crème de séparation : le bras avant qui croise le torse est
+  // d'abord dessiné en crème élargi de 3,4 px (1,7 px par bord, dans
+  // la fourchette 1,5-2 px), puis en encre par-dessus : le liseré
+  // papier détache le bras de la masse noire du torse sans contour
+  // vectoriel. Du biceps au poing (l'épaule reste fondue au torse).
+  if (opts.separation && !opts.edge) {
+    solidPath(ctx, P.slice(1), W.slice(1).map((w) => w + 3.4));
+    ctx.fillStyle = PAPER_HI;
+    ctx.fill();
+  }
+  solidPath(ctx, P, W);
+  ctx.fillStyle = coreColor;
+  ctx.fill();
+  if (opts.edge) {
+    ctx.strokeStyle = opts.edge;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+}
 function drawLimb(ctx, pts, coreColor, width, opts = {}) {
+  if (opts.arm && pts.length === 3) {
+    drawArm(ctx, pts, coreColor, width, opts);
+    return;
+  }
   const taper = opts.taper ?? 0.72;
   const speedThin = clamp(1 - (opts.speed || 0) * 0.004, 0.84, 1);
   const n = pts.length;
@@ -3994,7 +4190,7 @@ const distPt = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 // quel côté l'articulation doit plier : genou vers l'avant (+x local),
 // coude vers le bas-arrière. La cible hors de portée est ramenée sur le
 // cercle de portée maximale : le membre se tend sans jamais se disloquer.
-function solveIK(root, target, len1, len2, pole, maxReach = 0.97) {
+function solveIK(root, target, len1, len2, pole, maxReach = 0.97, prevMid = null) {
   const dx = target[0] - root[0];
   const dy = target[1] - root[1];
   const rawD = Math.hypot(dx, dy) || 0.0001;
@@ -4010,9 +4206,23 @@ function solveIK(root, target, len1, len2, pole, maxReach = 0.97) {
   const a = (len1 * len1 - len2 * len2 + d * d) / (2 * d);
   const h = Math.sqrt(Math.max(0, len1 * len1 - a * a));
   // Perpendiculaire à l'axe racine→cible, orientée vers le pôle.
+  // Coude stable : le pôle seul inverse brutalement le coude quand
+  // la main traverse l'axe de l'épaule (balancement de course, main
+  // haute) ; avec l'articulation précédente fournie, on garde le
+  // côté le plus proche d'elle (continuité), le pôle ne décide qu'à
+  // froid ou après téléportation (précédent trop loin).
   let px = -uy;
   let py = ux;
-  if (px * pole[0] + py * pole[1] < 0) { px = -px; py = -py; }
+  const poleDot = px * pole[0] + py * pole[1];
+  const prevUsable = prevMid && h > 0.5
+    && Math.hypot(prevMid[0] - root[0], prevMid[1] - root[1]) < 45;
+  if (prevUsable) {
+    const candA = [root[0] + ux * a + px * h, root[1] + uy * a + py * h];
+    const candB = [root[0] + ux * a - px * h, root[1] + uy * a - py * h];
+    const dA = Math.hypot(candA[0] - prevMid[0], candA[1] - prevMid[1]);
+    const dB = Math.hypot(candB[0] - prevMid[0], candB[1] - prevMid[1]);
+    if (dB < dA) { px = -px; py = -py; }
+  } else if (poleDot < 0) { px = -px; py = -py; }
   const mid = [root[0] + ux * a + px * h, root[1] + uy * a + py * h];
   return [root, mid, end];
 }
@@ -4020,10 +4230,10 @@ function solveIK(root, target, len1, len2, pole, maxReach = 0.97) {
 // Applique l'IK à un membre de pose [racine, articulation, extrémité].
 // Longueurs dérivées de la pose (bornées) sauf si forcées (jambes de course,
 // où l'ancrage du pied exige une portée constante).
-function ikLimb(limb, pole, forcedLen, maxReach) {
+function ikLimb(limb, pole, forcedLen, maxReach, prevMid = null) {
   const len1 = forcedLen || clamp(distPt(limb[0], limb[1]), 10, 34);
   const len2 = forcedLen || clamp(distPt(limb[1], limb[2]), 10, 34);
-  return solveIK(limb[0], limb[2], len1, len2, pole, maxReach);
+  return solveIK(limb[0], limb[2], len1, len2, pole, maxReach, prevMid);
 }
 
 // Longueur constante d'un segment de jambe en locomotion (cuisse =
@@ -4182,8 +4392,11 @@ function counterSwingArms(pose, phase, speedK, element) {
   const wave = element === 'eau' ? Math.sin(phase) * 4
     : element === 'air' ? -6 - Math.abs(Math.sin(phase)) * 3
     : element === 'terre' ? 5 : 0;
-  const shF = [pose.chest[0] + 1, pose.chest[1] + 2];
-  const shB = [pose.chest[0] - 1, pose.chest[1] + 2];
+  // Attaches asymétriques : épaule avant avancée et haute, épaule
+  // arrière reculée et basse — les deux bras ne naissent pas du même
+  // point, la silhouette garde deux lignes distinctes.
+  const shF = [pose.chest[0] + 2.2, pose.chest[1] + 2.4];
+  const shB = [pose.chest[0] - 2.2, pose.chest[1] + 4.4];
   return {
     armF: [shF,
       [shF[0] - amp * 0.55 * c - 8, shF[1] + 15 - bend * 4 + wave * 0.5],
@@ -4221,6 +4434,35 @@ function spinePoints(pose, localVx) {
 // Rythme respiratoire par élément (rad/s) : la phase vit dans le cache et
 // s'intègre avec dt, jamais remise à zéro au changement d'état.
 const BREATH_RATE = { feu: 2.9, eau: 2.0, terre: 1.6, air: 2.4, foudre: 3.3, glace: 1.8 };
+
+// Espaces négatifs forcés bras/torse (garde et course) : la main
+// cible, puis le coude après IK, sont repoussés hors de l'axe du
+// torse jusqu'à un écart de surface d'au moins 0,12 D (3,4 px)
+// entre le bord du torse et le bord du bras. Sans cela les bras
+// collés au torse disparaissent en silhouette pleine. Purement
+// visuel : cibles de pose seulement, gameplay inchangé.
+function armClearancePush(pose, pt, sideSign, thick, maxPush) {
+  const A = pose.hip, B = pose.chest;
+  const abx = B[0] - A[0], aby = B[1] - A[1];
+  const abLen2 = abx * abx + aby * aby || 1;
+  const k = clamp(((pt[0] - A[0]) * abx + (pt[1] - A[1]) * aby) / abLen2, 0, 1);
+  const cx = A[0] + abx * k, cy = A[1] + aby * k;
+  let dx = pt[0] - cx, dy = pt[1] - cy;
+  let dist = Math.hypot(dx, dy);
+  // Demi-largeur torse (~7,2*thick) + demi-bras (~3) + écart 0,12 D.
+  const minDist = 7.2 * thick + 5.2 + 0.12 * HEAD_D; // +2,2 de marge (IK/blend reperdent ~2 px)
+  if (dist >= minDist) return pt;
+  if (dist < 0.01) { dx = sideSign; dy = 0.25; dist = Math.hypot(dx, dy); }
+  // Direction biaisée vers le côté du bras : quand le point traverse
+  // l'axe du torse, le point repoussé ne bascule pas d'un bord à
+  // l'autre en une frame.
+  let ux = dx / dist + sideSign * 0.85;
+  let uy = dy / dist;
+  const ul = Math.hypot(ux, uy) || 1;
+  ux /= ul; uy /= ul;
+  const push = Math.min(minDist - dist, maxPush);
+  return [pt[0] + ux * push, pt[1] + uy * push];
+}
 
 // Raffinement v3 d'une pose brute : démarche proportionnelle à la
 // vitesse et ancrée en appui, phase de foulée continue à travers
@@ -4584,10 +4826,60 @@ function refinePoseV3(pose, f, cache, dt) {
 
   // Bras : coude vers le bas-arrière, main sur la cible de la pose
   // (arc d'attaque, garde, charge, contre-balancement…) sans dépasser
-  // la portée du bras.
+  // la portée du bras. Attaches asymétriques (avant avancée/haute,
+  // arrière reculée/basse), espaces négatifs forcés en garde et en
+  // course, coude stabilisé par hystérésis sur la pose précédente.
   if (state !== 'dodge' && state !== 'dead') {
-    pose.armF = ikLimb(pose.armF, [-0.45, 1]);
-    pose.armB = ikLimb(pose.armB, [-0.45, 1]);
+    const thick = bodyOf(f.element).thick;
+    pose.armF[0] = [pose.armF[0][0] + 1.3, pose.armF[0][1] + 0.5];
+    pose.armB[0] = [pose.armB[0][0] - 1.3, pose.armB[0][1] + 1.9];
+    const guardOrRun = state === 'idle' || state === 'run';
+    if (guardOrRun) {
+      pose.armF[2] = armClearancePush(pose, pose.armF[2], 1, thick, 13);
+      pose.armB[2] = armClearancePush(pose, pose.armB[2], -1, thick, 13);
+    }
+    const prevF = cache.lastPose && cache.lastPose.armF ? cache.lastPose.armF[1] : null;
+    const prevB = cache.lastPose && cache.lastPose.armB ? cache.lastPose.armB[1] : null;
+    if (guardOrRun) {
+      // Longueurs de segments bornées en garde/course : dérivées
+      // librement de la pose, elles gonflaient quand la cible main
+      // était repoussée (espace négatif) et le coude partait loin
+      // de l'axe en sautant d'une frame à l'autre. En attaque,
+      // l'étirement du membre reste libre (emprise du coup).
+      const boundedArm = (limb, prev) => solveIK(limb[0], limb[2],
+        clamp(distPt(limb[0], limb[1]), 12, 19),
+        clamp(distPt(limb[1], limb[2]), 10, 17),
+        [-0.45, 1], 0.97, prev);
+      pose.armF = boundedArm(pose.armF, prevF);
+      pose.armB = boundedArm(pose.armB, prevB);
+      // Coude stable : déplacement borné par frame en garde/course
+      // (la cible main du contre-balancement traverse l'axe de
+      // l'épaule et l'IK y amplifie le coude). Lissage dans le cache,
+      // réinitialisé si l'écart est trop grand (transition d'état).
+      if (!cache.elbowSmooth) cache.elbowSmooth = { armF: null, armB: null };
+      for (const key of ['armF', 'armB']) {
+        const prev = cache.elbowSmooth[key];
+        const elbow = pose[key][1];
+        if (prev && dt > 0) {
+          const maxStep = 2.5 + 110 * dt;
+          const dx = elbow[0] - prev[0], dy = elbow[1] - prev[1];
+          const len = Math.hypot(dx, dy);
+          if (len > maxStep) {
+            pose[key][1] = [prev[0] + dx / len * maxStep,
+              prev[1] + dy / len * maxStep];
+          }
+        }
+      }
+      pose.armF[1] = armClearancePush(pose, pose.armF[1], 1, thick, 11);
+      pose.armB[1] = armClearancePush(pose, pose.armB[1], -1, thick, 11);
+      cache.elbowSmooth.armF = [...pose.armF[1]];
+      cache.elbowSmooth.armB = [...pose.armB[1]];
+      pose.armF[2] = armClearancePush(pose, pose.armF[2], 1, thick, 10);
+      pose.armB[2] = armClearancePush(pose, pose.armB[2], -1, thick, 10);
+    } else {
+      pose.armF = ikLimb(pose.armF, [-0.45, 1], null, 0.97, prevF);
+      pose.armB = ikLimb(pose.armB, [-0.45, 1], null, 0.97, prevB);
+    }
   }
   return pose;
 }
@@ -5675,7 +5967,7 @@ function drawGrabFx(ctx, element, hand, facing, cols, t, active) {
   const fam = DA1_FAMILY[element];
   if (fam) {
     drawSprite(ctx, fam, active ? 1 : 0, hand[0] + facing * 16, hand[1],
-      active ? 78 : 62, { alpha: active ? 0.6 : 0.45, flip: facing < 0,
+      active ? 118 : 88, { alpha: active ? 0.68 : 0.52, flip: facing < 0,
         tone: cols.color, tone2: cols.color2 });
   }
   ctx.globalCompositeOperation = 'multiply';
@@ -6388,71 +6680,326 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
 }
 
 
-// Smear d'attaque : croissant effilé aligné sur l'arc de la pose
-// (centre, rayon et angles = emprise du coup), ventre crème, bord
-// d'encre, sprite postérisé plafonné décalé vers l'extérieur.
-// Dessiné DERRIÈRE le corps : le membre meneur et la victime restent
-// lisibles, la pointe du croissant marque le contact.
-function drawAttackSmear(ctx, pose, toWorld, facing, cols, element, t) {
+// Budget visuel 1v1 doublé : palier du coup lu sur l'état et la
+// durée totale réelle du moteur (attackTiming), jamais sur la frame
+// data modifiée. 0 jab, 1 moyen, 2 lourd, 3 spécial, 4 ultime.
+// Longueurs cibles du smear en hauteurs de personnage (H ~97 px) :
+// jab 1,2 H, moyen 1,8 H, lourd ~3,1 H (jusqu'à ~35 % de la largeur
+// avec traînée et débris), spécial ~4,4 H, ultime ~7,8 H (~59 % de
+// 1280). Le bord externe du croissant reste le rayon du coup
+// (emprise hitbox) : la longueur vient du balayage étendu, de
+// l'épaisseur, du sprite dilué et des débris, pas d'un rayon faux.
+const SMEAR_TIERS = [
+  { len: 116, width: 17, spriteAlpha: 0.62, fillAlpha: 0.60, glyphs: 5, glyphSize: 6.5, spark: 24 },
+  { len: 175, width: 25, spriteAlpha: 0.58, fillAlpha: 0.56, glyphs: 7, glyphSize: 8.5, spark: 36 },
+  { len: 300, width: 40, spriteAlpha: 0.52, fillAlpha: 0.50, glyphs: 9, glyphSize: 11.5, spark: 54 },
+  { len: 430, width: 54, spriteAlpha: 0.48, fillAlpha: 0.45, glyphs: 11, glyphSize: 14.5, spark: 74 },
+  { len: 760, width: 76, spriteAlpha: 0.44, fillAlpha: 0.40, glyphs: 13, glyphSize: 18, spark: 112 },
+];
+function attackTierOf(anim, state) {
+  if (state === 'ult') return 4;
+  if (state === 'special') return 3;
+  if (state === 'grab' || state === 'throw') return 1;
+  const total = num(anim && anim.total, 0.3);
+  return total <= 0.34 ? 0 : total <= 0.50 ? 1 : 2;
+}
+
+// Spark d'impact au point de contact, orienté dans le sens du coup
+// (pointe longue vers l'avant tangentiel, éclats courts en arrière) :
+// étoile facettée deux tons cerclée d'encre, pic bref tenu par
+// l'alpha du swoosh (plein en actif, dissipation en recovery).
+function drawContactSpark(ctx, cx, cy, angle, size, cols, alpha) {
+  const a = clamp(alpha, 0, 1);
+  if (a <= 0.03 || size <= 0) return;
+  const ux = Math.cos(angle), uy = Math.sin(angle);
+  const px = -uy, py = ux;
+  const spikes = [
+    [1.0, 0.16], [0.42, 0.52], [-0.18, 0.34], [-0.55, 0.10],
+    [-0.18, -0.34], [0.42, -0.52],
+  ];
+  ctx.save();
+  ctx.beginPath();
+  spikes.forEach(([along, side], i) => {
+    const vx = cx + (ux * along + px * side) * size;
+    const vy = cy + (uy * along + py * side) * size;
+    if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+    const notchA = along * 0.38, notchS = side * 0.38 + (i % 2 ? 0.10 : -0.10);
+    ctx.lineTo(cx + (ux * notchA + px * notchS) * size,
+      cy + (uy * notchA + py * notchS) * size);
+  });
+  ctx.closePath();
+  ctx.fillStyle = rgba(cols.color, 0.85 * a);
+  ctx.fill();
+  ctx.strokeStyle = rgba(INK, 0.9 * a);
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx + ux * size * 0.62, cy + uy * size * 0.62);
+  ctx.lineTo(cx + px * size * 0.20, cy + py * size * 0.20);
+  ctx.lineTo(cx - ux * size * 0.30, cy - uy * size * 0.30);
+  ctx.lineTo(cx - px * size * 0.20, cy - py * size * 0.20);
+  ctx.closePath();
+  ctx.fillStyle = rgba(CREAM, 0.95 * a);
+  ctx.fill();
+  ctx.restore();
+}
+
+// Couche 1, anticipation : pendant le startup, glyphes élémentaires
+// qui convergent vers la main meneuse en se resserrant avec la
+// charge, chevrons orientés vers l'avant. Rien n'est ajouté au
+// startup moteur : c'est la lecture du wind-up existant.
+function drawAttackAnticipation(ctx, pose, toWorld, facing, cols, element, anim, tier, t) {
+  if (!anim || anim.phase !== 'startup') return;
+  const lead = pose.leadLimb && pose[pose.leadLimb] ? pose[pose.leadLimb][2] : pose.armF[2];
+  const c = toWorld(lead);
+  const k = clamp(num(anim.charge, 0.4), 0, 1);
+  const tierK = 1 + tier * 0.35;
+  const radius = (58 - 26 * k) * tierK;
+  const alpha = 0.25 + 0.55 * k;
+  ctx.save();
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + t * (2.2 + tier) * facing;
+    drawElementGlyph(ctx, element,
+      c[0] + Math.cos(a) * radius, c[1] + Math.sin(a) * radius * 0.82,
+      (5 + 5 * k) * tierK, a + Math.PI, cols, alpha * 0.8, i * 19);
+  }
+  // Chevrons de charge pointés dans le sens du coup, devant la main.
+  ctx.strokeStyle = rgba(cols.color, alpha);
+  ctx.lineWidth = 2.6 + tier * 0.7;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 2; i++) {
+    const bx = c[0] + facing * (20 + i * 16) * tierK * (1.25 - 0.45 * k);
+    const by = c[1];
+    const s = (9 + i * 3) * tierK;
+    ctx.beginPath();
+    ctx.moveTo(bx - facing * s * 0.7, by - s);
+    ctx.lineTo(bx + facing * s * 0.5, by);
+    ctx.lineTo(bx - facing * s * 0.7, by + s);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Smear d'attaque en cinq couches, derrière le corps : forme
+// principale (croissant + sprite postérisé), traînée (échos du
+// croissant en arrière du balayage), formes dures par élément
+// (facettes terre/glace, chevrons Bézier air, zigzag sec foudre,
+// sprites explosion/vague feu/eau agrandis), débris de dissipation
+// le long de l'arc. Le spark de contact est dessiné après le corps
+// (drawAttackSpark). Bord externe du croissant = rayon du coup.
+function drawAttackSmear(ctx, pose, toWorld, facing, cols, element, t, tier = 1) {
   const sw = pose.swoosh;
   if (!sw) return;
   const swAlpha = clamp(num(sw.alpha, 0.8), 0, 1);
   if (swAlpha <= 0.02) return;
+  const spec = SMEAR_TIERS[clamp(tier, 0, 4)];
   const c = toWorld([sw.x, sw.y]);
-  const a0 = facing > 0 ? sw.a0 : Math.PI - sw.a0;
-  const a1 = facing > 0 ? sw.a1 : Math.PI - sw.a1;
+  const a0raw = facing > 0 ? sw.a0 : Math.PI - sw.a0;
+  const a1raw = facing > 0 ? sw.a1 : Math.PI - sw.a1;
   const anti = (sw.a1 < sw.a0) !== (facing < 0);
-  const midA = (a0 + a1) / 2;
-  const swFam = element === 'air' ? 'slash' : (DA1_FAMILY[element] || 'slash');
-  drawSprite(ctx, swFam, 1,
-    c[0] + Math.cos(midA) * sw.r * 0.8, c[1] + Math.sin(midA) * sw.r * 0.8,
-    sw.r * 1.5, { alpha: 0.5 * swAlpha, rot: midA + (anti ? -0.5 : 0.5),
-      flip: facing < 0, tone: cols.color, tone2: cols.color2 });
-  // Croissant à épaisseur fuselée : nul aux extrémités, maximal au
-  // milieu du balayage, bord externe = rayon du coup.
-  const width = clamp(num(sw.width, 9) * 1.7, 8, 26);
-  const steps = 14;
   const dir = anti ? -1 : 1;
-  let sweep = (a1 - a0) * dir;
+  let sweep = (a1raw - a0raw) * dir;
   while (sweep < 0) sweep += TAU;
   while (sweep > TAU) sweep -= TAU;
-  const crescent = (wMul, rOff) => {
+  // Balayage étendu vers la longueur cible du palier : 65 % de
+  // l'extension en arrière (traînée), 35 % en avant (follow-through),
+  // plafond 3,4 rad pour ne pas enrouler le personnage.
+  const targetSweep = clamp(spec.len / Math.max(18, sw.r), sweep, 3.4);
+  const extra = Math.max(0, targetSweep - sweep);
+  const a0 = a0raw - dir * extra * 0.65;
+  const a1 = a1raw + dir * extra * 0.35;
+  sweep = targetSweep;
+  const midA = (a0 + a1) / 2;
+  const swFam = element === 'air' ? 'slash' : (DA1_FAMILY[element] || 'slash');
+  // Sprite postérisé deux tons cerclé noir, taille du palier
+  // (feu/eau : explosion/vague encore agrandies), alpha dilué
+  // décroissant avec la taille : pic bref, jamais un voile durable.
+  const spriteW = spec.len * (element === 'feu' || element === 'eau' ? 1.18 : 1);
+  drawSprite(ctx, swFam, 1,
+    c[0] + Math.cos(midA) * sw.r * 0.72, c[1] + Math.sin(midA) * sw.r * 0.72,
+    spriteW, { alpha: spec.spriteAlpha * swAlpha, rot: midA + (anti ? -0.5 : 0.5),
+      flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+  const width = clamp(Math.max(num(sw.width, 9) * 1.7, spec.width), 10, 84);
+  const steps = 16;
+  const crescent = (wMul, rOff, angOff = 0) => {
     ctx.beginPath();
     for (let i = 0; i <= steps; i++) {
       const frac = i / steps;
-      const a = a0 + dir * sweep * frac;
+      const a = a0 + angOff + dir * sweep * frac;
       const rr = sw.r + rOff;
       const px = c[0] + Math.cos(a) * rr, py = c[1] + Math.sin(a) * rr;
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     for (let i = steps; i >= 0; i--) {
       const frac = i / steps;
-      const a = a0 + dir * sweep * frac;
+      const a = a0 + angOff + dir * sweep * frac;
       const thick = width * wMul * Math.pow(Math.sin(Math.PI * clamp(frac, 0.02, 0.98)), 0.65);
       const rr = Math.max(4, sw.r + rOff - thick);
       ctx.lineTo(c[0] + Math.cos(a) * rr, c[1] + Math.sin(a) * rr);
     }
     ctx.closePath();
   };
-  crescent(1, 0);
-  ctx.fillStyle = rgba(cols.color, 0.58 * swAlpha);
+  // Couche traînée : échos en arrière du balayage, de plus en plus
+  // pâles et rentrés (le second seulement sur les gros paliers).
+  crescent(0.72, -width * 0.55, -dir * 0.38);
+  ctx.fillStyle = rgba(cols.color2, spec.fillAlpha * 0.38 * swAlpha);
   ctx.fill();
-  ctx.strokeStyle = rgba(INK, 0.85 * swAlpha);
-  ctx.lineWidth = 2.4;
+  if (tier >= 2) {
+    crescent(0.5, -width * 0.95, -dir * 0.72);
+    ctx.fillStyle = rgba(cols.color2, spec.fillAlpha * 0.22 * swAlpha);
+    ctx.fill();
+  }
+  // Forme principale : croissant fuselé, bord externe = rayon coup.
+  crescent(1, 0);
+  ctx.fillStyle = rgba(cols.color, spec.fillAlpha * swAlpha);
+  ctx.fill();
+  ctx.strokeStyle = rgba(INK, 0.88 * swAlpha);
+  ctx.lineWidth = 2.6;
   ctx.stroke();
   crescent(0.45, -width * 0.32);
-  ctx.fillStyle = rgba(CREAM, 0.9 * swAlpha);
+  ctx.fillStyle = rgba(CREAM, 0.88 * swAlpha);
   ctx.fill();
-  // Glyphes signés le long de l'arc, bornés à 5.
-  for (let i = 0; i < 5; i++) {
-    const frac = 0.14 + (i / 4) * 0.72;
+  // Formes dures par élément, orientées dans le sens du coup.
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (element === 'terre' || element === 'glace') {
+    // Facettes : rayons droits du bord interne au bord externe,
+    // polygones d'éclats le long de l'arc, cerclés d'encre.
+    ctx.strokeStyle = rgba(INK, 0.65 * swAlpha);
+    ctx.lineWidth = 2;
+    for (let i = 1; i < 6; i++) {
+      const a = a0 + dir * sweep * (i / 6);
+      line(ctx,
+        c[0] + Math.cos(a) * Math.max(6, sw.r - width * 0.85),
+        c[1] + Math.sin(a) * Math.max(6, sw.r - width * 0.85),
+        c[0] + Math.cos(a) * sw.r, c[1] + Math.sin(a) * sw.r);
+    }
+    for (let i = 0; i < 5; i++) {
+      const frac = 0.15 + (i / 4) * 0.7;
+      const a = a0 + dir * sweep * frac;
+      const rr = sw.r - width * 0.3;
+      const gx = c[0] + Math.cos(a) * rr, gy = c[1] + Math.sin(a) * rr;
+      const s = spec.glyphSize * (0.8 + hash(i * 131) * 0.7);
+      const ta = a + dir * Math.PI / 2;
+      ctx.fillStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.85 * swAlpha);
+      ctx.strokeStyle = rgba(INK, 0.8 * swAlpha);
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(gx + Math.cos(ta) * s * 1.5, gy + Math.sin(ta) * s * 1.5);
+      ctx.lineTo(gx + Math.cos(a) * s * 0.7, gy + Math.sin(a) * s * 0.7);
+      ctx.lineTo(gx - Math.cos(ta) * s * 1.1, gy - Math.sin(ta) * s * 1.1);
+      ctx.lineTo(gx - Math.cos(a) * s * 0.6, gy - Math.sin(a) * s * 0.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (element === 'terre') {
+      // Ondes de sol le long du balayage : anneaux elliptiques de
+      // poussière (alternance trait plein / nappe diluée) que la
+      // glace n'a pas — terre = facettes + ellipses, glace =
+      // facettes seules, foudre = zigzags secs.
+      for (let i = 0; i < 4; i++) {
+        const frac = 0.18 + (i / 3) * 0.64;
+        const a = a0 + dir * sweep * frac;
+        const rr = sw.r - width * 0.55;
+        const gx = c[0] + Math.cos(a) * rr, gy = c[1] + Math.sin(a) * rr;
+        const s = spec.glyphSize * (1.6 + frac * 1.1);
+        ctx.beginPath();
+        ctx.ellipse(gx, gy, s, s * 0.34, a + dir * Math.PI / 2, 0, TAU);
+        if (i % 2) {
+          ctx.fillStyle = rgba(cols.color2, 0.34 * swAlpha);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = rgba(cols.color, 0.62 * swAlpha);
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+        }
+      }
+    }
+  } else if (element === 'air') {
+    // Chevrons Bézier : arcs de pression emboîtés qui pointent dans
+    // le sens du balayage, bord externe sur le rayon du coup.
+    for (let i = 0; i < 4; i++) {
+      const frac = 0.2 + (i / 3) * 0.62;
+      const a = a0 + dir * sweep * frac;
+      const rr = sw.r - width * (0.18 + i * 0.16);
+      const gx = c[0] + Math.cos(a) * rr, gy = c[1] + Math.sin(a) * rr;
+      const ta = a + dir * Math.PI / 2;
+      const s = spec.glyphSize * (1.5 - i * 0.22);
+      ctx.strokeStyle = rgba(i % 2 ? cols.color : cols.color2, 0.9 * swAlpha);
+      ctx.lineWidth = 3.4 - i * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(gx - Math.cos(ta) * s + Math.cos(a) * s * 0.8,
+        gy - Math.sin(ta) * s + Math.sin(a) * s * 0.8);
+      ctx.quadraticCurveTo(gx + Math.cos(ta) * s * 0.35, gy + Math.sin(ta) * s * 0.35,
+        gx - Math.cos(ta) * s - Math.cos(a) * s * 0.8,
+        gy - Math.sin(ta) * s - Math.sin(a) * s * 0.8);
+      ctx.stroke();
+    }
+  } else if (element === 'foudre') {
+    // Zigzag sec le long de l'arc : treize segments droits par
+    // trait, cerclés noir, régénérés par pas discret, pointe au
+    // contact. Aucune ellipse, aucun remplissage : lineTo pur.
+    const stepT = Math.floor(t * 24);
+    for (const [wdt, style, rrOff] of [
+      [5.5, rgba(INK, 0.85 * swAlpha), -width * 0.42],
+      [3, rgba(cols.color2, 0.95 * swAlpha), -width * 0.42],
+      [2, rgba(cols.color, 0.8 * swAlpha), -width * 0.78],
+    ]) {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = wdt;
+      ctx.beginPath();
+      const n = 13;
+      for (let i = 0; i <= n; i++) {
+        const frac = i / n;
+        const a = a0 + dir * sweep * frac;
+        const jitter = (i === 0 || i === n) ? 0
+          : (hash(stepT * 37 + i * 11) - 0.5) * width * 0.55;
+        const rr = sw.r + rrOff + jitter;
+        const px = c[0] + Math.cos(a) * rr, py = c[1] + Math.sin(a) * rr;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+  // Dissipation : débris glyphes le long de l'arc, plus gros et
+  // plus denses vers le contact, éteints vers la traînée.
+  for (let i = 0; i < spec.glyphs; i++) {
+    const frac = 0.06 + (i / Math.max(1, spec.glyphs - 1)) * 0.88;
     const a = a0 + dir * sweep * frac;
-    const rr = sw.r - width * 0.4;
+    const rr = sw.r - width * (0.25 + hash(i * 179) * 0.45);
     drawElementGlyph(ctx, element,
       c[0] + Math.cos(a) * rr, c[1] + Math.sin(a) * rr,
-      4.5 + hash(i * 179 + Math.floor(t * 12)) * 3.5,
-      a + dir * Math.PI / 2, cols, 0.9 * swAlpha, i * 13);
+      spec.glyphSize * (0.55 + frac * 0.8) + hash(i * 181 + Math.floor(t * 12)) * 3,
+      a + dir * Math.PI / 2, cols, (0.35 + 0.6 * frac) * swAlpha, i * 13);
   }
+}
+
+// Spark de contact dessiné après le corps, à l'extrémité avant du
+// balayage (point de contact), orienté tangentiellement dans le
+// sens du coup. Même géométrie étendue que drawAttackSmear.
+function drawAttackSpark(ctx, pose, toWorld, facing, cols, tier = 1) {
+  const sw = pose.swoosh;
+  if (!sw) return;
+  const swAlpha = clamp(num(sw.alpha, 0.8), 0, 1);
+  if (swAlpha <= 0.05) return;
+  const spec = SMEAR_TIERS[clamp(tier, 0, 4)];
+  const c = toWorld([sw.x, sw.y]);
+  const a0raw = facing > 0 ? sw.a0 : Math.PI - sw.a0;
+  const a1raw = facing > 0 ? sw.a1 : Math.PI - sw.a1;
+  const anti = (sw.a1 < sw.a0) !== (facing < 0);
+  const dir = anti ? -1 : 1;
+  let sweep = (a1raw - a0raw) * dir;
+  while (sweep < 0) sweep += TAU;
+  while (sweep > TAU) sweep -= TAU;
+  const extra = Math.max(0, clamp(spec.len / Math.max(18, sw.r), sweep, 3.4) - sweep);
+  const aEnd = a1raw + dir * extra * 0.35;
+  const tipX = c[0] + Math.cos(aEnd) * sw.r;
+  const tipY = c[1] + Math.sin(aEnd) * sw.r;
+  drawContactSpark(ctx, tipX, tipY, aEnd + dir * Math.PI / 2,
+    spec.spark, cols, swAlpha);
 }
 
 export function drawStickman(ctx, f, time = 0) {
@@ -6814,9 +7361,9 @@ export function drawStickman(ctx, f, time = 0) {
       const ghostColor = rgba(cols.color, 0.85);
       const shift = (pts) => mapPts(pts).map(([px, py]) => [px + off, py + i * 1.5]);
       drawGhostLimb(ctx, shift(pose.legB), ghostColor, 10.5);
-      drawGhostLimb(ctx, shift(pose.armB), ghostColor, 8.8);
+      drawGhostLimb(ctx, shift(pose.armB), ghostColor, 7.0);
       drawGhostLimb(ctx, shift(pose.legF), ghostColor, 11);
-      drawGhostLimb(ctx, shift(pose.armF), ghostColor, 9.2);
+      drawGhostLimb(ctx, shift(pose.armF), ghostColor, 7.4);
       const gh = shift([pose.head])[0];
       ctx.fillStyle = ghostColor;
       ctx.beginPath();
@@ -6925,11 +7472,33 @@ export function drawStickman(ctx, f, time = 0) {
   const edge = flash ? INK : null;
   const body = bodyOf(f.element);
   const T = body.thick;
-  // Poing meneur grossi à l'impact tenu (prototype : fistBoost 1,3,
-  // ici 1,22 pour ne pas dépasser l'emprise du coup).
+  // Poing fuselé intégré : diamètre 0,30 D modulé par le gabarit
+  // d'élément (body.fist relatif à 6,8), meneur grossi à l'impact
+  // tenu (1,22, sans dépasser l'emprise du coup).
   const fistBoost = animNow.phase === 'active'
     && (state === 'attack' || state === 'special' || state === 'grab') ? 1.22 : 1;
-  const fistR = (key) => body.fist * (pose.leadLimb === key ? fistBoost : 1);
+  const fistR = (key) => 0.15 * HEAD_D * (body.fist / 6.8)
+    * (pose.leadLimb === key ? fistBoost : 1);
+  // Échelle écran courante (zoom caméra ou échelle menu/aperçu) pour
+  // compenser l'épaisseur minimale des bras au dézoom. Lecture
+  // défensive : les faux contextes de test n'ont pas de transformée.
+  let screenScale = 1;
+  try {
+    const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+    if (m && typeof m.a === 'number') screenScale = Math.hypot(m.a, m.b) || 1;
+  } catch { screenScale = 1; }
+  // Le bras avant croise-t-il le torse ? Distance coude/main à l'axe
+  // bassin-poitrine sous ~15,5 px : liseré crème de séparation.
+  const armCrossesTorso = (() => {
+    const A = pose.hip, B = pose.chest;
+    const abx = B[0] - A[0], aby = B[1] - A[1];
+    const len2 = abx * abx + aby * aby || 1;
+    const distTo = (pt) => {
+      const k = clamp(((pt[0] - A[0]) * abx + (pt[1] - A[1]) * aby) / len2, 0, 1);
+      return Math.hypot(pt[0] - (A[0] + abx * k), pt[1] - (A[1] + aby * k));
+    };
+    return Math.min(distTo(pose.armF[1]), distTo(pose.armF[2])) < 15.5;
+  })();
 
   const hip = toWorld(pose.hip);
   const chest = toWorld(pose.chest);
@@ -6938,8 +7507,20 @@ export function drawStickman(ctx, f, time = 0) {
 
   if (slow > 0) drawSlowTrail(ctx, f, hip, head, facing, t);
   drawElementBack(ctx, f.element, chest, facing, cols, t);
-  // Smear d'attaque derrière le corps (croissant + sprite plafonné).
-  drawAttackSmear(ctx, pose, toWorld, facing, cols, f.element, t);
+  // Attaque en cinq couches : anticipation (startup), smear derrière
+  // le corps au palier 1v1, spark de contact après le corps.
+  const atkTier = attackTierOf(animNow, state);
+  // Ultime sans swoosh de pose (phénix, rupture, raz-de-marée…) :
+  // grand arc générique au palier ultime pendant la phase active,
+  // l'effet moteur porte ensuite l'emprise réelle.
+  if (state === 'ult' && !pose.swoosh && animNow.phase === 'active') {
+    pose.swoosh = { x: 6, y: -62, r: 64, a0: -2.4, a1: 0.9, alpha: 0.85, width: 14 };
+  }
+  if (state === 'attack' || state === 'special' || state === 'ult') {
+    drawAttackAnticipation(ctx, pose, toWorld, facing, cols, f.element, animNow, atkTier, t);
+    ctx.globalAlpha = alpha;
+  }
+  drawAttackSmear(ctx, pose, toWorld, facing, cols, f.element, t, atkTier);
   ctx.globalAlpha = alpha;
 
   // Smear multi-membres : croissant d'extrémité du membre le plus
@@ -6959,7 +7540,7 @@ export function drawStickman(ctx, f, time = 0) {
         const ghost = limb.prev.map((pt, j) => lerpPt(pt, limb.now[j], k));
         ctx.globalAlpha = alpha * (i === limb.ghosts ? 0.20 : 0.32) * (li ? 0.55 : 1);
         drawGhostLimb(ctx, mapPts(ghost), rgba(cols.color, 0.9),
-          (limb.key.startsWith('leg') ? 11.4 : 9.4) * T * (li ? 0.9 : 1));
+          (limb.key.startsWith('leg') ? 11.4 : 7.4) * T * (li ? 0.9 : 1));
       }
     });
     ctx.restore();
@@ -6973,15 +7554,16 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.globalAlpha = alpha;
   }
 
-  // Ordre prototype : jambe arrière, bras arrière, torse, pans du
-  // bandeau, jambe avant, tête, bras avant. Effilements à l'échelle
-  // D = 28 : jambes 11,4 -> 7,8, bras 9,4 -> 6,8, torse 12,8 -> 15,6.
+  // Ordre prototype : jambe arrière, bras arrière anthracite franc
+  // #2e2c29, torse, pans du bandeau, jambe avant, tête, bras avant
+  // noir plein à liseré crème quand il croise le torse. Bras au
+  // profil effilé 0,26/0,24/0,17/0,20/0,13/0,30 D (drawArm).
   const footOf = (toeKey, heelKey) => (pose[toeKey] && pose[heelKey]
     ? { toe: toWorld(pose[toeKey]), heel: toWorld(pose[heelKey]) } : null);
   drawLimb(ctx, mapPts(pose.legB), farColor, 11.4 * T,
     { speed: limbSpeeds.legB, taper: 0.68, edge, foot: footOf('toeB', 'heelB') });
   drawLimb(ctx, mapPts(pose.armB), farColor, 9.4 * T,
-    { speed: limbSpeeds.armB, taper: 0.72, edge, fist: true, fistR: fistR('armB') * 0.92 });
+    { arm: true, speed: limbSpeeds.armB, edge, fistR: fistR('armB') * 0.92, screenScale });
   drawLimb(ctx, mapPts(pose.spine), torsoColor, 12.8 * T,
     { taper: 1.22, edge });
   drawElementShoulders(ctx, f.element, chest, facing, cols);
@@ -7021,7 +7603,11 @@ export function drawStickman(ctx, f, time = 0) {
   ctx.fill();
 
   drawLimb(ctx, mapPts(pose.armF), nearColor, 9.4 * T,
-    { speed: limbSpeeds.armF, taper: 0.72, edge, fist: true, fistR: fistR('armF') });
+    { arm: true, speed: limbSpeeds.armF, edge, fistR: fistR('armF'),
+      separation: armCrossesTorso, screenScale });
+  // Spark d'impact au contact, devant le corps, orienté sens du coup.
+  drawAttackSpark(ctx, pose, toWorld, facing, cols, atkTier);
+  ctx.globalAlpha = alpha;
 
   // Œil crème ovale vers l'avant ; plissé à l'impact, croix si
   // mort/sonné/touché.
@@ -7081,7 +7667,7 @@ export function drawStickman(ctx, f, time = 0) {
     const r = pose.orb.r * flick;
     const fam = DA1_FAMILY[f.element];
     if (fam) drawSprite(ctx, fam, pose.orb.full ? 1 : 0, o[0], o[1],
-      r * 3.1, { alpha: 0.55, tone: cols.color, tone2: cols.color2 });
+      r * 4.2, { alpha: 0.62, tone: cols.color, tone2: cols.color2 });
     // Noyau plat deux tons cerclé d'encre, rayon = charge lisible.
     ctx.fillStyle = rgba(cols.color, 0.9);
     ctx.beginPath();
@@ -7259,7 +7845,7 @@ export function drawElementPreview(ctx, element, time = 0, opts = {}) {
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = 'rgba(90,75,55,0.10)';
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 14; i++) {
     ctx.fillRect(hash(i * 3 + 1) * w, hash(i * 3 + 2) * h, 1.3, 1.3);
   }
   ctx.fillStyle = INK;
@@ -7297,6 +7883,112 @@ export function drawElementPreview(ctx, element, time = 0, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Duel du menu principal : deux vrais combattants du moteur en grand,
+// face à face en garde respirante, sur fond transparent (le décor
+// menu généré est en CSS derrière le canvas). Réutilise drawStickman
+// à grande échelle : gabarits, accessoires, bandeaux Verlet et bras
+// profilés sont ceux du combat, aucune silhouette générée divergente.
+// Combattants persistants (cache de rendu et bandeau continus).
+// opts : left/right (éléments, défaut feu/glace), cycle (rotation des
+// paires toutes les 7 s), groundY, centerX, scale, socle (défaut vrai).
+// ---------------------------------------------------------------------------
+const menuFighters = [null, null];
+function menuFighterFor(side, element) {
+  let f = menuFighters[side];
+  if (!f) {
+    f = {
+      element, playerIndex: side, label: '', preview: true,
+      x: 0, y: 0, vx: 0, vy: 0, facing: side === 0 ? 1 : -1, percent: 0,
+      onGround: true, state: 'idle', stateTime: 0,
+      crouchAmount: 0, invuln: 0, shieldHp: 1, shielding: false,
+      attackAnim: null, charge: 0,
+    };
+    menuFighters[side] = f;
+  }
+  const cols = ELEMENT_COLORS[element] || DEFAULT_COLORS;
+  f.element = element;
+  f.color = cols.color; f.color2 = cols.color2; f.glow = cols.glow;
+  f.facing = side === 0 ? 1 : -1;
+  f.state = 'idle';
+  return f;
+}
+const MENU_DUEL_PAIRS = [['feu', 'glace'], ['eau', 'terre'], ['air', 'foudre']];
+export function drawMenuDuel(ctx, w, h, time = 0, opts = {}) {
+  if (!ctx) return;
+  const W = Math.max(80, num(w, 1280));
+  const H = Math.max(80, num(h, 720));
+  const t = num(time, 0);
+  let left = opts.left || 'feu';
+  let right = opts.right || 'glace';
+  if (opts.cycle && !opts.left && !opts.right) {
+    const pair = MENU_DUEL_PAIRS[Math.floor(t / 7) % MENU_DUEL_PAIRS.length];
+    [left, right] = pair;
+  }
+  const groundY = num(opts.groundY, H * 0.86);
+  const centerX = num(opts.centerX, W / 2);
+  // Grande échelle : hauteur combattant ~72 % du cadre visée, bornée
+  // par la largeur pour garder les deux gardes face à face sans
+  // contact (à 1280x720 : échelle 3,76, hauteur ~365 px, centres à
+  // 384 et 896).
+  const scale = num(opts.scale, Math.min((H * 0.72) / 100, W / 340));
+  const gap = num(opts.gap, Math.min(W * 0.40, 150 * scale));
+  ctx.save();
+  ctx.clearRect(0, 0, W, H); // fond transparent : décor CSS derrière
+  // Socle commun : dalle encre biseautée, dessus crème, dessous
+  // irrégulier seedé, accent vermillon central — même système que
+  // les plateformes d'arène, à l'échelle du menu.
+  if (opts.socle !== false) {
+    const half = gap / 2 + 150 * scale / 3.2;
+    const x1 = centerX - half, x2 = centerX + half;
+    const depth = 26 * scale / 3.2;
+    ctx.fillStyle = 'rgba(19,18,16,0.16)';
+    ctx.beginPath();
+    ctx.ellipse(centerX, groundY + depth * 0.55, half * 0.92, depth * 0.42, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(x1, groundY + 4);
+    ctx.lineTo(x2, groundY + 4);
+    ctx.lineTo(x2 - half * 0.10, groundY + depth * 0.55);
+    platformUnderside(ctx, x2 - half * 0.10, x1 + half * 0.10, groundY + 4,
+      (frac) => depth * (0.45 + Math.sin(frac * Math.PI) * 0.75), 1741, 11);
+    ctx.lineTo(x1 + half * 0.10, groundY + depth * 0.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(250,245,234,0.22)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x1 + half * 0.14, groundY + depth * 0.42);
+    ctx.quadraticCurveTo(centerX, groundY + depth * 0.95, x2 - half * 0.14, groundY + depth * 0.42);
+    ctx.stroke();
+    ctx.fillStyle = CREAM;
+    ctx.fillRect(x1, groundY, x2 - x1, 4);
+    ctx.fillStyle = VERM;
+    ctx.beginPath();
+    ctx.moveTo(centerX, groundY + depth * 1.18);
+    ctx.lineTo(centerX + 7, groundY + depth * 0.72);
+    ctx.lineTo(centerX - 7, groundY + depth * 0.72);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Deux gardes respirantes face à face, déphasées pour ne pas
+  // respirer en miroir mécanique.
+  const sides = [
+    { f: menuFighterFor(0, left), x: centerX - gap / 2, phase: 0 },
+    { f: menuFighterFor(1, right), x: centerX + gap / 2, phase: 1.9 },
+  ];
+  for (const side of sides) {
+    side.f.stateTime = t + side.phase;
+    ctx.save();
+    ctx.translate(side.x, groundY);
+    ctx.scale(scale, scale);
+    drawStickman(ctx, side.f, t + side.phase);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
 // Projectiles
 // ---------------------------------------------------------------------------
 
@@ -7321,23 +8013,23 @@ export function drawProjectile(ctx, p, time = 0) {
   // gouttelettes/étincelles déterministes qui s'écartent du sillage.
   if (speed > 30) {
     ctx.globalCompositeOperation = 'multiply';
-    const trailN = 5 + Math.floor(clamp(speed / 260, 0, 6));
+    const trailN = 7 + Math.floor(clamp(speed / 260, 0, 7));
     const stretch = clamp(speed / 900, 0.4, 1.9);
     for (let i = 1; i <= trailN; i++) {
-      const d = i * r * 0.8 * stretch;
+      const d = i * r * 1.05 * stretch;
       const wob = Math.sin(t * 22 + i * 1.9) * r * 0.22 * (i / trailN);
       // Sillage signé (vague 6) : glyphe de l'élément décroissant
       // plutôt qu'un disque coloré identique pour tous.
       drawElementGlyph(ctx, element,
         x - Math.cos(angle) * d - Math.sin(angle) * wob,
         y - Math.sin(angle) * d + Math.cos(angle) * wob,
-        Math.max(1.6, r * 0.62 * (1 - i * 0.09)), angle, cols,
-        0.34 * (1 - i / (trailN + 1)), i * 7 + Math.floor(t * 18));
+        Math.max(2, r * 0.85 * (1 - i * 0.07)), angle, cols,
+        0.42 * (1 - i / (trailN + 1)), i * 7 + Math.floor(t * 18));
     }
     // Ligne de cœur du sillage.
     ctx.strokeStyle = rgba(cols.color, 0.45);
     ctx.lineWidth = Math.max(1.6, r * 0.34);
-    line(ctx, x, y, x - Math.cos(angle) * r * 3.4 * stretch, y - Math.sin(angle) * r * 3.4 * stretch);
+    line(ctx, x, y, x - Math.cos(angle) * r * 5.2 * stretch, y - Math.sin(angle) * r * 5.2 * stretch);
     ctx.globalCompositeOperation = 'source-over';
   }
 
@@ -7353,22 +8045,33 @@ export function drawProjectile(ctx, p, time = 0) {
     const frame = Math.floor(t * 9) % 3 === 2 ? 0 : 1;
     // Sprite borné sur le noyau code : à 4,6r l'éruption cristal se
     // lisait détachée de sa trajectoire ; 3,1r garde le cœur lisible.
-    drawSprite(ctx, fam, frame, 0, 0, r * (element === 'glace' ? 2.2 : 2.6),
-      { alpha: element === 'glace' ? 0.55 : 0.68,
+    drawSprite(ctx, fam, frame, 0, 0, r * (element === 'glace' ? 3.1 : 3.7),
+      { alpha: element === 'glace' ? 0.62 : 0.76,
         rot: element === 'foudre' ? Math.PI / 2 : 0,
         tone: cols.color, tone2: cols.color2 });
   }
 
   if (element === 'terre') {
-    // Rocher anguleux qui tourne.
+    // Rocher facetté qui tourne, cerclé d'encre, éclats détachés,
+    // dans un anneau elliptique de poussière (onde de sol portée :
+    // nappe diluée + trait plein, jamais de zigzag).
+    ctx.fillStyle = rgba(cols.color2, 0.30);
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.55, r * 1.55, r * 0.52, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = rgba(cols.color, 0.65);
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.55, r * 1.18, r * 0.38, 0, 0, TAU);
+    ctx.stroke();
     ctx.rotate(t * 4.2);
     ctx.fillStyle = mix(cols.color, INK, 0.35);
-    ctx.strokeStyle = cols.color2;
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = rgba(INK, 0.85);
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * TAU;
-      const rad = r * (0.78 + hash(i * 83) * 0.4);
+      const rad = r * (0.95 + hash(i * 83) * 0.55);
       const px = Math.cos(a) * rad;
       const py = Math.sin(a) * rad;
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
@@ -7376,8 +8079,11 @@ export function drawProjectile(ctx, p, time = 0) {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = rgba(cols.color2, 0.5);
-    line(ctx, -r * 0.5, -r * 0.2, r * 0.3, r * 0.35);
+    ctx.strokeStyle = rgba(cols.color2, 0.75);
+    ctx.lineWidth = 2;
+    line(ctx, -r * 0.6, -r * 0.25, r * 0.35, r * 0.4);
+    line(ctx, -r * 0.2, r * 0.55, r * 0.55, -r * 0.3);
+    line(ctx, 0, 0, r * 0.8, r * 0.15);
   } else if (element === 'glace') {
     // Éclat de glace pointu vers l'avant.
     ctx.fillStyle = rgba(cols.color, 0.88);
@@ -7414,8 +8120,22 @@ export function drawProjectile(ctx, p, time = 0) {
       }
     }
   } else if (element === 'air') {
-    // Lame de vent : croissant translucide.
+    // Lame de vent : croissant translucide + chevrons Bézier
+    // pointés dans le sens du trajet, cerclés d'encre diluée.
     ctx.globalCompositeOperation = 'multiply';
+    for (let i = 0; i < 3; i++) {
+      const bx = r * (0.9 - i * 0.85);
+      const s2 = r * (1.15 - i * 0.22);
+      ctx.strokeStyle = rgba(INK, 0.35);
+      ctx.lineWidth = 5.5 - i;
+      ctx.beginPath();
+      ctx.moveTo(bx - s2 * 0.55, -s2);
+      ctx.quadraticCurveTo(bx + s2 * 0.75, 0, bx - s2 * 0.55, s2);
+      ctx.stroke();
+      ctx.strokeStyle = rgba(i ? cols.color : cols.color2, 0.95);
+      ctx.lineWidth = 3.4 - i * 0.7;
+      ctx.stroke();
+    }
     ctx.strokeStyle = rgba(cols.color2, 0.9);
     ctx.lineWidth = 4.5;
     ctx.beginPath();
@@ -7450,23 +8170,27 @@ export function drawProjectile(ctx, p, time = 0) {
           Math.cos(a) * r * 1.72, Math.sin(a) * r * 1.72);
       }
     }
-    // Éclair dentelé, régénéré chaque frame.
+    // Éclair dentelé sec, régénéré par pas discret : neuf segments
+    // droits cerclés noir sous le cœur or, pointe devant. Aucune
+    // ellipse ni remplissage : lineTo pur, opposé au rocher terre.
     ctx.globalCompositeOperation = 'multiply';
-    ctx.strokeStyle = cols.color2;
-    ctx.lineWidth = 3.4;
-    ctx.beginPath();
-    let px = -r * 1.5;
-    let py = 0;
-    ctx.moveTo(px, py);
-    for (let i = 1; i <= 5; i++) {
-      px = -r * 1.5 + (i / 5) * r * 3;
-      py = i === 5 ? 0 : (hash(Math.floor(t * 40) * 7 + i) - 0.5) * r * 1.5;
-      ctx.lineTo(px, py);
+    const boltPts = [];
+    for (let i = 0; i <= 9; i++) {
+      boltPts.push([-r * 2.1 + (i / 9) * r * 4.2,
+        i === 0 || i === 9 ? 0
+          : (hash(Math.floor(t * 30) * 7 + i) - 0.5) * r * 1.9]);
     }
-    ctx.stroke();
-    ctx.strokeStyle = rgba(cols.color, 0.45);
-    ctx.lineWidth = 7;
-    ctx.stroke();
+    for (const [wdt, style] of [
+      [8.5, rgba(INK, 0.8)], [5, rgba(cols.color, 0.55)], [3.2, cols.color2],
+    ]) {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = wdt;
+      ctx.beginPath();
+      boltPts.forEach(([bx, by], i) => {
+        if (i === 0) ctx.moveTo(bx, by); else ctx.lineTo(bx, by);
+      });
+      ctx.stroke();
+    }
     ctx.globalCompositeOperation = 'source-over';
   } else if (element === 'eau') {
     // Goutte / jet condensé.
@@ -7554,6 +8278,75 @@ export function drawEffect(ctx, e, time = 0) {
   ctx.lineJoin = 'round';
   ctx.globalAlpha = fade;
 
+  // Couches communes du budget 1v1, sous la forme principale :
+  // anticipation convergente, spark de contact orienté, et pour les
+  // ultimes un flash géant de 1-2 frames (impact frame : fond crème
+  // inversé + coins d'encre radiaux sur ~59 % de la largeur, sous les
+  // combattants dessinés ensuite, donc jamais masquants au-delà du
+  // pic). Aucun shadowBlur, ops bornées.
+  const fxBaseR = Math.max(30, num(e.radius,
+    num(e.w, num(e.width, num(e.range, 200))) / 2));
+  const fxAge = num(e.age, progress !== null ? progress * num(e.life, 1) : 999);
+  if (e.ult && fxAge <= 0.034) {
+    const flashK = 1 - fxAge / 0.034;
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = `rgba(250,245,234,${0.55 * flashK})`;
+    ctx.fillRect(x - 1100, y - 800, 2200, 1600);
+    ctx.fillStyle = `rgba(19,18,16,${0.15 * flashK})`;
+    for (let i = 0; i < 7; i++) {
+      const a = (facing > 0 ? 0 : Math.PI) + (i - 3) * 0.34;
+      const len = 760;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(a - 0.055) * len, y + Math.sin(a - 0.055) * len);
+      ctx.lineTo(x + Math.cos(a + 0.055) * len, y + Math.sin(a + 0.055) * len);
+      ctx.closePath();
+      ctx.fill();
+    }
+    drawContactSpark(ctx, x + facing * fxBaseR * 0.6, y,
+      facing > 0 ? 0 : Math.PI, 150, cols, flashK);
+    ctx.restore();
+    ctx.globalAlpha = fade;
+  } else if (progress !== null && progress < 0.16 && !e.telegraph) {
+    // Anticipation : chevrons qui convergent vers le centre de
+    // l'effet en se resserrant, orientés vers l'intérieur.
+    const k = progress / 0.16;
+    ctx.save();
+    ctx.strokeStyle = rgba(cols.color, (0.25 + 0.6 * k) * fade);
+    ctx.lineWidth = 3.2;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU + Math.PI / 4;
+      const rr = fxBaseR * (1.75 - 0.65 * k);
+      const cx = x + Math.cos(a) * rr, cy = y + Math.sin(a) * rr * 0.8;
+      const s = clamp(fxBaseR * 0.22, 10, 30);
+      const ux = -Math.cos(a), uy = -Math.sin(a);
+      const px = -uy, py = ux;
+      ctx.beginPath();
+      ctx.moveTo(cx - ux * s + px * s * 0.8, cy - uy * s + py * s * 0.8);
+      ctx.lineTo(cx + ux * s * 0.6, cy + uy * s * 0.6);
+      ctx.lineTo(cx - ux * s - px * s * 0.8, cy - uy * s - py * s * 0.8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (progress !== null && progress >= 0.10 && progress <= 0.42
+      && !e.telegraph && kind !== 'arc' && kind !== 'reseau-orage') {
+    // Spark de contact au bord avant de l'emprise, orienté facing,
+    // pic bref sur le premier tiers de la vie de l'effet.
+    const sparkK = Math.sin(((progress - 0.10) / 0.32) * Math.PI);
+    const baseKind = kind.includes('pillar') || kind.includes('pilier')
+      || kind.includes('geyser') || kind.includes('wave')
+      || kind.includes('vague') || kind.includes('tsunami')
+      || kind.includes('trap') || kind.includes('piege');
+    const sparkY = baseKind ? y - num(e.h, num(e.height, 120)) * 0.45 : y;
+    drawContactSpark(ctx, x + facing * fxBaseR * 0.88, sparkY,
+      facing > 0 ? 0 : Math.PI,
+      clamp(fxBaseR * (e.ult ? 0.95 : 0.58), 26, e.ult ? 190 : 118),
+      cols, sparkK * fade);
+    ctx.globalAlpha = fade;
+  }
+
   if (kind === 'arc' || kind === 'reseau-orage') {
     // Arc électrique entre points : polyline dentelée régénérée par
     // frame. Télégraphie = trait plein fin pâle + anneau de visée
@@ -7604,7 +8397,7 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.fill();
     } else {
       const [lx, ly] = pts[pts.length - 1];
-      drawSprite(ctx, 'eclair', frame, lx, ly, 104, { alpha: 0.55 * fade, tone: cols.color, tone2: cols.color2 });
+      drawSprite(ctx, 'eclair', frame, lx, ly, 176, { alpha: 0.66 * fade, tone: cols.color, tone2: cols.color2 });
       jag(baseW * 2.6, rgba(cols.color, 0.4), 0.85);
       jag(baseW * 1.4, rgba(cols.color2, 0.95), 1);
       jag(Math.max(1.4, baseW * 0.55), rgba(INK, 0.9), 1);
@@ -7622,8 +8415,8 @@ export function drawEffect(ctx, e, time = 0) {
     // Sol fracturé : fissures rayonnantes au sol sur toute la largeur
     // des plaques, lueur dans les failles, poussière qui monte.
     const w = num(e.w, 775);
-    drawSprite(ctx, 'rocher', frame, x, y - 26, w * 0.44,
-      { alpha: 0.42 * fade, squashY: 0.42, tone: cols.color, tone2: cols.color2 });
+    drawSprite(ctx, 'rocher', frame, x, y - 26, w * 0.66,
+      { alpha: 0.50 * fade, squashY: 0.42, tone: cols.color, tone2: cols.color2 });
     ctx.fillStyle = rgba(cols.color, 0.30);
     ctx.beginPath();
     ctx.ellipse(x, y + 3, w / 2, 11, 0, 0, TAU);
@@ -7655,7 +8448,7 @@ export function drawEffect(ctx, e, time = 0) {
     const range = num(e.range, num(e.w, 220));
     const halfH = 30 + range * 0.36;
     drawSprite(ctx, fam || 'explosion', frame, x + facing * range * 0.78, y,
-      range * 0.58, { alpha: 0.36 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+      range * 1.02, { alpha: 0.44 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
     ctx.globalCompositeOperation = 'multiply';
     // Lavis dilué en forme de flamme (pointe effilée, pas de trapèze).
     const grad = rgba(cols.color, 0.30); // aplat deux tons
@@ -7707,8 +8500,8 @@ export function drawEffect(ctx, e, time = 0) {
     // queue de braises opposée à la trajectoire.
     const ang = Math.atan2(num(e.vy, 0), num(e.vx, facing));
     const r = num(e.radius, 56);
-    drawSprite(ctx, 'explosion', frame, x, y, r * 2.2,
-      { alpha: 0.5 * fade, rot: ang, tone: cols.color, tone2: cols.color2 });
+    drawSprite(ctx, 'explosion', frame, x, y, r * 3.6,
+      { alpha: 0.58 * fade, rot: ang, tone: cols.color, tone2: cols.color2 });
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(ang);
@@ -7781,7 +8574,7 @@ export function drawEffect(ctx, e, time = 0) {
     }
     ctx.globalCompositeOperation = 'source-over';
     if (fam) drawSprite(ctx, fam, frame, x, y - h * 0.52,
-      Math.max(w * 1.7, h * 0.6), { alpha: 0.55 * fade, tone: cols.color, tone2: cols.color2 });
+      Math.max(w * 2.5, h * 0.92), { alpha: 0.62 * fade, tone: cols.color, tone2: cols.color2 });
     // Bords verticaux pleins = largeur exacte de la colonne moteur.
     ctx.strokeStyle = rgba(INK, 0.5 * fade);
     ctx.lineWidth = 2.2;
@@ -7797,7 +8590,7 @@ export function drawEffect(ctx, e, time = 0) {
     const w = num(e.w, num(e.width, 170));
     const h = num(e.h, num(e.height, 105)) * (0.4 + 0.6 * grow);
     drawSprite(ctx, e.element === 'glace' ? 'cristal' : 'vague', frame,
-      x, y - h * 0.48, w * 1.05, { alpha: 0.55 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+      x, y - h * 0.48, w * 1.62, { alpha: 0.62 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
     const grad = rgba(cols.color, 0.30); // aplat deux tons
     ctx.fillStyle = grad;
     ctx.shadowColor = cols.glow;
@@ -7846,8 +8639,8 @@ export function drawEffect(ctx, e, time = 0) {
   } else if (kind.includes('trap') || kind.includes('piege') || kind.includes('sol')) {
     // Piège au sol : nappe élémentaire + pics / flammes animés.
     const w = num(e.w, num(e.width, 150));
-    if (fam) drawSprite(ctx, fam, frame, x, y - 12, w * 0.9,
-      { alpha: 0.42 * fade, squashY: 0.4, tone: cols.color, tone2: cols.color2 });
+    if (fam) drawSprite(ctx, fam, frame, x, y - 12, w * 1.3,
+      { alpha: 0.48 * fade, squashY: 0.4, tone: cols.color, tone2: cols.color2 });
     ctx.fillStyle = rgba(cols.color, 0.32);
     ctx.beginPath();
     ctx.ellipse(x, y + 2, w / 2, 10, 0, 0, TAU);
@@ -7876,8 +8669,8 @@ export function drawEffect(ctx, e, time = 0) {
     const h = hFull * grow;
     const w = num(e.w, num(e.width, num(e.radius, 60) * 2)); // largeur = diamètre de la zone
     const baseY = y + hFull / 2; // y = centre de la zone, colonne centrée dessus
-    drawSprite(ctx, 'tornade', frame, x, y, Math.max(w * 1.15, h * 0.52),
-      { alpha: 0.55 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+    drawSprite(ctx, 'tornade', frame, x, y, Math.max(w * 1.65, h * 0.78),
+      { alpha: 0.62 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
     ctx.globalCompositeOperation = 'multiply';
     for (let i = 0; i < 11; i++) {
       const f01 = i / 10;
@@ -7898,8 +8691,8 @@ export function drawEffect(ctx, e, time = 0) {
     // Sprite réduit, dilué et poussé vers l'avant : la masse rouge ne
     // recouvre plus le combattant au centre, l'anneau code dit le rayon.
     drawSprite(ctx, e.element === 'feu' ? 'explosion' : (fam || 'impact'),
-      da1Frame(p), x + facing * maxR * 0.26, y - maxR * 0.08, maxR * 1.3,
-      { alpha: 0.4 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+      da1Frame(p), x + facing * maxR * 0.26, y - maxR * 0.08, maxR * 2.2,
+      { alpha: 0.48 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
     ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = rgba(cols.color2, 0.55 * (1 - p));
     ctx.lineWidth = 7 * (1 - p) + 1.5;
@@ -7963,16 +8756,16 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.fill();
     ctx.restore();
     if (fam) drawSprite(ctx, fam, frame,
-      x + Math.cos(ang) * len, y + Math.sin(ang) * len, thick * 2.8,
-      { alpha: 0.55 * fade, rot: ang, tone: cols.color, tone2: cols.color2 });
+      x + Math.cos(ang) * len, y + Math.sin(ang) * len, thick * 4.4,
+      { alpha: 0.64 * fade, rot: ang, tone: cols.color, tone2: cols.color2 });
   } else if (kind.includes('slash') || kind.includes('lame')) {
     // Arc de lame.
     const r = num(e.radius, num(e.r, 74));
     const sweep = progress === null ? 0.6 : progress;
     const a0 = -1.25 + sweep * 0.7;
     const a1 = a0 + 1.5;
-    drawSprite(ctx, 'slash', da1Frame(sweep), x, y, r * 1.9,
-      { alpha: 0.55 * fade, rot: (a0 + a1) / 2 * facing, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+    drawSprite(ctx, 'slash', da1Frame(sweep), x, y, r * 3.0,
+      { alpha: 0.64 * fade, rot: (a0 + a1) / 2 * facing, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
     ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = rgba(cols.color2, 0.9);
     ctx.lineWidth = 7;
@@ -7992,7 +8785,7 @@ export function drawEffect(ctx, e, time = 0) {
     // Zone de gel : voile glacé + cristaux.
     const r = num(e.radius, num(e.r, 150)) * grow;
     const ry = (num(e.h, num(e.height, r * 2)) / 2) * grow; // ellipse = zone moteur
-    drawSprite(ctx, 'cristal', frame, x, y, r * 1.7, { alpha: 0.45 * fade, tone: cols.color, tone2: cols.color2 });
+    drawSprite(ctx, 'cristal', frame, x, y, r * 2.5, { alpha: 0.52 * fade, tone: cols.color, tone2: cols.color2 });
     const grad = rgba(cols.color, 0.22); // aplat deux tons
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -8018,8 +8811,8 @@ export function drawEffect(ctx, e, time = 0) {
     // moteur w×h, bords latéraux pleins = emprise, sprite en tête.
     const w = num(e.w, num(e.width, 260));
     const h = num(e.h, num(e.height, 240));
-    if (fam) drawSprite(ctx, fam, frame, x, y - h * 0.42, w * 0.62,
-      { alpha: 0.48 * fade, tone: cols.color, tone2: cols.color2 });
+    if (fam) drawSprite(ctx, fam, frame, x, y - h * 0.42, w * 0.95,
+      { alpha: 0.56 * fade, tone: cols.color, tone2: cols.color2 });
     ctx.strokeStyle = rgba(INK, 0.45 * fade);
     ctx.lineWidth = 2;
     line(ctx, x - w / 2, y - h / 2, x - w / 2, y + h / 2);
@@ -8038,8 +8831,8 @@ export function drawEffect(ctx, e, time = 0) {
     // Dôme (famille code) : arc d'encre plein = frontière, sprite
     // famille dilué dedans, base au sol.
     const r = num(e.radius, num(e.r, num(e.w, 220) / 2));
-    if (fam) drawSprite(ctx, fam, frame, x, y - r * 0.42, r * 1.5,
-      { alpha: 0.42 * fade, tone: cols.color, tone2: cols.color2 });
+    if (fam) drawSprite(ctx, fam, frame, x, y - r * 0.42, r * 2.2,
+      { alpha: 0.50 * fade, tone: cols.color, tone2: cols.color2 });
     ctx.fillStyle = rgba(cols.color, 0.14 * fade);
     ctx.beginPath();
     ctx.arc(x, y, r, Math.PI, 0);
@@ -8087,7 +8880,7 @@ export function drawEffect(ctx, e, time = 0) {
     const ry = (num(e.h, num(e.height, num(e.radius, 95) * 2)) / 2) * (0.35 + 0.65 * grow);
     const pulse = 0.9 + 0.1 * Math.sin(t * 6);
     if (fam) drawSprite(ctx, kind.includes('dash') ? 'slash' : fam, frame,
-      x, y, r * 1.8, { alpha: 0.52 * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
+      x, y, r * 2.7, { alpha: (progress === null ? 0.42 : 0.62) * fade, flip: facing < 0, tone: cols.color, tone2: cols.color2 });
     const grad = rgba(cols.color, 0.26); // aplat deux tons
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -8160,13 +8953,13 @@ export function drawEffect(ctx, e, time = 0) {
   ctx.globalCompositeOperation = 'multiply';
   const emberBaseY = kind.includes('pillar') || kind.includes('wave') || kind.includes('trap') ? y : y + num(e.radius, 60) * 0.5;
   const emberW = num(e.w, num(e.width, num(e.radius, 90) * 1.6));
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     const phase = (t * (0.55 + hash(i * 181) * 0.7) + hash(i * 191)) % 1;
     const ex = x + (hash(i * 193) - 0.5) * emberW + Math.sin(t * 6 + i * 2.2) * 5;
     const ey = emberBaseY - phase * (70 + hash(i * 197) * 80);
     // Matière signée (vague 6) : glyphe de l'élément plutôt que disque.
     if (e.element && ELEMENT_FX[e.element]) {
-      drawElementGlyph(ctx, e.element, ex, ey, 2.6 + hash(i * 199) * 3.4,
+      drawElementGlyph(ctx, e.element, ex, ey, 4 + hash(i * 199) * 5.5,
         -Math.PI / 2 + Math.sin(t * 7 + i) * 0.4, cols,
         0.75 * fade * (1 - phase), i * 11);
     } else {
@@ -8205,7 +8998,7 @@ export function drawObject(ctx, o, time = 0) {
   if (!o.platform) {
     const fam = DA1_FAMILY[o.element];
     if (fam) drawSprite(ctx, fam, armed ? 1 : 0, x, y,
-      Math.max(w, h) * 1.45, { alpha: 0.36 * lifeK, tone: cols.color, tone2: cols.color2 });
+      Math.max(w, h) * 1.9, { alpha: 0.42 * lifeK, tone: cols.color, tone2: cols.color2 });
   }
 
   if (o.platform) {

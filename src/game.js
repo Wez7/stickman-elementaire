@@ -3,6 +3,8 @@
 import { ELEMENTS, ELEMENT_ORDER } from './elements.js';
 import { InputManager } from './input.js';
 import { Particles, ImpactLayer, drawArena, drawStickman, drawProjectile, drawEffect, drawObject, drawSurface, drawTrainingOverlay, drawElementPreview, SPAWN_PROFILES } from './render.js';
+import * as renderModule from './render.js';
+import { DECOR_MENU } from './assets-decor.js';
 import { SoundEngine } from './audio.js';
 import { MatchJournal } from './journal.js';
 import { resolveInteraction } from './interactions.js';
@@ -5988,6 +5990,122 @@ document.querySelectorAll?.('button').forEach(b =>
     nav.appendChild(b);
   }
 }
+// ---------- Menu principal : affiche de duel ----------
+// Décor généré (enso à droite, nuages vermillon et sarcelle, papier)
+// posé en fond de l'écran menu depuis le moteur : le dataURI reste
+// dans assets-decor.js, aucun base64 dupliqué dans le CSS. Le panneau
+// papier plein couvre la colonne gauche, le décor reste visible
+// derrière le duel, à droite.
+if (screens.menu?.style) {
+  screens.menu.style.backgroundImage = `url("${DECOR_MENU}")`;
+}
+// drawMenuDuel(ctx, w, h, time) — w/h en pixels CSS, contexte déjà
+// transformé par le DPR, fond transparent attendu (le décor est
+// derrière) — est exporté par render.js. Import namespace défensif :
+// un import nommé planterait le module tant que l'export n'existe
+// pas. Dans le bundle monofichier, les imports sont retirés et la
+// fonction render concaténée est en portée directe. Absent des deux
+// côtés : repli drawElementPreview ci-dessous.
+const menuDuelDraw = (typeof renderModule !== 'undefined'
+    && typeof renderModule.drawMenuDuel === 'function')
+  ? renderModule.drawMenuDuel
+  : (typeof drawMenuDuel === 'function' ? drawMenuDuel : null);
+const menuDuelCanvas = $('menu-duel');
+const menuDuelCtx = menuDuelCanvas?.getContext?.('2d') || null;
+const menuDuelStats = { draws: 0, fallback: !menuDuelDraw, w: 0, h: 0 };
+const menuDuelReduced = typeof matchMedia === 'function'
+  ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+// Repli sans drawMenuDuel : drawElementPreview feu (gauche) et glace
+// (droite, retourné horizontalement car l'aperçu regarde à droite),
+// face à face sur le décor. L'aperçu peint un fond papier opaque :
+// dessin hors écran, puis papier #efe6d4 rendu transparent (distance
+// par canal, fondu net entre 14 et 34) pour ne garder que le
+// combattant, son socle et son ombre. Hors écran réutilisés, bornés
+// à 640 px de large ; échec de lecture des pixels (DOM simulé) :
+// aperçu papier tel quel, jamais de plantage.
+const menuDuelOff = [null, null];
+function menuDuelPreview(element, pw, ph, scale, time) {
+  const idx = element === 'feu' ? 0 : 1;
+  let cv = menuDuelOff[idx];
+  if (!cv) { cv = document.createElement('canvas'); menuDuelOff[idx] = cv; }
+  const bw = Math.round(pw * scale), bh = Math.round(ph * scale);
+  if (cv.width !== bw) cv.width = bw;
+  if (cv.height !== bh) cv.height = bh;
+  const c = cv.getContext?.('2d');
+  if (!c) return null;
+  drawElementPreview(c, element, time, { w: bw, h: bh });
+  try {
+    const img = c.getImageData(0, 0, bw, bh);
+    const d = img?.data;
+    if (d) {
+      for (let i = 0; i < d.length; i += 4) {
+        const dist = Math.max(Math.abs(d[i] - 239),
+          Math.abs(d[i + 1] - 230), Math.abs(d[i + 2] - 212));
+        if (dist < 14) d[i + 3] = 0;
+        else if (dist < 34) d[i + 3] = Math.round(d[i + 3] * (dist - 14) / 20);
+      }
+      c.putImageData(img, 0, 0);
+    }
+  } catch { /* pixels illisibles : aperçu papier tel quel */ }
+  return cv;
+}
+function drawMenuDuelFallback(ctx, w, h, time, dpr) {
+  ctx.clearRect(0, 0, w, h);
+  const pw = Math.max(80, Math.round(w * 0.60));
+  const ph = Math.max(80, Math.round(pw * 0.95));
+  const scale = Math.max(1, Math.min(dpr, 1.5, 640 / pw));
+  // Sol de l'aperçu à ph-13 : les deux socles s'alignent à 90 % de h,
+  // centres des combattants à 29 % et 71 % de la largeur du duel.
+  const y = h * 0.90 - (ph - 13);
+  const left = menuDuelPreview('feu', pw, ph, scale, time);
+  if (left) ctx.drawImage(left, w * 0.29 - pw / 2, y, pw, ph);
+  const right = menuDuelPreview('glace', pw, ph, scale, time);
+  if (right) {
+    ctx.save();
+    ctx.translate(w * 0.71 + pw / 2, y);
+    ctx.scale(-1, 1);
+    ctx.drawImage(right, 0, 0, pw, ph);
+    ctx.restore();
+  }
+}
+// Dessin seulement quand l'écran menu est actif, 30 Hz maximum,
+// boucle propre (le combat et sa boucle ne sont pas touchés).
+// Redimensionnement lu à chaque tick menu : backing store au DPR
+// (plafond 2), redessin immédiat au changement de taille, donc
+// fenêtre, plein écran et bascule responsive couverts. Duel masqué
+// (petit écran, taille nulle) : aucun dessin. Mouvement réduit :
+// image fixe à t=0, redessinée au seul redimensionnement.
+let menuDuelLast = -Infinity, menuDuelSizeKey = '';
+function menuDuelTick(now) {
+  requestAnimationFrame(menuDuelTick);
+  if (game.screen !== 'menu' || !menuDuelCtx || !menuDuelCanvas) return;
+  const w = menuDuelCanvas.clientWidth || 0;
+  const h = menuDuelCanvas.clientHeight || 0;
+  if (w < 40 || h < 40) return;
+  const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+  const sizeKey = `${w}x${h}@${dpr}`;
+  const resized = sizeKey !== menuDuelSizeKey;
+  if (resized) {
+    menuDuelSizeKey = sizeKey;
+    menuDuelCanvas.width = Math.round(w * dpr);
+    menuDuelCanvas.height = Math.round(h * dpr);
+    menuDuelStats.w = w;
+    menuDuelStats.h = h;
+  }
+  const reduced = !!menuDuelReduced?.matches;
+  if (!resized && (reduced || now - menuDuelLast < 33)) return;
+  menuDuelLast = now;
+  menuDuelCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const time = reduced ? 0 : game.time;
+  if (menuDuelDraw) {
+    menuDuelCtx.clearRect(0, 0, w, h);
+    menuDuelDraw(menuDuelCtx, w, h, time);
+  } else {
+    drawMenuDuelFallback(menuDuelCtx, w, h, time, dpr);
+  }
+  menuDuelStats.draws++;
+}
+requestAnimationFrame(menuDuelTick);
 screens.controls.appendChild(mkEl('p', 'hint',
   'Menus à la manette : stick gauche ou croix pour déplacer le focus, A/Croix pour confirmer, '
   + 'B/Rond pour revenir, gauche/droite pour régler les curseurs. '
@@ -6120,7 +6238,7 @@ window.__stick = {
   clashPowerOf, meleeClashPower, hurtbox, CHARGE, DROP, JOSTLE,
   spawnObject, triggerObject, spawnSurface, surfaceEffectFor,
   juice, JUICE, hitstopFramesFor, traumaForDamage, addTrauma, contactPoint,
-  cardPreviews, previewStats, drawSelectPreviews,
+  cardPreviews, previewStats, drawSelectPreviews, menuDuelStats,
   startSpawn, clearSpawn, advanceSpawn, particles,
   startGrapple, releaseGrapple, isWet, isMarked, deflectActive,
   openGamepads, openTournamentSetup, startTournament, advanceTournament,
