@@ -951,8 +951,8 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
 //   cristalline), dash dashSteer + dashCancel attackOnly +
 //   trailSurface (patin), recovery diagonalImpulse + disque
 //   plateforme (Rebond), ult pattern 'glacier' (vague au sol,
-//   cristaux surgissants, surfaces, brisure finale, plafond 32 %).
-// - ult : plafond moteur de 32 % de dégâts par activation et par cible
+//   cristaux surgissants, surfaces, brisure finale, plafond 40 %).
+// - ult : plafond moteur de 40 % de dégâts par activation et par cible
 //   (l'éjection et les statuts restent appliqués au-delà).
 // - Signatures de déplacement (branche différenciation structurelle) :
 //   le moteur ne lit que les 6 champs physics ci-dessous ; accélération,
@@ -1188,13 +1188,14 @@ const ELEMENTS = {
       // Phénix : le Feu devient une comète dirigée vers l'adversaire
       // (trajet borné, visée figée au départ, pas de traversée libre),
       // touche en traversant puis explosion en éventail à l'arrivée.
-      // Plafond moteur 32 % par activation respecté (12 + 14).
+      // Plafond moteur 40 % par activation respecté (14 + 16 + brûlure).
+      // Renforcé playtest frère 2026-12-27 : 12/430 + 14/575 -> 14/470 + 16/640.
       name: 'Phénix',
       kind: 'zone',
       pattern: 'phenix',
       anim: 'phenix',
-      damage: 12,
-      knockback: 430,
+      damage: 14,
+      knockback: 470,
       angle: 38,
       cooldown: 0,
       startup: 0.38,
@@ -1202,8 +1203,8 @@ const ELEMENTS = {
       travel: 580,
       speed: 1020,
       radius: 56,
-      explosionDamage: 14,
-      explosionKnockback: 575,
+      explosionDamage: 16,
+      explosionKnockback: 640,
       explosionAngle: 45,
       explosionRadius: 134,
       burn: { dps: 2, duration: 1.8 },
@@ -1467,13 +1468,14 @@ const ELEMENTS = {
       // Raz-de-marée : énorme vague traversant l'arène dans la direction
       // choisie pendant le startup (axe horizontal, sinon facing),
       // adversaire emporté horizontalement (carry) puis projeté en fin
-      // de vague (finalEject). 11 + 13 = 24 %, sous le plafond de 32 %.
+      // de vague (finalEject). 13 + 15 = 28 %, sous le plafond de 40 %.
+      // Renforcé playtest frère : 11/335 + 13/450 -> 13/365 + 15/520.
       name: 'Raz-de-marée',
       kind: 'wave',
       pattern: 'tsunami',
       anim: 'razdemaree',
-      damage: 11,
-      knockback: 335,
+      damage: 13,
+      knockback: 365,
       angle: 18,
       push: 75,
       wet: { duration: 3 },
@@ -1489,8 +1491,8 @@ const ELEMENTS = {
       finalEject: true,
       finalAfter: 0.45,
       finalRadius: 330,
-      finalDamage: 13,
-      finalKnockback: 450,
+      finalDamage: 15,
+      finalKnockback: 520,
       finalAngle: 50,
     },
   },
@@ -1765,13 +1767,14 @@ const ELEMENTS = {
       // fourchette cible 18-32 %, contreparties : startup le plus
       // long (0,5 s), fuite au sol = 0 %, zone centrée sur le
       // lanceur. Deux plaques (esquive dans la suivante) = plafond
-      // moteur 32 % par activation.
+      // moteur 40 % par activation. Renforcé playtest frère
+      // 2026-12-27 : 18 %/545 -> 24 %/650 (une plaque touche).
       name: 'Rupture tectonique',
       kind: 'zone',
       pattern: 'rupture',
       anim: 'rupture',
-      damage: 18,
-      knockback: 545,
+      damage: 24,
+      knockback: 650,
       angle: 84,
       cooldown: 0,
       startup: 0.5,
@@ -2050,13 +2053,14 @@ const ELEMENTS = {
       // à l'axe pendant sa vie (steer), soulève et transporte
       // latéralement la cible prise dedans (tics faibles, lift +
       // carry), projection finale à l'extinction si elle y est
-      // encore. Plafond moteur 32 % par activation respecté
-      // (tics ~14 % + final 11 % au maximum théorique).
+      // encore. Plafond moteur 40 % par activation respecté
+      // (tics + final 14 % au maximum théorique). Renforcé playtest
+      // frère 2026-12-27 : tics 1,8 -> 2,2, final 11/560 -> 14/640.
       name: 'Ouragan',
       kind: 'zone',
       pattern: 'ouragan',
       anim: 'ouragan',
-      damage: 1.8,
+      damage: 2.2,
       knockback: 95,
       angle: 52,
       cooldown: 0,
@@ -2069,9 +2073,14 @@ const ELEMENTS = {
       pullForce: 1950,
       liftForce: 2080,
       tickInterval: 0.25,
+      // Tics de maintien : éjection faible sans scaling haut %
+      // (playtest frère : à haut % les tics éjectaient la cible du
+      // cyclone avant le final, aucun KO avec recovery <= 240 %).
+      tickKnockback: 35,
+      tickHighScaling: false,
       finalEject: true,
-      finalDamage: 11,
-      finalKnockback: 560,
+      finalDamage: 14,
+      finalKnockback: 640,
       finalAngle: 52,
     },
   },
@@ -2113,9 +2122,15 @@ const ELEMENTS = {
       // (hauteur 40) : un adversaire en hauteur passe au-dessus.
       forward: { name: 'Genou-ligne', damage: 7.2, knockback: 368, angle: 34, startup: 0.07, active: 0.08, recovery: 0.22, box: [8, -80, 62, 40], anim: 'frappedarc', lunge: 460, stun: 0.13, mark: { duration: 1.8 } },
       // Uppercut flash : uppercut éclair à 80°, rebondit sur
-      // l'adversaire touché (bounceOnHit 380) pour enchaîner en
-      // l'air ou décrocher ; startup le plus court des hauts (0,06).
-      up: { name: 'Uppercut flash', damage: 7, knockback: 350, angle: 80, startup: 0.06, active: 0.10, recovery: 0.20, box: [-30, -148, 60, 64], anim: 'crochettesla', stun: 0.12, bounceOnHit: 380 },
+      // l'adversaire touché pour enchaîner en l'air ou décrocher.
+      // Nerf playtest frère 2026-12-27 (ancien Crochet Tesla jugé
+      // trop fort) : dégâts 7 -> 5 (-29 %), knockback 350 -> 310,
+      // startup 0,06 -> 0,085 (+42 %), recovery 0,20 -> 0,26,
+      // boîte 60×64 -> 45×52 (-25 % de largeur), stun 0,12 -> 0,08
+      // (×0,67), bounceOnHit 380 -> 300. Identité rapide conservée :
+      // startup 0,085 = 2e plus court des hauts (Air 0,08), cycle
+      // total 0,445 s contre 0,43 Air et 0,54 Feu.
+      up: { name: 'Uppercut flash', damage: 5, knockback: 310, angle: 80, startup: 0.085, active: 0.10, recovery: 0.26, box: [-22, -140, 45, 52], anim: 'crochettesla', stun: 0.08, bounceOnHit: 300 },
       // Balayage de cheville : frappe basse + courte décharge au sol
       // devant (objet éphémère armé après le balayage, ne double pas
       // la touche sur la cible lancée : il prolonge le contrôle bas).
@@ -2307,18 +2322,19 @@ const ELEMENTS = {
       // Réseau d'orage : marque l'adversaire, réseau d'arcs
       // télégraphié 0,38 s (lignes visibles personnage-balise-
       // adversaire), puis décharge puissante suivant la balise si
-      // elle est présente (27 % avec, 22 % sans, plafond moteur
-      // 32 %). Contre-jeu : bouclier/esquive pendant la
+      // elle est présente (32 % avec, 26 % sans, plafond moteur
+      // 40 %). Renforcé playtest frère 2026-12-27 : 22/520 et
+      // 27/575 -> 26/590 et 32/650. Contre-jeu : bouclier/esquive pendant la
       // télégraphie, sortir de portée (780 px), détruire la balise,
       // interrompre le lanceur pendant la télégraphie.
       name: 'Réseau d\'orage',
       kind: 'zone',
       pattern: 'reseauOrage',
       anim: 'reseauorage',
-      damage: 22,
-      baliseDamage: 27,
-      knockback: 520,
-      baliseKnockback: 575,
+      damage: 26,
+      baliseDamage: 32,
+      knockback: 590,
+      baliseKnockback: 650,
       angle: 48,
       cooldown: 0,
       startup: 0.45,
@@ -2627,7 +2643,9 @@ const ELEMENTS = {
       // des surfaces gelées derrière elle, des cristaux surgissant
       // sur son trajet, ralentit et remplit la jauge au premier
       // contact, emporte, puis projette à la brisure finale.
-      // 8 + cristaux 4 + brisure 11, plafond moteur 32 % par
+      // 10 + cristaux 5 + brisure 14, plafond moteur 40 % par
+      // activation. Renforcé playtest frère 2026-12-27 :
+      // 8/320 + 4/430 + 11/520 -> 10/350 + 5/470 + 14/600.
       // activation respecté quoi qu'il arrive. Équilibrage
       // 2026-12-26 : mesuré 29 % cible immobile et KO centre dès
       // ~75 % (le plus tôt des ultimes) avec slow/jauge/surfaces en
@@ -2639,8 +2657,8 @@ const ELEMENTS = {
       kind: 'wave',
       pattern: 'glacier',
       anim: 'glacier',
-      damage: 8,
-      knockback: 320,
+      damage: 10,
+      knockback: 350,
       angle: 28,
       push: 60,
       cooldown: 0,
@@ -2655,8 +2673,8 @@ const ELEMENTS = {
       slow: { factor: 0.45, duration: 2.2 },
       freezeGauge: 24,
       crystalInterval: 0.34,
-      crystalDamage: 4,
-      crystalKnockback: 430,
+      crystalDamage: 5,
+      crystalKnockback: 470,
       crystalAngle: 72,
       surfaceTrail: {
         type: 'glace-ult', w: 230, duration: 4.2, interval: 0.20,
@@ -2667,8 +2685,8 @@ const ELEMENTS = {
       finalEject: true,
       finalAfter: 1.05,
       finalRadius: 345,
-      finalDamage: 11,
-      finalKnockback: 520,
+      finalDamage: 14,
+      finalKnockback: 600,
       finalAngle: 46,
     },
   },
@@ -4848,7 +4866,7 @@ const THIN_PLATFORMS = [
 ];
 // Aligné sur le BLAST_R moteur (src/game.js) : le cadre pointillé de
 // drawArena marque les vraies limites d'éjection.
-const BLAST_R = { left: -1180, right: 1180, top: -1850, bottom: 780 };
+const BLAST_R = { left: -1260, right: 1260, top: -2000, bottom: 860 };
 
 // ---------------------------------------------------------------------------
 // Petits utilitaires
@@ -18525,7 +18543,23 @@ const GRAVITY = 1750, MAX_FALL = 920;
 // ~98 px par cycle sans borne — aucun haut fini ne la contient, le
 // correctif relève de la mécanique du lasso, pas des limites.
 // Seuils KO haut mesurés avant/après dans tests/smoke.mjs.
-const BLAST = { left: -1180, right: 1180, top: -1850, bottom: 780 };
+// Vague 3 limites (playtest frère 2026-12-27 : à 290 % ça ne sort
+// toujours pas, et les kills au bord se récupèrent). Les limites
+// s'élargissent encore — côtés ±1260 (+80), haut -2000 (+150, marge
+// 310 px au-delà de l'apex maximal de récupération Air -1690), bas
+// 860 (+80) — mais l'éjection compense et dépasse : scaling haut %
+// quadratique dans applyHit (KB_HIGH_* ci-dessous). Résultat mesuré
+// moteur (tests/smoke.mjs, section playtest frère) : seuils directs
+// avant centre ~216 -> ~125 %, haut centre ~383 -> ~155 %, aucun
+// seuil de finisseur au-delà de ~200 %, réel avant centre inchangé
+// en pratique (scaling nul sous 70 %). Rétrécir les limites (avis
+// externe ±920/-760/560) est rejeté par la mesure : haut -760 est
+// sous l'apex de récupération de cinq éléments sur six
+// (auto-éjection), côtés ±920 coupent des récupérations mesurées
+// jusqu'à x=1170 sans double saut. La récupération depuis les
+// nouvelles zones (x=±1200, y=400 et x=550, y=720, double saut +
+// spécial haut) est vérifiée par élément dans tests/smoke.mjs.
+const BLAST = { left: -1260, right: 1260, top: -2000, bottom: 860 };
 // Éjection globale +10 % (playtest : frappes plus franches), appliquée
 // dans applyHit à toute éjection (légères, spéciaux, projectiles,
 // entités, projection de grab, ultimes) et au push d'Eau. Le hitstun,
@@ -18534,6 +18568,22 @@ const BLAST = { left: -1180, right: 1180, top: -1850, bottom: 780 };
 // écart maximal 13 %, Terre haut depuis la plateforme haute, payé par
 // le startup/endlag les plus longs du roster).
 const KNOCKBACK_MUL = 1.10;
+// Scaling haut % (playtest frère 2026-12-27) : au-delà de 70 %, la
+// vitesse d'éjection est multipliée par
+// 1 + 1,6 × ((% - 70) / 100)², plafonné à ×4 (atteint vers 207 %).
+// Nul à bas % (les seuils réels centre/bord, qui se jouent sous
+// 70 %, ne bougent pas : pas de KO centre absurdement tôt), ×1,14
+// à 100 %, ×2,02 à 150 %, ×2,94 à 180 % : les finisseurs faibles
+// (jab kb 300) tuent au centre bien avant 290 %, les kills au bord
+// à haut % ne se récupèrent plus (hitstun dérivé de V, plafond
+// 50 frames, distance parcourue pendant le hitstun >> portée de
+// récupération). À 500 % (mort subite) le plafond ×4 suffit : tout
+// coup franc éjecte.
+const KB_HIGH_START = 70;
+const KB_HIGH_COEF = 1.6;
+const KB_HIGH_CAP = 4;
+const kbHighMul = (percent) => 1 + Math.min(KB_HIGH_CAP - 1,
+  KB_HIGH_COEF * (Math.max(0, percent - KB_HIGH_START) / 100) ** 2);
 const PLATFORMS = [
   { x: -420, y: 0, w: 840, main: true },
   { x: -330, y: -150, w: 200 },
@@ -18541,7 +18591,7 @@ const PLATFORMS = [
   { x: -110, y: -300, w: 220 },
 ];
 const ULT_MAX = 260;
-const ULT_DAMAGE_CAP = 32; // plafond de dégâts par activation d'ultime et par cible (branche D)
+const ULT_DAMAGE_CAP = 40; // plafond de dégâts par activation d'ultime et par cible (32 -> 40, playtest frère : ultimes plus forts)
 // Ressenti de déplacement (platform fighter) : démarrage vif, arrêt avec
 // courte glissade contrôlée, retournement avec skid, dérive aérienne
 // progressive. Les vitesses maximales par élément ne changent pas
@@ -21041,7 +21091,8 @@ function applyHit(attacker, target, hit) {
     }
     return 'shield';
   }
-  // Plafond d'ultime (branche D) : 32 % max par activation et par cible,
+  // Plafond d'ultime : 40 % max par activation et par cible (32 avant
+  // le playtest frère 2026-12-27),
   // quel que soit le nombre de tics/impacts (audit : foudre 54 % quasi
   // garanti contre eau 18 % unique). Éjection et statuts restent appliqués
   // au-delà ; un coup bloqué au bouclier ne consomme pas le plafond.
@@ -21141,7 +21192,12 @@ function applyHit(attacker, target, hit) {
   // inchangés (percent déjà ajouté ci-dessus), hitstun dérivé de V
   // réduit d'autant. Push/pull d'Eau ajoutés plus bas non réduits.
   const crouchMul = target.crouching ? CROUCH.knockbackMul : 1;
-  const V = (base + growth * target.percent) * KNOCKBACK_MUL * crouchMul / el.physics.weightKg;
+  // hit.highScaling === false : tics de maintien (Ouragan) exemptés
+  // du scaling haut %, sinon ils éjectent la cible du cyclone avant
+  // la projection finale, qui seule doit tuer.
+  const V = (base + growth * target.percent) * KNOCKBACK_MUL * crouchMul
+    * (hit.highScaling === false ? 1 : kbHighMul(target.percent))
+    / el.physics.weightKg;
   let ang = (hit.angle ?? 35) * Math.PI / 180;
   // DI bidimensionnelle (voir AIR) : rotation totale plafonnée à
   // ±12° comme avant ; l'axe vertical relève/abaisse la trajectoire
@@ -23576,12 +23632,17 @@ function separateFighters(dt = STEP) {
     if (bToward > capVx) b.vx = -dir * capVx;
   }
 }
+// Mort subite (règles playtest frère 2026-12-27) : 1 vie, 500 %
+// chacun, aucun timer — elle ne se termine que par une élimination.
+// Double KO en mort subite : relance immédiate à 500 % (voir
+// resolveMatchOver). Le scaling haut % plafonné ×4 rend tout coup
+// franc éjectant à 500 %.
 function startSuddenDeath() {
-  game.suddenDeath = true; game.matchOver = false; game.timer = 30;
+  game.suddenDeath = true; game.matchOver = false; game.timer = 0;
   game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = [];
   game._interactionCooldowns = {}; game.lastInteraction = null;
   game.fighters.forEach((f, i) => {
-    f.dead = false; f.stocks = 1; f.percent = 150;
+    f.dead = false; f.stocks = 1; f.percent = 500;
     f.x = i === 0 ? -190 : 190; f.y = -2; f.vx = 0; f.vy = 0;
     f.facing = i === 0 ? 1 : -1; f.invuln = spawnDuration(f); f.hitstun = 0; f.stun = 0; f.frozen = 0;
     f.burn = 0; f.slow = 0; f.attack = null; f.inputBuffer = {}; f.crouching = false; f.crouchAmount = 0;
@@ -23595,8 +23656,10 @@ function startSuddenDeath() {
 }
 function resolveMatchOver() {
   const [a, b] = game.fighters;
-  if (a.stocks <= 0 && b.stocks <= 0 && !game.suddenDeath) { startSuddenDeath(); return; }
-  endMatch(a.stocks > 0 ? 0 : 1, 'élimination');
+  // Double KO simultané : mort subite, y compris en mort subite
+  // (relance à 500 %, jamais de vainqueur arbitraire).
+  if (a.stocks <= 0 && b.stocks <= 0) { startSuddenDeath(); return; }
+  endMatch(a.stocks > 0 ? 0 : 1, game.suddenDeath ? 'mort subite' : 'élimination');
 }
 
 // ---------- Interactions élémentaires (matrice 15 paires, symétrique) ----------
@@ -24328,7 +24391,8 @@ function updateEntities(dt) {
         }
         if (e.tick <= 0) {
           e.tick = def.tickInterval || 0.28;
-          queueHit(owner, foe, { damage: entDamage(e, def.damage), knockback: 90, angle: 70, dir: Math.sign(dx) || 1,
+          queueHit(owner, foe, { damage: entDamage(e, def.damage), knockback: def.tickKnockback ?? 90, angle: 70, dir: Math.sign(dx) || 1,
+            highScaling: def.tickHighScaling,
             slow: def.slow, freeze: e.life < 0.4 ? def.freeze : null, freezeGauge: def.freezeGauge,
             ...hitStatusFields(def),
             move: def.name || 'ultime', ult: true, ultUid: e.ultUid, elemental: true, moveKind: 'zone' },
@@ -24446,10 +24510,10 @@ function updateHud() {
   // rebours, donc aucune étiquette d'entraînement ne survit au match suivant.
   const hud = getHudEls();
   const t = Math.max(0, Math.ceil(game.timer));
-  hudText(hud.timer, game.mode === 'training' ? '∞'
-    : (settings.time === 0 && !game.suddenDeath) ? '∞'
+  hudText(hud.timer, game.mode === 'training' || game.suddenDeath ? '∞'
+    : settings.time === 0 ? '∞'
     : Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
-  hudSet(hud.timer, 'low', game.mode !== 'training' && settings.time !== 0 && t <= 30,
+  hudSet(hud.timer, 'low', game.mode !== 'training' && !game.suddenDeath && settings.time !== 0 && t <= 30,
     v => hud.timer.classList.toggle('timer-low', v));
   game.fighters.forEach((f, i) => {
     const el = hud.players[i];
@@ -24530,9 +24594,13 @@ const CAM = {
   // arrière jusqu'à 0,25 (590×658 px d'écran, coins opposés tenus) ;
   // borne centre haute décalée du même delta que la blast (-890) :
   // -1710, écart borne->limite inchangé (140 px).
-  minScale: 0.25, maxScale: 1.02,
+  // Vague 3 (limites ±1260/-2000/860) : écart extrême 2520×2860 px,
+  // zoom arrière 0,23 (580×658 px d'écran, coins opposés tenus) ;
+  // bornes du centre décalées des mêmes deltas que la blast
+  // (+80/-150/+80), écarts borne->limite inchangés (260/140 px).
+  minScale: 0.23, maxScale: 1.02,
   marginX: 40, feetTop: 150, feetBottom: H - 36, // cadre écran des pieds (tête ~115 px au-dessus)
-  boundX: 920, boundYMin: -1710, boundYMax: 640,
+  boundX: 1000, boundYMin: -1860, boundYMax: 720,
   weightDown: 2.4, weightUp: 3.0, respawnLead: 0.6,
 };
 function camPoint(f) {
@@ -25129,17 +25197,19 @@ function frameInner(now) {
   while (acc >= STEP && steps < 5) {
     acc -= STEP; steps++;
     game.matchElapsed += STEP;
-    if (game.mode !== 'training' && (settings.time > 0 || game.suddenDeath)) game.timer -= STEP;
-    if (game.mode !== 'training' && (settings.time > 0 || game.suddenDeath) && game.timer <= 0) {
+    // Fin du temps (règles playtest frère 2026-12-27) : vainqueur au
+    // nombre d'éliminations (stats.kos), vies/%/dégâts infligés ne
+    // départagent plus. Égalité d'éliminations : mort subite 1 vie
+    // 500 %, sans timer (le timer ne tourne plus en mort subite).
+    if (game.mode !== 'training' && settings.time > 0 && !game.suddenDeath) game.timer -= STEP;
+    if (game.mode !== 'training' && settings.time > 0 && !game.suddenDeath && game.timer <= 0) {
       const [a, b] = game.fighters;
-      if (a.stocks === b.stocks && a.percent === b.percent && !game.suddenDeath) {
-        startSuddenDeath(); // égalité parfaite : pas de vainqueur arbitraire
+      game.timer = 0;
+      if (a.stats.kos === b.stats.kos) {
+        startSuddenDeath();
       } else {
-        game.timer = 0;
-        const winner = a.stocks !== b.stocks ? (a.stocks > b.stocks ? 0 : 1)
-          : a.percent !== b.percent ? (a.percent < b.percent ? 0 : 1)
-          : (a.stats.dealt >= b.stats.dealt ? 0 : 1);
-        endMatch(winner, 'fin du temps');
+        endMatch(a.stats.kos > b.stats.kos ? 0 : 1,
+          `fin du temps — éliminations ${a.stats.kos}–${b.stats.kos}`);
       }
       break;
     }
@@ -25999,7 +26069,8 @@ window.__stick = {
   sound, AUDIO_HOOKS, musicIntensityFor, updateMusicIntensity, panForX, panForFighter,
   interpPos, displayEntity, getRenderAlpha: () => renderAlpha,
   CAM, cameraTarget, updateCamera, resetCamera, getFade: () => fadeT,
-  BLAST, KNOCKBACK_MUL, CROUCH, offscreenIndicator, applyHit,
+  BLAST, KNOCKBACK_MUL, KB_HIGH_START, KB_HIGH_COEF, KB_HIGH_CAP, kbHighMul,
+  ULT_DAMAGE_CAP, CROUCH, offscreenIndicator, applyHit,
   getRenderScale: () => ({ x: renderScaleX, y: renderScaleY }),
   openTraining, startTraining, resetTraining, openSettings, openStats,
   entityBox, meleeBoxOf, meleeBoxGeometry, attackPhaseOf, trainingBoxes,
