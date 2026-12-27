@@ -1,24 +1,56 @@
-// render.js — Rendu Canvas 2D du jeu de combat stickman élémentaire.
+// render.js — Rendu Canvas 2D, DA1 « Encre et papier » (validée Wez).
 // Coordonnées monde : origine au centre de l'arène, y vers le bas (voir
-// docs/CONTRACT.md). Aucun asset externe, aucun import : la palette des
-// éléments est dupliquée ici en repli, et f.color / p.color / e.color,
-// quand ils sont fournis par le moteur, ont toujours priorité.
+// docs/CONTRACT.md). Grammaire de lisibilité DA1 : forme = fonction,
+// couleur = élément, plein = actif, pointillé = futur uniquement.
+// Corps encre texturée (texture générée clippée par segment, multiply),
+// effets sprites générés en multiply, replis code en grammaire encre
+// quand les assets ne sont pas encore chargés. Aucune frame data,
+// hitbox ni équilibrage touchés : seule la couche dessin change.
+import { DA1_SPRITES, DA1_TEXTURE } from './assets-da1.js';
 
 const TAU = Math.PI * 2;
 
-// Palette de repli par élément (miroir de src/elements.js).
+// Palette DA1 par élément : encres pigmentaires sur papier crème.
+// Elle prime sur les couleurs moteur (néon) dans colorsOf : la couleur
+// dit l'élément, dans la matière encre. color2 = encre diluée / accent.
 const ELEMENT_COLORS = {
-  feu:    { color: '#ff5a26', color2: '#ffb347', glow: '#ff5a26' },
-  eau:    { color: '#2196ff', color2: '#7fe7ff', glow: '#2196ff' },
-  terre:  { color: '#b07a45', color2: '#d9b380', glow: '#b07a45' },
-  air:    { color: '#c8ffe8', color2: '#6fe3b5', glow: '#6fe3b5' },
-  foudre: { color: '#ffd91a', color2: '#fff3a0', glow: '#ffd91a' },
-  glace:  { color: '#7fd4ff', color2: '#dff6ff', glow: '#7fd4ff' },
+  feu:    { color: '#c73e1d', color2: '#e07840', glow: '#c73e1d' },
+  eau:    { color: '#274156', color2: '#4a7a96', glow: '#274156' },
+  terre:  { color: '#6e4a26', color2: '#a87c4a', glow: '#6e4a26' },
+  air:    { color: '#1f7a6d', color2: '#4aa892', glow: '#1f7a6d' },
+  foudre: { color: '#b8860b', color2: '#e0b84a', glow: '#b8860b' },
+  glace:  { color: '#3d7ea6', color2: '#9cc8de', glow: '#3d7ea6' },
 };
-const DEFAULT_COLORS = { color: '#e8ecf4', color2: '#ffffff', glow: '#cfd8ea' };
+const DEFAULT_COLORS = { color: '#1d1a16', color2: '#8a7f6a', glow: '#1d1a16' };
 
-// Distinction J1 / J2 indépendante de l'élément (même élément des deux côtés).
-const PLAYER_ACCENTS = ['#f5f7fa', '#ff4d8d'];
+// Matière DA1.
+const INK = '#1d1a16';        // encre pleine (tête, plateformes)
+const INK_BODY = '#453d31';   // base corps : la texture multiply la creuse
+const INK_FAR = '#6b6152';    // membres arrière, encre diluée
+const PAPER = '#f2e8d5';      // papier crème
+const PAPER_HI = '#fffaf0';   // réserve de papier (œil, flash)
+const VERM = '#c73e1d';       // soleil vermillon, accent J2
+const GOLD = '#c99700';       // dessus doré des plateformes
+const INDIGO = '#274156';     // collines, eau
+
+// Distinction J1 / J2 indépendante de l'élément : J1 encre pleine,
+// J2 vermillon (anneau double plein, jamais pointillé : pointillé = futur).
+const PLAYER_ACCENTS = ['#8a6d00', VERM];
+
+// Remappage des couleurs moteur connues (particules spawnées par game.js
+// avec les hex néon) vers les encres DA1, au moment du dessin.
+const DA1_REMAP = {
+  '#ff5a26': '#c73e1d', '#ffb347': '#e07840', '#2196ff': '#274156',
+  '#7fe7ff': '#4a7a96', '#b07a45': '#6e4a26', '#d9b380': '#a87c4a',
+  '#c8ffe8': '#4aa892', '#6fe3b5': '#1f7a6d', '#ffd91a': '#b8860b',
+  '#fff3a0': '#e0b84a', '#7fd4ff': '#3d7ea6', '#dff6ff': '#9cc8de',
+  '#e2e8f0': '#1d1a16', '#38bdf8': '#274156', '#facc15': '#b8860b',
+  '#bae6fd': '#9cc8de', '#fffaf0': '#fffaf0',
+};
+function inkColor(color) {
+  if (typeof color === 'string') return DA1_REMAP[color.toLowerCase()] || color;
+  return color;
+}
 
 // Géométrie de l'arène (contrat).
 const MAIN = { left: -420, right: 420, top: 0 };
@@ -29,7 +61,7 @@ const THIN_PLATFORMS = [
 ];
 // Aligné sur le BLAST moteur (src/game.js) : le cadre pointillé de
 // drawArena marque les vraies limites d'éjection.
-const BLAST = { left: -1180, right: 1180, top: -960, bottom: 780 };
+const BLAST = { left: -1180, right: 1180, top: -1850, bottom: 780 };
 
 // ---------------------------------------------------------------------------
 // Petits utilitaires
@@ -72,7 +104,7 @@ function rgba(color, alpha) {
     if (m) return `rgba(${m[1]},${m[2]},${m[3]},${a})`;
     return color;
   }
-  return `rgba(255,255,255,${a})`;
+  return `rgba(255,250,240,${a})`;
 }
 function mix(colorA, colorB, t) {
   const a = parseHex(colorA);
@@ -84,14 +116,17 @@ function mix(colorA, colorB, t) {
   return `rgb(${r},${g},${bl})`;
 }
 
-// Couleurs d'un objet du jeu : priorité aux couleurs fournies, repli palette.
+// Couleurs d'un objet du jeu : palette DA1 de l'élément si connu (les
+// hex néon du moteur sont traduits en encres), sinon couleurs fournies
+// remappées, sinon repli encre.
 function colorsOf(obj) {
-  const base = (obj && ELEMENT_COLORS[obj.element]) || DEFAULT_COLORS;
-  if (!obj) return base;
+  const base = (obj && ELEMENT_COLORS[obj.element]) || null;
+  if (base) return base;
+  if (!obj) return DEFAULT_COLORS;
   return {
-    color: obj.color || base.color,
-    color2: obj.color2 || base.color2,
-    glow: obj.glow || obj.color || base.glow,
+    color: inkColor(obj.color) || DEFAULT_COLORS.color,
+    color2: inkColor(obj.color2) || DEFAULT_COLORS.color2,
+    glow: inkColor(obj.glow || obj.color) || DEFAULT_COLORS.glow,
   };
 }
 
@@ -115,6 +150,183 @@ function line(ctx, x1, y1, x2, y2) {
   ctx.moveTo(x1, y1);
   ctx.lineTo(x2, y2);
   ctx.stroke();
+}
+
+// ---------------------------------------------------------------------------
+// DA1 — assets sprites + texture, chargement paresseux, replis code.
+// typeof-guard : le bundle monofichier (tools/bundle.py) retire les
+// imports ; sans le module assets concaténé, tout retombe en code encre
+// au lieu de planter. En module, les data URI se décodent en tâche de
+// fond ; tant qu'une image n'est pas prête, drawSprite rend false et
+// l'appelant dessine son repli code (jamais de trou visuel).
+// ---------------------------------------------------------------------------
+const DA1_SPRITE_DATA = typeof DA1_SPRITES !== 'undefined' ? DA1_SPRITES : {};
+const DA1_TEXTURE_DATA = typeof DA1_TEXTURE !== 'undefined' ? DA1_TEXTURE : null;
+const da1Images = new Map();
+// Mode lite aperçu (cartes de sélection, 6 aperçus à 30 Hz) : silhouette
+// DA1 conservée (pinceau effilé, crête, dos, bandeau, noyau), mais zéro
+// texture, zéro sprite, zéro éclaboussure, trait pinceau échantillonné
+// grossièrement. Posé uniquement par drawElementPreview, restauré en
+// finally : le combat n'est jamais en lite. Budget : <= 300 ops/carte
+// (asserté vague5 + DA1 dans tests/smoke.mjs, avec et sans Image).
+let DA1_LITE = false;
+function da1Image(src) {
+  if (!src || typeof Image === 'undefined') return null;
+  let rec = da1Images.get(src);
+  if (!rec) {
+    rec = { img: new Image(), ready: false, failed: false };
+    rec.img.onload = () => { rec.ready = true; };
+    rec.img.onerror = () => { rec.failed = true; };
+    rec.img.src = src;
+    da1Images.set(src, rec);
+  }
+  return rec.ready && rec.img.naturalWidth > 0 ? rec.img : null;
+}
+// Famille sprite par élément (forme dominante = hitbox, voir drawEffect).
+const DA1_FAMILY = {
+  feu: 'explosion', eau: 'vague', terre: 'rocher',
+  air: 'slash', foudre: 'eclair', glace: 'cristal',
+};
+// Frame tenue selon la progression : 0 naissance, 1 plein, 2 dissipation.
+// Timing discontinu : pas d'interpolation entre frames, seuils nets.
+function da1Frame(progress) {
+  if (progress === null || progress === undefined) return 1;
+  return progress < 0.22 ? 0 : progress < 0.72 ? 1 : 2;
+}
+// Dessine un sprite généré en multiply, centré sur son ancre (cx, cy),
+// largeur w (hauteur selon l'aspect de la frame). flip = miroir X,
+// rot = rotation rad. Rend false si non chargé (repli code à l'appelant).
+function drawSprite(ctx, family, frame, cx, cy, w, opts = {}) {
+  if (DA1_LITE) return false; // aperçu : repli code seul, aucun drawImage
+  const frames = DA1_SPRITE_DATA[family];
+  if (!frames || !frames.length) return false;
+  const fr = frames[clamp(Math.floor(num(frame, 1)), 0, frames.length - 1)];
+  const img = da1Image(fr[0]);
+  if (!img) return false;
+  const h = w * fr[1];
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  if (opts.alpha !== undefined) ctx.globalAlpha *= clamp(opts.alpha, 0, 1);
+  ctx.translate(cx, cy);
+  if (opts.rot) ctx.rotate(opts.rot);
+  if (opts.flip) ctx.scale(-1, 1);
+  if (opts.squashY) ctx.scale(1, opts.squashY);
+  ctx.drawImage(img, -fr[2] * w, -fr[3] * h, w, h);
+  ctx.restore();
+  return true;
+}
+export const __da1Test = {
+  families: Object.keys(DA1_SPRITE_DATA),
+  frames: Object.values(DA1_SPRITE_DATA).reduce((n, f) => n + f.length, 0),
+  texture: !!DA1_TEXTURE_DATA,
+  loaded: () => [...da1Images.values()].filter((r) => r.ready).length,
+  requested: () => da1Images.size,
+  lite: () => DA1_LITE,
+  palette: Object.freeze({ PAPER, PAPER_HI, INK, INK_BODY, INK_FAR, VERM, GOLD, INDIGO }),
+  elementColors: Object.freeze(Object.fromEntries(
+    Object.entries(ELEMENT_COLORS).map(([k, v]) => [k, Object.freeze({ ...v })]))),
+};
+
+// Texture d'encre clippée dans la forme courante (path déjà construit),
+// orientée par segment : bandes denses de la planche, multiply, deux
+// passes décalées. cx, cy = centre, angle = direction du segment.
+const DA1_TEX_BANDS = [0.06, 0.34, 0.58, 0.82];
+function inkTexture(ctx, cx, cy, angle, len, wid, seed, alpha) {
+  if (DA1_LITE) return false; // aperçu : aucune texture, aucun drawImage
+  const img = da1Image(DA1_TEXTURE_DATA);
+  if (!img) return false;
+  const band = DA1_TEX_BANDS[Math.abs(Math.floor(seed * 4)) % 4];
+  const sx = (Math.abs(seed * 977) % 0.55) * img.width;
+  const sy = band * img.height;
+  const sw = img.width * 0.45, sh = img.height * 0.16;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha *= alpha;
+  ctx.drawImage(img, sx, sy, sw, sh, -len / 2 - 10, -wid * 1.3, len + 20, wid * 2.6);
+  ctx.globalAlpha *= 0.55;
+  const sx2 = (Math.abs(seed * 613 + 0.3) % 0.55) * img.width;
+  ctx.drawImage(img, sx2, sy, sw, sh, -len / 2 - 10, -wid * 1.3, len + 20, wid * 2.6);
+  ctx.restore();
+  return true;
+}
+
+// Trait de pinceau effilé : polygone à bords irréguliers (pinceau sec),
+// pointes aux extrémités, texture d'encre clippée orientée par segment.
+// w1/w2 = demi-épaisseurs aux extrémités. seed stable par membre (pas de
+// nage de texture d'une frame à l'autre).
+function inkBrushPath(ctx, x1, y1, x2, y2, w1, w2, seed) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;
+  const N = DA1_LITE ? 2 : 8, left = [], right = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    const taper = Math.sin(Math.PI * Math.min(1, 0.10 + t * 0.96));
+    const w = (w1 + (w2 - w1) * t) * (0.38 + 0.62 * taper);
+    const bend = Math.sin(t * Math.PI) * w1 * 0.18;
+    const cx = x1 + dx * t + nx * bend, cy = y1 + dy * t + ny * bend;
+    const j1 = (hash(seed * 91 + i * 7) - 0.5) * w * 0.3; // irrégularité ±15 %
+    const j2 = (hash(seed * 57 + i * 11) - 0.5) * w * 0.3;
+    left.push([cx + nx * (w + j1), cy + ny * (w + j1)]);
+    right.push([cx - nx * (w * 0.82 + j2), cy - ny * (w * 0.82 + j2)]);
+  }
+  ctx.beginPath();
+  ctx.moveTo(x1 - (dx / len) * w1 * 0.9, y1 - (dy / len) * w1 * 0.9);
+  for (const p of left) ctx.lineTo(p[0], p[1]);
+  ctx.lineTo(x2 + (dx / len) * w2 * 1.15, y2 + (dy / len) * w2 * 1.15);
+  for (let i = N; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
+  ctx.closePath();
+  return len;
+}
+function inkSegment(ctx, x1, y1, x2, y2, w1, w2, color, seed = 1, tex = 0.9) {
+  const len = inkBrushPath(ctx, x1, y1, x2, y2, w1, w2, seed);
+  ctx.fillStyle = color;
+  ctx.fill();
+  if (tex > 0 && !DA1_LITE) {
+    ctx.save();
+    inkBrushPath(ctx, x1, y1, x2, y2, w1, w2, seed);
+    ctx.clip();
+    inkTexture(ctx, (x1 + x2) / 2, (y1 + y2) / 2, Math.atan2(y2 - y1, x2 - x1),
+      len, Math.max(w1, w2), seed, tex);
+    ctx.restore();
+  }
+  // Strie de pinceau sec : réserve de papier le long du trait.
+  if (DA1_LITE) return;
+  const dx = x2 - x1, dy = y2 - y1, l = Math.hypot(dx, dy) || 1;
+  ctx.strokeStyle = 'rgba(242,232,213,0.22)';
+  ctx.lineWidth = Math.max(0.8, w1 * 0.22);
+  ctx.beginPath();
+  ctx.moveTo(x1 - (dy / l) * w1 * 0.3, y1 + (dx / l) * w1 * 0.3);
+  ctx.quadraticCurveTo((x1 + x2) / 2 - (dy / l) * w1 * 0.45,
+    (y1 + y2) / 2 + (dx / l) * w1 * 0.45, x2, y2);
+  ctx.stroke();
+}
+// Disque d'encre plein texturé (tête, poings, soleil).
+function inkDisc(ctx, x, y, r, color, seed = 1, tex = 0.85) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+  if (tex > 0 && !DA1_LITE) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.clip();
+    inkTexture(ctx, x, y, (hash(seed * 13) - 0.5) * 0.9, r * 2, r, seed, tex);
+    ctx.restore();
+  }
+}
+// Télégraphe pointillé : FUTUR uniquement (anticipation, visée, éjection).
+function telegraph(ctx, draw, color, alpha = 0.85, width = 2.6) {
+  ctx.save();
+  ctx.strokeStyle = rgba(color, alpha);
+  ctx.lineWidth = width;
+  ctx.setLineDash([8, 8]);
+  draw();
+  ctx.setLineDash([]);
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------
@@ -183,13 +395,13 @@ function drawElementGlyph(ctx, element, x, y, s, angle, cols, alpha, seed = 0) {
     ctx.quadraticCurveTo(px(-1.25, 0), py(-1.25, 0), px(-0.85, 0.4), py(-0.85, 0.4));
     ctx.quadraticCurveTo(px(0.2, 0.95), py(0.2, 0.95), px(1.35, 0), py(1.35, 0));
     ctx.fill();
-    ctx.fillStyle = rgba('#ffffff', a * 0.8);
+    ctx.fillStyle = rgba(PAPER, a * 0.85);
     ctx.beginPath();
     ctx.arc(px(0.35, -0.32), py(0.35, -0.32), Math.max(0.7, s * 0.18), 0, TAU);
     ctx.fill();
   } else if (element === 'terre') {
     // Éclat de roche : polygone irrégulier déterministe, facette sombre.
-    ctx.fillStyle = rgba(mix(cols.color, '#241a10', 0.3), a);
+    ctx.fillStyle = rgba(mix(cols.color, INK, 0.35), a);
     const pts = [];
     for (let i = 0; i < 6; i++) {
       const aa = (i / 6) * TAU;
@@ -235,7 +447,7 @@ function drawElementGlyph(ctx, element, x, y, s, angle, cols, alpha, seed = 0) {
     poly([[1.6, 0], [0.15, -0.55], [-1.05, -0.24], [-0.65, 0], [-1.05, 0.24], [0.15, 0.55]]);
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = rgba('#ffffff', a * 0.9);
+    ctx.strokeStyle = rgba(INK, a * 0.55);
     ctx.lineWidth = Math.max(0.7, s * 0.12);
     line(ctx, px(1.35, 0), py(1.35, 0), px(-0.6, 0), py(-0.6, 0));
     // Facettes : arêtes de la pointe vers les coins de base.
@@ -258,10 +470,10 @@ function drawElementGlyph(ctx, element, x, y, s, angle, cols, alpha, seed = 0) {
 function drawElementMotif(ctx, element, x, y, w, h, cols, t, alpha = 1) {
   const fx = ELEMENT_FX[element];
   if (!fx) return;
-  const a = clamp(alpha, 0, 1) * 0.85;
+  const a = clamp(alpha, 0, 1) * 0.45;
   const n = 7;
   ctx.save();
-  ctx.globalCompositeOperation = element === 'terre' ? 'source-over' : 'lighter';
+  ctx.globalCompositeOperation = 'multiply';
   for (let i = 0; i < n; i++) {
     const frac = (i + 0.5) / n;
     const gx = x + (frac - 0.5) * Math.min(w, 460) * 0.86;
@@ -303,7 +515,7 @@ function drawElementMotif(ctx, element, x, y, w, h, cols, t, alpha = 1) {
       drawElementGlyph(ctx, element, gx, gy, 8 + hash(seed) * 7,
         -Math.PI / 2 + (hash(seed * 9) - 0.5) * 0.8, cols, a, seed);
       // Givre : croix fine au sol.
-      ctx.strokeStyle = rgba('#ffffff', a * 0.55);
+      ctx.strokeStyle = rgba('#fffaf0', a * 0.55);
       ctx.lineWidth = 1.3;
       const s = 5 + hash(seed * 11) * 5;
       line(ctx, gx - s, y + h * 0.42, gx + s, y + h * 0.42);
@@ -327,7 +539,7 @@ export class Particles {
     this.list = [];
     this.pool = Array.from({ length: max }, () => ({
       x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, size: 3,
-      color: '#ffffff', gravity: 0, drag: 1.6, shape: 'circle',
+      color: '#fffaf0', gravity: 0, drag: 1.6, shape: 'circle',
       shrink: true, glow: true, rot: 0, vr: 0,
     }));
     this._free = [...this.pool];
@@ -389,7 +601,7 @@ export class Particles {
       p.life = life;
       p.maxLife = life;
       p.size = num(opts.size, 3.5) * (0.6 + Math.random() * 0.9);
-      p.color = opts.color2 && Math.random() < 0.45 ? opts.color2 : (opts.color || '#ffffff');
+      p.color = opts.color2 && Math.random() < 0.45 ? opts.color2 : (opts.color || '#fffaf0');
       p.gravity = num(opts.gravity, 0);
       p.drag = num(opts.drag, 1.6);
       p.shape = opts.shape || 'circle';
@@ -411,7 +623,7 @@ export class Particles {
   // opts : count, angle, speed, vx, vy, sizeMul, lifeMul.
   spawnElement(x, y, element, opts = {}) {
     const fx = ELEMENT_FX[element];
-    if (!fx) { this.burst(x, y, opts.color || '#ffffff', opts.count || 12, opts.speed || 280); return; }
+    if (!fx) { this.burst(x, y, opts.color || '#fffaf0', opts.count || 12, opts.speed || 280); return; }
     const cols = ELEMENT_COLORS[element];
     this.spawn(x, y, {
       count: opts.count || 10,
@@ -470,9 +682,10 @@ export class Particles {
     if (!ctx || this.list.length === 0) return;
     ctx.save();
     ctx.lineCap = 'round';
-    // Passe additive pour les particules lumineuses, passe normale pour la fumée.
+    // DA1 : éclats d'encre en multiply sur papier, fumée = encre diluée
+    // en source-over. Aucune passe additive (fond clair).
     for (const pass of ['glow', 'smoke']) {
-      ctx.globalCompositeOperation = pass === 'glow' ? 'lighter' : 'source-over';
+      ctx.globalCompositeOperation = pass === 'glow' ? 'multiply' : 'source-over';
       for (const p of this.list) {
         const isSmoke = p.shape === 'smoke';
         if ((pass === 'smoke') !== isSmoke) continue;
@@ -488,15 +701,15 @@ export class Particles {
           const ang = p.shape === 'rock' || p.shape === 'crystal'
             ? p.rot
             : sp > 24 ? Math.atan2(p.vy, p.vx) : -Math.PI / 2;
-          const cols = { color: p.color, color2: '#ffffff', glow: p.color };
+          const cols = { color: inkColor(p.color), color2: PAPER, glow: inkColor(p.color) };
           drawElementGlyph(ctx, glyphEl, p.x, p.y, size,
             ang, cols, ELEMENT_FX[glyphEl].alpha * fade, Math.floor(p.rot * 10));
         } else if (p.shape === 'spark') {
-          ctx.strokeStyle = rgba(p.color, 0.9 * fade);
+          ctx.strokeStyle = rgba(inkColor(p.color), 0.9 * fade);
           ctx.lineWidth = Math.max(1, size * 0.55);
           line(ctx, p.x, p.y, p.x - p.vx * 0.035, p.y - p.vy * 0.035);
         } else if (p.shape === 'shard') {
-          ctx.fillStyle = rgba(p.color, 0.95 * fade);
+          ctx.fillStyle = rgba(inkColor(p.color), 0.95 * fade);
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
@@ -509,23 +722,23 @@ export class Particles {
           ctx.restore();
         } else if (p.shape === 'ring') {
           const r = size * (1 + (1 - t) * 4);
-          ctx.strokeStyle = rgba(p.color, 0.8 * fade);
+          ctx.strokeStyle = rgba(inkColor(p.color), 0.8 * fade);
           ctx.lineWidth = Math.max(1, 3 * t);
           ctx.beginPath();
           ctx.arc(p.x, p.y, r, 0, TAU);
           ctx.stroke();
         } else if (isSmoke) {
-          ctx.fillStyle = rgba(p.color, 0.16 * fade);
+          ctx.fillStyle = rgba(inkColor(p.color), 0.16 * fade);
           ctx.beginPath();
           ctx.arc(p.x, p.y, size * (1.6 - t * 0.6), 0, TAU);
           ctx.fill();
         } else {
-          ctx.fillStyle = rgba(p.color, 0.9 * fade);
+          ctx.fillStyle = rgba(inkColor(p.color), 0.9 * fade);
           ctx.beginPath();
           ctx.arc(p.x, p.y, Math.max(0.6, size), 0, TAU);
           ctx.fill();
           if (p.glow) {
-            ctx.fillStyle = rgba(p.color, 0.22 * fade);
+            ctx.fillStyle = rgba(inkColor(p.color), 0.22 * fade);
             ctx.beginPath();
             ctx.arc(p.x, p.y, size * 2.4, 0, TAU);
             ctx.fill();
@@ -608,30 +821,33 @@ export class ImpactLayer {
     if (!ctx) return;
     ctx.save();
     ctx.lineCap = 'round';
-    // Impact frames : cœur blanc + rayons élémentaires orientés par
-    // l'éjection, glyphe signature au centre. Additif, bref, borné.
-    ctx.globalCompositeOperation = 'lighter';
+    // Impact frames DA1 : éclat d'encre généré (multiply) orienté par
+    // l'éjection + glyphe élémentaire au centre. Repli code : rayons
+    // d'encre élémentaires. 2-3 frames tenues, aucun fondu interpolé.
     for (const im of this.impacts) {
       const cols = ELEMENT_COLORS[im.element];
       const k = clamp(im.life / im.maxLife, 0, 1); // 1 -> 0
-      const grow = 1.25 - 0.25 * k;
-      ctx.fillStyle = rgba('#ffffff', 0.85 * k);
-      ctx.beginPath();
-      ctx.arc(im.x, im.y, im.r * 0.34 * grow, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = rgba(cols.color2, 0.95 * k);
-      ctx.lineWidth = 2.6;
-      for (let i = 0; i < 8; i++) {
-        const a = im.angle + (i / 8) * TAU + hash(im.seed + i) * 0.3;
-        const r0 = im.r * 0.42 * grow;
-        const r1 = im.r * (0.85 + hash(im.seed * 3 + i) * 0.55) * grow;
-        line(ctx, im.x + Math.cos(a) * r0, im.y + Math.sin(a) * r0,
-          im.x + Math.cos(a) * r1, im.y + Math.sin(a) * r1);
+      const frame = k > 0.66 ? 0 : k > 0.33 ? 1 : 2;
+      const size = im.r * (2.6 + frame * 0.55);
+      const drawn = drawSprite(ctx, 'impact', frame, im.x, im.y, size,
+        { alpha: 0.92, rot: im.angle * 0.35, flip: Math.cos(im.angle) < 0 });
+      if (!drawn) {
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.strokeStyle = rgba(INK, 0.9 * k);
+        ctx.lineWidth = 2.6;
+        for (let i = 0; i < 8; i++) {
+          const a = im.angle + (i / 8) * TAU + hash(im.seed + i) * 0.3;
+          const r0 = im.r * 0.30;
+          const r1 = im.r * (0.85 + hash(im.seed * 3 + i) * 0.55);
+          line(ctx, im.x + Math.cos(a) * r0, im.y + Math.sin(a) * r0,
+            im.x + Math.cos(a) * r1, im.y + Math.sin(a) * r1);
+        }
+        ctx.globalCompositeOperation = 'source-over';
       }
-      drawElementGlyph(ctx, im.element, im.x, im.y, im.r * 0.42,
-        im.angle, cols, 0.9 * k, Math.floor(im.seed));
+      drawElementGlyph(ctx, im.element, im.x, im.y, im.r * 0.40,
+        im.angle, cols, 0.95, Math.floor(im.seed));
     }
-    // Pops : par-dessus tout, contour sombre + remplissage élémentaire.
+    // Pops : nombre encre élémentaire, halo papier, serif DA1.
     ctx.globalCompositeOperation = 'source-over';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -644,11 +860,11 @@ export class ImpactLayer {
         IMPACT_FX.popSizeMin, IMPACT_FX.popSizeMax) * popIn;
       const px = p.x + p.drift * (age / p.maxLife);
       const py = p.y - IMPACT_FX.popRise * easeOutCubic(age / p.maxLife);
-      ctx.font = `900 ${size.toFixed(1)}px system-ui, sans-serif`;
+      ctx.font = `700 ${size.toFixed(1)}px Georgia, 'Times New Roman', serif`;
       ctx.lineWidth = Math.max(3, size * 0.22);
-      ctx.strokeStyle = rgba('#0b1120', 0.88 * alpha);
+      ctx.strokeStyle = rgba(PAPER, 0.92 * alpha);
       ctx.strokeText(String(p.damage), px, py);
-      ctx.fillStyle = rgba(ELEMENT_COLORS[p.element].color2, alpha);
+      ctx.fillStyle = rgba(ELEMENT_COLORS[p.element].color, alpha);
       ctx.fillText(String(p.damage), px, py);
     }
     ctx.restore();
@@ -717,7 +933,7 @@ export function drawArena(ctx, time = 0, opts = {}) {
   const t = num(time, 0);
   const quality = clamp(num(opts.quality, 1), 0.3, 1);
   const camX = clamp(num(opts.camX, 0), -1100, 1100);
-  const camY = clamp(num(opts.camY, -90), -1000, 800);
+  const camY = clamp(num(opts.camY, -90), -1900, 800);
   const light = opts.light || dominantArenaLight(opts.fighters);
   const P = ARENA_VISUAL.parallax;
   // Décalage d'une couche : la caméra bouge, le fond suit en retard.
@@ -725,134 +941,155 @@ export function drawArena(ctx, time = 0, opts = {}) {
   const layer = (f) => [-camX * f, -(camY + 90) * f * 0.55];
   ctx.save();
 
-  // Fond : dégradé nuit profonde, halo central froid.
-  const bg = ctx.createLinearGradient(0, -850, 0, 750);
-  bg.addColorStop(0, '#060a17');
-  bg.addColorStop(0.42, '#0a1122');
-  bg.addColorStop(0.72, '#0c0e1d');
-  bg.addColorStop(1, '#04050c');
-  ctx.fillStyle = bg;
-  // Fond étendu pour couvrir les limites vague 1 (±1180/-960/780).
-  ctx.fillRect(-1500, -1150, 3000, 2100);
+  // Papier crème plein cadre (couvre les limites ±1180/-1850/780).
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(-1500, -2100, 3000, 3050);
 
-  const halo = ctx.createRadialGradient(0, -190, 40, 0, -190, 760);
-  halo.addColorStop(0, 'rgba(64,110,190,0.20)');
-  halo.addColorStop(0.55, 'rgba(52,64,140,0.08)');
-  halo.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = halo;
-  ctx.fillRect(-1500, -1150, 3000, 2100);
-
-  // Lumière d'ambiance de l'élément dominant : halo large et bas, alpha
-  // plafonné (lisibilité des combattants prioritaire).
-  const dom = ctx.createRadialGradient(0, -60, 60, 0, -60, 820);
-  dom.addColorStop(0, rgba(light.color, light.intensity));
-  dom.addColorStop(0.6, rgba(light.color, light.intensity * 0.38));
-  dom.addColorStop(1, rgba(light.color, 0));
-  ctx.fillStyle = dom;
-  ctx.fillRect(-1500, -1150, 3000, 2100);
-
-  // Faisceau de lumière central, très sobre, respiration lente.
-  const beamA = 0.028 + 0.012 * (0.5 + 0.5 * Math.sin(t * 0.5));
-  const beam = ctx.createLinearGradient(0, -900, 0, 60);
-  beam.addColorStop(0, `rgba(190,220,255,${beamA})`);
-  beam.addColorStop(1, 'rgba(190,220,255,0)');
-  ctx.fillStyle = beam;
-  ctx.beginPath();
-  ctx.moveTo(-150, -900); ctx.lineTo(150, -900);
-  ctx.lineTo(470, 40); ctx.lineTo(-470, 40);
-  ctx.closePath(); ctx.fill();
-
-  // Étoiles / éclats lointains, déterministes, scintillement lent.
+  // Grain du papier : texture d'encre en multiply très diluée quand
+  // chargée, sinon points + fibres déterministes (budget d'ops borné,
+  // échelle qualité). Le grain ne bouge pas avec la caméra : c'est la
+  // feuille, pas le décor.
+  const texImg = da1Image(DA1_TEXTURE_DATA);
+  if (texImg) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.05;
+    ctx.drawImage(texImg, 0, texImg.height * 0.42, texImg.width, texImg.height * 0.2,
+      -1300, -1000, 2600, 1750);
+    ctx.restore();
+  }
   {
-    const [ox, oy] = layer(P.stars);
-    const n = Math.round(ARENA_VISUAL.starsMax * quality);
-    for (let i = 0; i < n; i++) {
-      const sx = -1300 + hash(i * 3 + 1) * 2600 + ox;
-      const sy = -900 + hash(i * 3 + 2) * 1350 + oy;
-      const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * (0.6 + hash(i) * 1.4) + i * 1.7));
-      ctx.fillStyle = `rgba(190,215,255,${0.08 + 0.28 * tw * hash(i * 7)})`;
-      const sz = 0.8 + hash(i * 11) * 1.8;
-      ctx.fillRect(sx, sy, sz, sz);
+    const nDots = Math.round((texImg ? 50 : 100) * quality);
+    ctx.fillStyle = 'rgba(90,76,54,0.16)';
+    for (let i = 0; i < nDots; i++) {
+      ctx.fillRect(-1250 + hash(i * 3 + 1) * 2500, -950 + hash(i * 3 + 2) * 1700, 1.5, 1.5);
     }
+    const nFib = Math.round(34 * quality);
+    ctx.strokeStyle = 'rgba(138,127,106,0.15)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < nFib; i++) {
+      const fx = -1250 + hash(i * 7 + 3) * 2500;
+      const fy = -950 + hash(i * 7 + 4) * 1700;
+      const a = hash(i * 7 + 5) * Math.PI;
+      const l = 6 + hash(i * 7 + 6) * 20;
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + Math.cos(a) * l, fy + Math.sin(a) * l);
+    }
+    ctx.stroke();
   }
 
-  // Piliers très lointains (couche far), puis silhouettes médianes plus
-  // sombres et plus grandes : deux plans de profondeur.
+  // Soleil vermillon (couche far), croissant de réserve papier, halo
+  // teinté par l'élément dominant (alpha plafonné, lisibilité d'abord).
   {
     const [ox, oy] = layer(P.far);
-    ctx.fillStyle = 'rgba(13,18,36,0.75)';
-    for (let i = 0; i < 11; i++) {
-      const px = -1250 + i * 250 + hash(i * 13) * 70 + ox;
-      const pw = 46 + hash(i * 17) * 70;
-      const ph = 220 + hash(i * 19) * 380;
-      ctx.fillRect(px, 300 - ph + oy, pw, ph + 460);
+    const sx = 322 + ox, sy = -338 + oy;
+    if (light.element) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = rgba(light.color, light.intensity * 0.8);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 140, 0, TAU);
+      ctx.fill();
+      ctx.restore();
     }
-  }
-  {
-    const [ox, oy] = layer(P.mid);
-    for (let i = 0; i < 8; i++) {
-      const px = -1180 + i * 335 + hash(i * 71) * 90 + ox;
-      const pw = 74 + hash(i * 73) * 96;
-      const ph = 300 + hash(i * 79) * 470;
-      const top = 360 - ph + oy;
-      ctx.fillStyle = 'rgba(8,11,24,0.88)';
-      ctx.fillRect(px, top, pw, ph + 430);
-      // Arête supérieure à peine éclairée, teintée par la lumière dominante.
-      ctx.fillStyle = rgba(light.color2, 0.05 + light.intensity * 0.35);
-      ctx.fillRect(px, top, pw, 2);
-      // Fenêtres / runes éteintes, quelques-unes allumées lentement.
-      for (let wnd = 0; wnd < 3; wnd++) {
-        const lit = 0.5 + 0.5 * Math.sin(t * 0.4 + i * 2.7 + wnd * 1.9);
-        if (lit < 0.72) continue;
-        ctx.fillStyle = rgba(light.color2, 0.10 * lit);
-        ctx.fillRect(px + 10 + hash(i * 83 + wnd) * Math.max(8, pw - 24),
-          top + 34 + wnd * 74 + hash(i * 89 + wnd) * 30, 5, 8);
-      }
-    }
+    inkDisc(ctx, sx, sy, 88, VERM, 7, 0.16);
+    ctx.fillStyle = 'rgba(242,232,213,0.13)';
+    ctx.beginPath();
+    ctx.arc(sx - 19, sy - 21, 88, 0, TAU);
+    ctx.fill();
   }
 
-  // Grand anneau rituel derrière l'arène, rotation lente, parallaxe faible.
+  // Enso : grand cercle d'encre diluée derrière l'arène, ouvert en bas
+  // à droite, rotation quasi imperceptible. Six marques élémentaires.
   {
     const [ox, oy] = layer(P.ring);
     ctx.save();
     ctx.translate(ox, -165 + oy);
-    ctx.strokeStyle = rgba(light.color, 0.05 + light.intensity * 0.45);
-    ctx.lineWidth = 26;
+    ctx.strokeStyle = rgba(INK, 0.10 + light.intensity * 0.35);
+    ctx.lineWidth = 17;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, 0, 345, 0, TAU);
+    ctx.arc(0, 0, 348, -0.4 + t * 0.008, TAU - 1.15 + t * 0.008);
     ctx.stroke();
-    ctx.strokeStyle = rgba(light.color2, 0.10 + light.intensity * 0.5);
+    ctx.strokeStyle = rgba(INK, 0.16);
     ctx.lineWidth = 2;
-    ctx.setLineDash([46, 30]);
-    ctx.lineDashOffset = -t * 9;
     ctx.beginPath();
-    ctx.arc(0, 0, 372, 0, TAU);
+    ctx.arc(0, 0, 378, 0.3, TAU - 0.5);
     ctx.stroke();
-    ctx.setLineDash([8, 22]);
-    ctx.lineDashOffset = t * 6;
-    ctx.beginPath();
-    ctx.arc(0, 0, 316, 0, TAU);
-    ctx.stroke();
-    // Six gemmes élémentaires sur l'anneau, une par élément, rotation lente.
     const gems = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
-    ctx.setLineDash([]);
     for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * TAU + t * 0.045;
-      const gx = Math.cos(a) * 345, gy = Math.sin(a) * 345;
+      const a = (i / 6) * TAU + t * 0.02;
+      const gx = Math.cos(a) * 348, gy = Math.sin(a) * 348;
       const on = gems[i] === light.element;
-      ctx.fillStyle = rgba(ELEMENT_COLORS[gems[i]].color, on ? 0.85 : 0.30);
+      ctx.fillStyle = rgba(ELEMENT_COLORS[gems[i]].color, on ? 0.95 : 0.38);
       ctx.beginPath();
-      ctx.moveTo(gx, gy - (on ? 9 : 6));
-      ctx.lineTo(gx + (on ? 6 : 4), gy);
-      ctx.lineTo(gx, gy + (on ? 9 : 6));
-      ctx.lineTo(gx - (on ? 6 : 4), gy);
-      ctx.closePath(); ctx.fill();
+      ctx.arc(gx, gy, on ? 8 : 5, 0, TAU);
+      ctx.fill();
     }
     ctx.restore();
-    ctx.setLineDash([]);
   }
 
-  // Éclats flottants médians : petits losanges qui dérivent et tournent.
+  // Collines encre indigo diluée, deux plans (far puis mid).
+  {
+    const [ox, oy] = layer(P.far);
+    ctx.fillStyle = 'rgba(39,65,86,0.07)';
+    ctx.beginPath();
+    ctx.moveTo(-1400 + ox, 240 + oy);
+    ctx.bezierCurveTo(-700 + ox, 40 + oy, -250 + ox, 150 + oy, 180 + ox, 90 + oy);
+    ctx.bezierCurveTo(620 + ox, 25 + oy, 950 + ox, 145 + oy, 1400 + ox, 70 + oy);
+    ctx.lineTo(1400 + ox, 950 + oy);
+    ctx.lineTo(-1400 + ox, 950 + oy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  {
+    const [ox, oy] = layer(P.mid);
+    ctx.fillStyle = 'rgba(39,65,86,0.12)';
+    ctx.beginPath();
+    ctx.moveTo(-1400 + ox, 360 + oy);
+    ctx.bezierCurveTo(-650 + ox, 195 + oy, -150 + ox, 290 + oy, 320 + ox, 235 + oy);
+    ctx.bezierCurveTo(760 + ox, 185 + oy, 1050 + ox, 285 + oy, 1400 + ox, 225 + oy);
+    ctx.lineTo(1400 + ox, 950 + oy);
+    ctx.lineTo(-1400 + ox, 950 + oy);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Crêtes de collines en trait d'encre diluée : le tiers inférieur
+  // se lit en plans dessinés, pas en aplat gris vide.
+  {
+    const [ox, oy] = layer(P.mid);
+    ctx.strokeStyle = 'rgba(39,65,86,0.50)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-1400 + ox, 360 + oy);
+    ctx.bezierCurveTo(-650 + ox, 195 + oy, -150 + ox, 290 + oy, 320 + ox, 235 + oy);
+    ctx.bezierCurveTo(760 + ox, 185 + oy, 1050 + ox, 285 + oy, 1400 + ox, 225 + oy);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(39,65,86,0.34)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-1400 + ox, 470 + oy);
+    ctx.bezierCurveTo(-600 + ox, 330 + oy, 60 + ox, 430 + oy, 560 + ox, 365 + oy);
+    ctx.bezierCurveTo(950 + ox, 320 + oy, 1180 + ox, 405 + oy, 1400 + ox, 355 + oy);
+    ctx.stroke();
+    // Roseaux d'encre épars sur le plan bas, hors zone de combat.
+    ctx.strokeStyle = 'rgba(29,26,22,0.42)';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    for (let i = 0; i < 13; i++) {
+      const rx = -1150 + hash(i * 211) * 2300 + ox;
+      const ry = 430 + hash(i * 223) * 190 + oy;
+      const rh = 16 + hash(i * 227) * 26;
+      ctx.moveTo(rx, ry);
+      ctx.quadraticCurveTo(rx + 3, ry - rh * 0.6, rx + (hash(i * 229) - 0.5) * 14, ry - rh);
+    }
+    ctx.stroke();
+  }
+
+  // Éclats d'encre flottants (couche shards) : petites gouttes sèches
+  // qui dérivent, teintées par la lumière dominante.
   {
     const [ox, oy] = layer(P.shards);
     const n = Math.round(ARENA_VISUAL.shardsMax * quality);
@@ -860,49 +1097,44 @@ export function drawArena(ctx, time = 0, opts = {}) {
       const bx = -980 + hash(i * 97) * 1960 + ox;
       const by = -640 + hash(i * 101) * 900 + oy
         + Math.sin(t * (0.25 + hash(i * 103) * 0.3) + i * 2.1) * 14;
-      const sz = 4 + hash(i * 107) * 9;
-      const rot = t * (0.1 + hash(i * 109) * 0.22) * (i % 2 ? 1 : -1) + i;
-      const cs = Math.cos(rot), sn = Math.sin(rot);
-      ctx.fillStyle = 'rgba(16,22,42,0.85)';
-      ctx.strokeStyle = rgba(light.color2, 0.14 + light.intensity * 0.4);
-      ctx.lineWidth = 1;
+      const sz = 3 + hash(i * 107) * 7;
+      ctx.fillStyle = rgba(light.element ? light.color : INK, 0.20 + light.intensity);
       ctx.beginPath();
-      ctx.moveTo(bx + sz * sn, by - sz * cs);
-      ctx.lineTo(bx + sz * 0.55 * cs, by + sz * 0.55 * sn);
-      ctx.lineTo(bx - sz * sn, by + sz * cs);
-      ctx.lineTo(bx - sz * 0.55 * cs, by - sz * 0.55 * sn);
-      ctx.closePath(); ctx.fill(); ctx.stroke();
-    }
-  }
-
-  // Brume basse en bandes elliptiques, devant les piliers, derrière les
-  // plateformes : profondeur sans masquer le combat (alpha <= 0,07).
-  {
-    const [ox, oy] = layer(P.mist);
-    for (let i = 0; i < 5; i++) {
-      const mx = -900 + i * 450 + Math.sin(t * 0.07 + i * 1.8) * 60 + ox;
-      const my = 210 + (i % 3) * 95 + oy;
-      ctx.fillStyle = `rgba(120,160,225,${0.035 + 0.02 * hash(i * 113)})`;
-      ctx.beginPath();
-      ctx.ellipse(mx, my, 340 + hash(i * 127) * 180, 34 + hash(i * 131) * 22, 0, 0, TAU);
+      ctx.ellipse(bx, by, sz, sz * 0.55, hash(i * 109) * TAU, 0, TAU);
       ctx.fill();
     }
   }
 
-  // Limites d'éjection : cadre pointillé très discret (jamais décalé).
-  ctx.strokeStyle = 'rgba(255,90,90,0.055)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([14, 18]);
-  ctx.strokeRect(BLAST.left, BLAST.top, BLAST.right - BLAST.left, BLAST.bottom - BLAST.top);
-  ctx.setLineDash([]);
+  // Vagues seigaiha en bas de feuille (couche mist) : arcs indigo
+  // réguliers, jamais sous les plateformes de combat.
+  {
+    const [ox, oy] = layer(P.mist);
+    ctx.strokeStyle = 'rgba(39,65,86,0.36)';
+    ctx.lineWidth = 2;
+    for (let row = 0; row < 3; row++) {
+      ctx.beginPath();
+      for (let i = -7; i < 8; i++) {
+        const cx = i * 150 + (row % 2) * 75 + ox;
+        const cy = 425 - row * 58 + oy;
+        ctx.moveTo(cx - 78, cy);
+        ctx.arc(cx, cy, 78, Math.PI, 0);
+      }
+      ctx.stroke();
+    }
+  }
 
-  // Plateformes fines, puis île principale : géométrie inchangée,
-  // arêtes à peine teintées par la lumière dominante.
+  // Limites d'éjection : cadre pointillé vermillon très discret.
+  // Pointillé = futur : franchir ce cadre, c'est le KO à venir.
+  telegraph(ctx, () => {
+    ctx.strokeRect(BLAST.left, BLAST.top, BLAST.right - BLAST.left, BLAST.bottom - BLAST.top);
+  }, VERM, 0.16, 2);
+
+  // Plateformes encre fines, dessus doré plat lisible (géométrie inchangée).
   for (const p of THIN_PLATFORMS) drawThinPlatform(ctx, p, t, light);
   drawMainPlatform(ctx, t, light);
 
-  // Particules d'ambiance : motes déterministes qui montent lentement et
-  // bouclent, nombre adaptatif selon la qualité (perf.particleScale).
+  // Poussière d'encre ambiante : specks qui montent lentement et bouclent,
+  // nombre adaptatif selon la qualité (perf.particleScale).
   {
     const n = ambientCountForQuality(quality);
     const spanY = 1050;
@@ -912,176 +1144,109 @@ export function drawArena(ctx, time = 0, opts = {}) {
       const mx = -860 + hash(i * 23) * 1720 + Math.sin(t * 0.3 + i * 2.3) * 22;
       const my = 330 - rise;
       const fade = Math.sin((rise / spanY) * Math.PI);
-      const a = (0.04 + 0.10 * hash(i * 31)) * fade;
-      ctx.fillStyle = i % 3 === 0
-        ? rgba(light.color2, a + light.intensity * 0.25 * fade)
-        : `rgba(170,205,255,${a})`;
+      const a = (0.10 + 0.20 * hash(i * 31)) * fade;
+      ctx.fillStyle = i % 3 === 0 && light.element
+        ? rgba(light.color, a + light.intensity * 0.4 * fade)
+        : `rgba(29,26,22,${a})`;
       ctx.beginPath();
       ctx.arc(mx, my, 1 + hash(i * 37) * 1.7, 0, TAU);
       ctx.fill();
     }
   }
 
-  // Vignette de profondeur : bords assombris, centre intact. Dessinée
-  // sous les combattants (drawArena précède drawStickman).
-  const vig = ctx.createRadialGradient(0, -140, 420, 0, -140, 1250);
-  vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(2,3,8,0.42)');
+  // Vignette papier : bords légèrement assombris, centre intact.
+  const vig = ctx.createRadialGradient(0, -140, 460, 0, -140, 1300);
+  vig.addColorStop(0, 'rgba(90,76,54,0)');
+  vig.addColorStop(1, 'rgba(90,76,54,0.20)');
   ctx.fillStyle = vig;
-  ctx.fillRect(-1500, -1150, 3000, 2100);
+  ctx.fillRect(-1500, -2100, 3000, 3050);
 
   ctx.restore();
 }
 
+// Plateforme fine DA1 : lame d'encre effilée, dessus doré plat = surface
+// solide lisible, éclaboussures sèches sous la lame.
 function drawThinPlatform(ctx, p, t, light) {
   const { x, y, w } = p;
   ctx.save();
-  // Halo sous la plateforme.
-  const glow = ctx.createRadialGradient(x + w / 2, y + 16, 6, x + w / 2, y + 16, w * 0.62);
-  glow.addColorStop(0, 'rgba(90,160,255,0.14)');
-  glow.addColorStop(1, 'rgba(90,160,255,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(x - w * 0.2, y - 8, w * 1.4, 64);
-
-  // Corps translucide biseauté.
-  const body = ctx.createLinearGradient(0, y, 0, y + 16);
-  body.addColorStop(0, 'rgba(46,58,86,0.96)');
-  body.addColorStop(1, 'rgba(18,24,42,0.96)');
-  ctx.fillStyle = body;
+  ctx.fillStyle = INK;
   ctx.beginPath();
   ctx.moveTo(x, y);
   ctx.lineTo(x + w, y);
-  ctx.lineTo(x + w - 14, y + 15);
-  ctx.lineTo(x + 14, y + 15);
+  ctx.lineTo(x + w - 26, y + 17);
+  ctx.lineTo(x + 26, y + 17);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(130,175,240,0.28)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  // Arête supérieure lumineuse, respiration lente.
-  const pulse = 0.72 + 0.28 * Math.sin(t * 1.6 + x * 0.01);
-  ctx.strokeStyle = `rgba(165,220,255,${0.85 * pulse})`;
-  ctx.lineWidth = 3;
-  ctx.shadowColor = 'rgba(110,190,255,0.9)';
-  ctx.shadowBlur = 9;
-  line(ctx, x + 2, y, x + w - 2, y);
-  ctx.shadowBlur = 0;
+  ctx.save();
+  ctx.clip();
+  inkTexture(ctx, x + w / 2, y + 8, 0, w, 9, x * 0.01, 0.8);
+  ctx.restore();
+  // Dessus doré, respiration à peine visible.
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(x, y - 3, w, 4);
   if (light && light.element) {
-    ctx.strokeStyle = rgba(light.color, light.intensity * 1.6);
-    ctx.lineWidth = 1.4;
-    line(ctx, x + 2, y + 2.5, x + w - 2, y + 2.5);
+    ctx.fillStyle = rgba(light.color, light.intensity * 1.4);
+    ctx.fillRect(x, y + 1, w, 2);
   }
-
-  // Marques gravées.
-  ctx.strokeStyle = 'rgba(150,195,250,0.20)';
-  ctx.lineWidth = 1.5;
-  for (let i = 1; i < 5; i++) {
-    const mx = x + (w / 5) * i;
-    line(ctx, mx, y + 4, mx, y + 11);
+  // Gouttes d'encre sèches sous la lame.
+  ctx.fillStyle = 'rgba(29,26,22,0.5)';
+  for (let i = 0; i < 4; i++) {
+    const dx = x + 24 + hash(x + i * 31) * (w - 48);
+    ctx.beginPath();
+    ctx.arc(dx, y + 21 + hash(x + i * 37) * 7, 1.1 + hash(x + i * 41) * 1.6, 0, TAU);
+    ctx.fill();
   }
   ctx.restore();
 }
 
+// Île principale DA1 : masse d'encre effilée en pointe, dessus doré plat
+// sur toute la largeur moteur, strates sèches clippées dans la masse.
 function drawMainPlatform(ctx, t, light) {
   ctx.save();
   const { left, right, top } = MAIN;
-
-  // Halo sous l'île.
-  const glow = ctx.createRadialGradient(0, 120, 30, 0, 120, 560);
-  glow.addColorStop(0, 'rgba(70,130,230,0.16)');
-  glow.addColorStop(1, 'rgba(70,130,230,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(-620, -40, 1240, 420);
-
-  // Masse rocheuse : trapèze qui s'effile en pointe.
-  const rock = ctx.createLinearGradient(0, top, 0, 175);
-  rock.addColorStop(0, '#2a3350');
-  rock.addColorStop(0.25, '#1b233c');
-  rock.addColorStop(0.7, '#111830');
-  rock.addColorStop(1, '#0a0f22');
-  ctx.fillStyle = rock;
-  ctx.beginPath();
-  ctx.moveTo(left, top);
-  ctx.lineTo(right, top);
-  ctx.lineTo(right - 78, top + 68);
-  ctx.lineTo(150, top + 126);
-  ctx.lineTo(0, top + 168);
-  ctx.lineTo(-160, top + 122);
-  ctx.lineTo(left + 78, top + 68);
-  ctx.closePath();
+  const path = () => {
+    ctx.beginPath();
+    ctx.moveTo(left, top);
+    ctx.lineTo(right, top);
+    ctx.lineTo(right - 130, top + 20);
+    ctx.lineTo(170, top + 34);
+    ctx.lineTo(0, top + 42);
+    ctx.lineTo(-180, top + 33);
+    ctx.lineTo(left + 130, top + 20);
+    ctx.closePath();
+  };
+  ctx.fillStyle = INK;
+  path();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(120,165,235,0.22)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Strates et fissures, découpées dans la masse.
   ctx.save();
+  path();
   ctx.clip();
-  ctx.strokeStyle = 'rgba(140,180,240,0.10)';
+  inkTexture(ctx, 0, top + 18, 0.04, right - left, 20, 3.7, 0.85);
+  // Strates de pinceau sec, réserves de papier.
+  ctx.strokeStyle = 'rgba(242,232,213,0.16)';
   ctx.lineWidth = 2;
-  for (let i = 0; i < 5; i++) {
-    const sy = top + 26 + i * 26;
+  for (let i = 0; i < 3; i++) {
+    const sy = top + 11 + i * 9;
     ctx.beginPath();
-    ctx.moveTo(left + 20 + i * 34, sy);
-    ctx.lineTo(-90, sy + 12 + hash(i * 41) * 8);
-    ctx.lineTo(120, sy + 4);
-    ctx.lineTo(right - 20 - i * 34, sy + 10);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = 'rgba(90,200,255,0.16)';
-  ctx.lineWidth = 1.4;
-  for (let i = 0; i < 7; i++) {
-    let cx = -340 + hash(i * 43) * 680;
-    let cy = top + 14 + hash(i * 47) * 30;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    for (let s = 0; s < 4; s++) {
-      cx += (hash(i * 53 + s) - 0.5) * 46;
-      cy += 16 + hash(i * 59 + s) * 20;
-      ctx.lineTo(cx, cy);
-    }
+    ctx.moveTo(left + 30 + i * 46, sy);
+    ctx.quadraticCurveTo(0, sy + 7, right - 30 - i * 46, sy + 3);
     ctx.stroke();
   }
   ctx.restore();
-
-  // Surface de combat : bande claire + arête lumineuse.
-  const surf = ctx.createLinearGradient(0, top - 6, 0, top + 14);
-  surf.addColorStop(0, '#46557c');
-  surf.addColorStop(1, '#232e4e');
-  ctx.fillStyle = surf;
-  ctx.fillRect(left, top - 5, right - left, 13);
-
-  const pulse = 0.8 + 0.2 * Math.sin(t * 1.6);
-  ctx.strokeStyle = `rgba(190,230,255,${0.95 * pulse})`;
-  ctx.lineWidth = 3.5;
-  ctx.shadowColor = 'rgba(120,200,255,0.95)';
-  ctx.shadowBlur = 12;
-  line(ctx, left, top - 5, right, top - 5);
-  ctx.shadowBlur = 0;
+  // Dessus doré plat, exactement la surface moteur.
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(left, top - 3, right - left, 4.5);
   if (light && light.element) {
-    ctx.strokeStyle = rgba(light.color, light.intensity * 1.5);
-    ctx.lineWidth = 1.6;
-    line(ctx, left, top - 1.5, right, top - 1.5);
+    ctx.fillStyle = rgba(light.color, light.intensity * 1.3);
+    ctx.fillRect(left, top + 1.5, right - left, 2.2);
   }
-
-  // Emblème central gravé dans la surface.
-  ctx.strokeStyle = 'rgba(170,215,255,0.20)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(0, top + 2, 92, 7, 0, 0, TAU);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.ellipse(0, top + 2, 46, 4, 0, 0, TAU);
-  ctx.stroke();
-
-  // Coins renforcés.
-  ctx.fillStyle = 'rgba(150,200,255,0.5)';
-  for (const cx of [left + 4, right - 4]) {
+  // Marques d'encre aux extrémités : le bord se lit sans halo.
+  ctx.fillStyle = INK;
+  for (const cx of [left + 3, right - 3]) {
     ctx.beginPath();
-    ctx.moveTo(cx, top - 12);
-    ctx.lineTo(cx + (cx < 0 ? 12 : -12), top - 5);
-    ctx.lineTo(cx, top + 2);
+    ctx.moveTo(cx, top - 10);
+    ctx.lineTo(cx + (cx < 0 ? 11 : -11), top - 3);
+    ctx.lineTo(cx, top + 3);
     ctx.closePath();
     ctx.fill();
   }
@@ -3819,44 +3984,44 @@ function computePose(f, time) {
   return pose;
 }
 
+function drawGhostLimb(ctx, pts, color, width) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width * 1.15;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.stroke();
+}
 function drawLimb(ctx, pts, coreColor, width, opts = {}) {
-  // Membre effilé (vague 3) : épaisseur variable par segment (proximal
-  // épais, distal fin), amincissement avec la vitesse du membre (stretch
-  // visuel), articulation marquée (coude/genou), contour sombre puis cœur
-  // coloré : lisible sur fond sombre et en noir et blanc.
-  const taper = opts.taper ?? 0.68;
-  const speedThin = clamp(1 - (opts.speed || 0) * 0.005, 0.76, 1);
+  // Membre DA1 variante 1 affinée : traits de pinceau effilés fins
+  // (proximal plus épais, distal pointu), texture d'encre générée
+  // clippée et orientée par segment en multiply, poing rond à
+  // l'extrémité des bras. opts : taper, speed (amincissement en
+  // frappe), joint, fist, tex (0..1), seed (stable par membre).
+  const taper = opts.taper ?? 0.8;
+  const speedThin = clamp(1 - (opts.speed || 0) * 0.006, 0.72, 1);
+  const seed = opts.seed ?? 1;
+  const tex = opts.tex ?? 0.9;
   const segW = (i) => {
     const k = pts.length > 2 ? i / (pts.length - 2) : 0;
-    return width * lerp(1.12, taper, k) * (i > 0 ? speedThin : 1);
+    return width * lerp(1, taper, k) * (i > 0 ? speedThin : 1); // trait organique uniforme, pas de masse proximale
   };
-  for (const pass of [0, 1]) {
-    for (let i = 0; i < pts.length - 1; i++) {
-      ctx.strokeStyle = pass === 0 ? 'rgba(6,8,14,0.92)' : coreColor;
-      ctx.lineWidth = segW(i) + (pass === 0 ? 4.2 : 0);
-      ctx.beginPath();
-      ctx.moveTo(pts[i][0], pts[i][1]);
-      ctx.lineTo(pts[i + 1][0], pts[i + 1][1]);
-      ctx.stroke();
-    }
+  for (let i = 0; i < pts.length - 1; i++) {
+    inkSegment(ctx, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1],
+      segW(i), segW(i + 1) * 0.92, coreColor, seed + i * 3.1, tex);
   }
-  // Articulation marquée : disque sombre cerclé de la couleur du membre.
-  if (opts.joint !== false && pts.length === 3) {
-    const j = pts[1];
-    ctx.fillStyle = '#0d1119';
-    ctx.strokeStyle = coreColor;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(j[0], j[1], width * 0.46, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
+  // Articulation : petit disque d'encre, pas d'anneau néon.
+  // Lite aperçu : les traits se recouvrent à l'articulation, disque omis.
+  if (!DA1_LITE && opts.joint !== false && pts.length === 3) {
+    inkDisc(ctx, pts[1][0], pts[1][1], width * 0.86, coreColor, seed + 9, tex * 0.8);
   }
-  // Main / pied (dernier point de la chaîne).
+  // Extrémité : poing rond (bras) ou pointe de pied effilée (jambes).
   const end = pts[pts.length - 1];
-  ctx.fillStyle = coreColor;
-  ctx.beginPath();
-  ctx.arc(end[0], end[1], width * taper * 0.72, 0, TAU);
-  ctx.fill();
+  if (opts.fist) {
+    inkDisc(ctx, end[0], end[1], width * 1.18, coreColor, seed + 17, tex); // terminaison, pas une boule
+  } else if (!DA1_LITE) {
+    inkDisc(ctx, end[0], end[1], width * taper * 0.66, coreColor, seed + 17, tex * 0.8);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -4784,7 +4949,7 @@ function drawElementBack(ctx, element, chest, facing, cols, t) {
     ctx.quadraticCurveTo(bx - facing * 16, by, bx - facing * 13, by + 12);
     ctx.stroke();
   } else if (element === 'terre') {
-    ctx.fillStyle = mix(cols.color, '#241a10', 0.3);
+    ctx.fillStyle = mix(cols.color, INK, 0.35);
     ctx.strokeStyle = rgba(cols.color2, 0.8);
     ctx.lineWidth = 1.8;
     ctx.beginPath();
@@ -4803,13 +4968,14 @@ function drawElementBack(ctx, element, chest, facing, cols, t) {
 // Crête de tête par élément (devant le disque de tête, sous le bandeau).
 function drawElementCrest(ctx, element, head, facing, cols, t) {
   ctx.save();
+  ctx.translate(head[0], head[1]); ctx.scale(0.72, 0.72); ctx.translate(-head[0], -head[1]);
   ctx.lineJoin = 'round';
   const hx = head[0];
-  const hy = head[1] - 9;
+  const hy = head[1] - 11;
   if (element === 'feu') {
     for (let i = -1; i <= 1; i++) {
       const sway = Math.sin(t * 11 + i * 2.1) * 2.4;
-      const h = 17 - Math.abs(i) * 4.5;
+      const h = 13 - Math.abs(i) * 3.5;
       ctx.fillStyle = rgba(i === 0 ? cols.color2 : cols.color, 0.92);
       ctx.beginPath();
       ctx.moveTo(hx + i * 6 - 4.4, hy + 2);
@@ -4867,12 +5033,12 @@ function drawElementCrest(ctx, element, head, facing, cols, t) {
     ctx.quadraticCurveTo(hx - 4.4, hy + 3.4 + bobY, hx - 5.4, hy - 2 + bobY);
     ctx.quadraticCurveTo(hx - 6.4, hy - 7 + bobY, hx, hy - 17 + bobY);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillStyle = 'rgba(242,232,213,0.9)';
     ctx.beginPath();
     ctx.arc(hx - 1.8, hy - 4 + bobY, 1.7, 0, TAU);
     ctx.fill();
   } else if (element === 'terre') {
-    ctx.fillStyle = mix(cols.color, '#241a10', 0.22);
+    ctx.fillStyle = mix(cols.color, INK, 0.3);
     ctx.strokeStyle = rgba(cols.color2, 0.85);
     ctx.lineWidth = 1.8;
     ctx.beginPath();
@@ -4892,11 +5058,11 @@ function drawElementCrest(ctx, element, head, facing, cols, t) {
 function drawElementShoulders(ctx, element, chest, facing, cols) {
   if (element !== 'terre') return;
   ctx.save();
-  ctx.fillStyle = mix(cols.color, '#241a10', 0.25);
+  ctx.fillStyle = mix(cols.color, INK, 0.3);
   ctx.strokeStyle = rgba(cols.color2, 0.9);
   ctx.lineWidth = 1.8;
   for (const s of [1, -1]) {
-    const cx = chest[0] + facing * s * 8;
+    const cx = chest[0] + facing * s * 5;
     const cy = chest[1] - 2;
     ctx.beginPath();
     ctx.moveTo(cx - 8, cy + 5);
@@ -4982,14 +5148,14 @@ function drawSlowTrail(ctx, f, hip, head, facing, t) {
   ctx.save();
   for (let i = 3; i >= 1; i--) {
     const off = -dir * i * 13;
-    ctx.strokeStyle = `rgba(110,190,255,${0.30 - i * 0.07})`;
+    ctx.strokeStyle = `rgba(39,65,86,${0.34 - i * 0.07})`;
     ctx.lineWidth = 6.5 - i * 1.1;
     line(ctx, hip[0] + off, hip[1], head[0] + off, head[1]);
     ctx.beginPath();
     ctx.arc(head[0] + off, head[1], 11 - i * 1.4, 0, TAU);
     ctx.stroke();
   }
-  ctx.fillStyle = 'rgba(160,220,255,0.85)';
+  ctx.fillStyle = 'rgba(39,65,86,0.85)';
   for (let i = 0; i < 7; i++) {
     const phase = (t * 0.9 + hash(i * 211)) % 1;
     const dx = hip[0] + (hash(i * 223) - 0.5) * 46 - dir * phase * 16;
@@ -5008,12 +5174,12 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
   if (burn > 0) {
     const k = clamp(burn / 1.6, 0.35, 1);
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     for (let i = 0; i < 8; i++) {
       const fx = x + Math.sin(t * 13 + i * 2.4) * 16;
       const fy = y - 6 - hash(i * 79) * 66;
       const fh = (13 + 9 * Math.sin(t * 19 + i * 3.1)) * k;
-      ctx.fillStyle = rgba(i % 2 ? '#ffb347' : '#ff5a26', 0.78 * k);
+      ctx.fillStyle = rgba(i % 2 ? '#e07840' : '#c73e1d', 0.85 * k);
       ctx.beginPath();
       ctx.moveTo(fx - 5.5, fy);
       ctx.quadraticCurveTo(fx + Math.sin(t * 15 + i) * 3, fy - fh, fx + 5.5, fy);
@@ -5021,7 +5187,7 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
       ctx.fill();
     }
     // Braises qui montent.
-    ctx.fillStyle = 'rgba(255,180,90,0.9)';
+    ctx.fillStyle = 'rgba(224,120,64,0.9)';
     for (let i = 0; i < 9; i++) {
       const phase = (t * (0.8 + hash(i * 227) * 0.7) + hash(i * 229)) % 1;
       const ex = x + (hash(i * 233) - 0.5) * 44 + Math.sin(t * 9 + i * 2.7) * 5;
@@ -5041,11 +5207,11 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
       [x + 10, y - 108], [x + 24, y - 84], [x + 29, y - 38], [x + 22, y + 2],
     ];
     const grad = ctx.createLinearGradient(x, y - 112, x, y);
-    grad.addColorStop(0, 'rgba(210,245,255,0.34)');
-    grad.addColorStop(0.6, 'rgba(140,220,255,0.20)');
-    grad.addColorStop(1, 'rgba(110,200,250,0.30)');
+    grad.addColorStop(0, 'rgba(156,200,222,0.38)');
+    grad.addColorStop(0.6, 'rgba(61,126,166,0.20)');
+    grad.addColorStop(1, 'rgba(61,126,166,0.32)');
     ctx.fillStyle = grad;
-    ctx.strokeStyle = 'rgba(215,248,255,0.9)';
+    ctx.strokeStyle = 'rgba(39,65,86,0.75)';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
@@ -5053,7 +5219,7 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
     ctx.fill();
     ctx.stroke();
     // Facettes + fissures qui s'étendent avec le temps.
-    ctx.strokeStyle = 'rgba(235,253,255,0.6)';
+    ctx.strokeStyle = 'rgba(242,232,213,0.65)';
     ctx.lineWidth = 1.4;
     line(ctx, x - 19, y - 92, x - 2, y - 52);
     line(ctx, x - 2, y - 52, x - 14, y - 16);
@@ -5061,12 +5227,12 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
     line(ctx, x + 4, y - 60, x + 17, y - 24);
     line(ctx, x - 2, y - 52, x + 4, y - 60);
     const crackK = clamp(1 - frozen / 1.2, 0.15, 1);
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.strokeStyle = 'rgba(29,26,22,0.6)';
     ctx.lineWidth = 1.6;
     line(ctx, x - 8, y - 100, x - 8 + 20 * crackK, y - 100 + 34 * crackK);
     line(ctx, x + 14, y - 78, x + 14 - 18 * crackK, y - 78 + 28 * crackK);
     // Éclats de givre au sommet.
-    ctx.fillStyle = 'rgba(220,248,255,0.9)';
+    ctx.fillStyle = 'rgba(156,200,222,0.95)';
     for (let i = 0; i < 5; i++) {
       const sx = x - 16 + i * 8;
       const sh = 7 + hash(i * 241) * 9;
@@ -5082,12 +5248,12 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
   if (num(f.wet, 0) > 0) {
     // Mouillé : gouttelettes bleues qui tombent du corps.
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     for (let i = 0; i < 9; i++) {
       const phase = (t * (0.9 + hash(i * 251) * 0.6) + hash(i * 257)) % 1;
       const dx = x + (hash(i * 263) - 0.5) * 40;
       const dy = y - 92 + phase * 92;
-      ctx.fillStyle = `rgba(125,211,252,${0.85 * (1 - phase)})`;
+      ctx.fillStyle = `rgba(39,65,86,${0.85 * (1 - phase)})`;
       ctx.beginPath();
       ctx.ellipse(dx, dy, 2.2, 3.6, 0, 0, TAU);
       ctx.fill();
@@ -5097,16 +5263,14 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
   if (num(f.marked, 0) > 0) {
     // Marqué : anneau électrique jaune + étincelles autour du torse.
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = 'rgba(250,204,21,0.9)';
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.strokeStyle = 'rgba(184,134,11,0.95)';
     ctx.lineWidth = 2.4;
-    ctx.setLineDash([10, 7]);
-    ctx.lineDashOffset = -t * 60;
     ctx.beginPath();
     ctx.ellipse(x, y - 52, 30, 44, 0, 0, TAU);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.strokeStyle = 'rgba(254,240,138,0.95)';
+    ctx.strokeStyle = 'rgba(184,134,11,0.95)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 4; i++) {
       const a = t * 3.2 + i * (TAU / 4);
@@ -5120,13 +5284,13 @@ function drawStatusOverlay(ctx, f, x, y, head, t, burn, frozen, stun) {
   if (stun > 0) {
     // Étoiles qui tournent autour de la tête.
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     for (let i = 0; i < 4; i++) {
       const a = t * 4.6 + (i / 4) * TAU;
       const sx = head[0] + Math.cos(a) * 21;
       const sy = head[1] - 13 + Math.sin(a) * 6.5;
       const s = 4.6 + Math.sin(t * 9 + i * 2.2) * 1.1;
-      ctx.fillStyle = 'rgba(255,236,160,0.95)';
+      ctx.fillStyle = 'rgba(201,151,0,0.95)';
       ctx.beginPath();
       ctx.moveTo(sx, sy - s);
       ctx.lineTo(sx + s * 0.3, sy - s * 0.3);
@@ -5166,7 +5330,7 @@ function drawDynamicShadow(ctx, x, y, alpha) {
   const sx = x + plat.height * 0.07; // lumière légèrement décalée
   ctx.save();
   for (const [scale, mul] of [[1.35, 0.45], [1, 0.75], [0.68, 1]]) {
-    ctx.fillStyle = `rgba(2,4,9,${a * mul})`;
+    ctx.fillStyle = `rgba(29,26,22,${a * mul})`;
     ctx.beginPath();
     ctx.ellipse(sx, plat.top + 6, rx * scale, rx * 0.24 * scale, 0, 0, TAU);
     ctx.fill();
@@ -5175,21 +5339,21 @@ function drawDynamicShadow(ctx, x, y, alpha) {
 }
 
 // Bandeau : deux pans simulés en verlet (gravité, vent relatif, inertie).
-const TAIL_SEG = 9.5;
+const TAIL_SEG = 5.6;
 function resetTails(cache, head, facing) {
-  cache.tails = [-7, -1.5].map((dy) => {
-    const ax = head[0] - facing * 9;
+  cache.tails = [-5.2, -2.2].map((dy) => {
+    const ax = head[0] - facing * 9.5;
     const ay = head[1] + dy;
-    return [0, 1, 2, 3].map((i) => ({
+    return [0, 1, 2, 3, 4].map((i) => ({
       x: ax - facing * i * TAIL_SEG * 0.92,
-      y: ay + i * 2.4,
+      y: ay + i * i * 1.7,
       px: ax - facing * i * TAIL_SEG * 0.92,
-      py: ay + i * 2.4,
+      py: ay + i * i * 1.7,
     }));
   });
 }
 function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
-  const anchors = [-7, -1.5].map((dy) => [head[0] - facing * 9, head[1] + dy]);
+  const anchors = [-5.2, -2.2].map((dy) => [head[0] - facing * 9.5, head[1] + dy]);
   if (!cache.tails) resetTails(cache, head, facing);
   const anchorDist = Math.hypot(cache.tails[0][0].x - anchors[0][0], cache.tails[0][0].y - anchors[0][1]);
   if (anchorDist > 150) resetTails(cache, head, facing); // téléportation / réapparition
@@ -5244,21 +5408,43 @@ function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
   cache.prevVx = vx;
   cache.prevVy = vy;
 
+  // Rubans fins effilés couleur élément (accent = couleur du bandeau),
+  // polygones pleins qui s'affinent vers la pointe, texture multiply.
   ctx.save();
-  ctx.strokeStyle = accent;
-  ctx.lineCap = 'round';
   cache.tails.forEach((tail, ti) => {
-    ctx.lineWidth = ti === 0 ? 3.8 : 3.1;
-    ctx.beginPath();
-    ctx.moveTo(tail[0].x, tail[0].y);
-    for (let i = 1; i < tail.length - 1; i++) {
-      const mx = (tail[i].x + tail[i + 1].x) / 2;
-      const my = (tail[i].y + tail[i + 1].y) / 2;
-      ctx.quadraticCurveTo(tail[i].x, tail[i].y, mx, my);
+    const w0 = ti === 0 ? 1.7 : 1.35;
+    const left = [], right = [];
+    for (let i = 0; i < tail.length; i++) {
+      const a = tail[Math.max(0, i - 1)], b = tail[Math.min(tail.length - 1, i + 1)];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const l = Math.hypot(dx, dy) || 1;
+      const w = w0 * (1 - (i / tail.length) * 0.78);
+      left.push([tail[i].x - (dy / l) * w, tail[i].y + (dx / l) * w]);
+      right.push([tail[i].x + (dy / l) * w, tail[i].y - (dx / l) * w]);
     }
-    const last = tail[tail.length - 1];
-    ctx.lineTo(last.x, last.y);
-    ctx.stroke();
+    // Lite aperçu : ruban échantillonné (1 point sur 2, extrémités
+    // gardées), physique verlet inchangée, aucune passe texture.
+    const idx = DA1_LITE
+      ? left.map((_, i) => i).filter((i) => i % 2 === 0 || i === left.length - 1)
+      : left.map((_, i) => i);
+    const path = () => {
+      ctx.beginPath();
+      idx.forEach((i, k) => (k === 0
+        ? ctx.moveTo(left[i][0], left[i][1]) : ctx.lineTo(left[i][0], left[i][1])));
+      for (let k = idx.length - 1; k >= 0; k--) ctx.lineTo(right[idx[k]][0], right[idx[k]][1]);
+      ctx.closePath();
+    };
+    path();
+    ctx.fillStyle = accent;
+    ctx.fill();
+    if (DA1_LITE) return;
+    ctx.save();
+    path();
+    ctx.clip();
+    const mid = tail[2];
+    inkTexture(ctx, mid.x, mid.y,
+      Math.atan2(tail[4].y - tail[0].y, tail[4].x - tail[0].x), 46, 4, ti * 5 + 2, 0.55);
+    ctx.restore();
   });
   ctx.restore();
 }
@@ -5268,10 +5454,12 @@ function drawKoFlash(ctx, center, stateTime, cols) {
   const p = clamp(stateTime / 0.55, 0, 1);
   if (p >= 1) return;
   ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
+  drawSprite(ctx, 'impact', da1Frame(p), center[0], center[1],
+    150 + p * 190, { alpha: 0.95 * (1 - p * 0.55) });
+  ctx.globalCompositeOperation = 'multiply';
   const flashA = (1 - p) * 0.85;
   const grad = ctx.createRadialGradient(center[0], center[1], 2, center[0], center[1], 46 + p * 130);
-  grad.addColorStop(0, `rgba(255,255,255,${flashA})`);
+  grad.addColorStop(0, `rgba(255,250,240,${flashA})`);
   grad.addColorStop(0.4, rgba(cols.color2, flashA * 0.7));
   grad.addColorStop(1, rgba(cols.color, 0));
   ctx.fillStyle = grad;
@@ -5286,7 +5474,7 @@ function drawKoFlash(ctx, center, stateTime, cols) {
     ctx.stroke();
   }
   // Éclats en croix.
-  ctx.strokeStyle = `rgba(255,255,255,${(1 - p) * 0.9})`;
+  ctx.strokeStyle = `rgba(29,26,22,${(1 - p) * 0.9})`;
   ctx.lineWidth = 3.2 * (1 - p) + 0.8;
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * TAU + 0.39;
@@ -5323,9 +5511,9 @@ function drawDiIndicator(ctx, f, center, cols, accent) {
   ctx.lineJoin = 'round';
   // Halo sombre puis cœur blanc : visible sur l'arène comme sur les effets.
   for (const [style, width] of [
-    ['rgba(3,6,12,0.88)', 9],
-    [rgba(cols.color2, 0.92), 5.4],
-    ['rgba(255,255,255,0.96)', 2.4],
+    ['rgba(242,232,213,0.92)', 9],
+    [rgba(cols.color, 0.95), 5.4],
+    ['rgba(29,26,22,0.96)', 2.4],
   ]) {
     ctx.strokeStyle = style;
     ctx.lineWidth = width;
@@ -5341,7 +5529,7 @@ function drawDiIndicator(ctx, f, center, cols, accent) {
   ctx.lineTo(bx + px * headHalf, by + py * headHalf);
   ctx.lineTo(bx - px * headHalf, by - py * headHalf);
   ctx.closePath();
-  ctx.fillStyle = 'rgba(255,255,255,0.96)';
+  ctx.fillStyle = 'rgba(29,26,22,0.96)';
   ctx.fill();
   ctx.strokeStyle = rgba(accent, 0.95);
   ctx.lineWidth = 2.2;
@@ -5363,6 +5551,18 @@ function drawDiIndicator(ctx, f, center, cols, accent) {
 function drawShieldShape(ctx, element, center, r, facing, cols, t) {
   ctx.save();
   ctx.lineJoin = 'round';
+  // Dôme DA1 : sprite de la famille élémentaire en multiply derrière la
+  // frontière pleine (rayon moteur inchangé, forme = fonction).
+  const fam = DA1_FAMILY[element];
+  if (fam) {
+    drawSprite(ctx, fam, 0, center[0], center[1], r * 2.05,
+      { alpha: 0.50, flip: facing < 0 });
+  }
+  ctx.strokeStyle = rgba(INK, 0.55);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(center[0], center[1], r, 0, TAU);
+  ctx.stroke();
   const fillGrad = (a0, a1) => {
     const grad = ctx.createRadialGradient(center[0], center[1], r * 0.3, center[0], center[1], r);
     grad.addColorStop(0, rgba(cols.color, a0));
@@ -5374,8 +5574,8 @@ function drawShieldShape(ctx, element, center, r, facing, cols, t) {
     // Mur de pierre devant le corps : blocs empilés, fissures.
     const wx = center[0] + facing * r * 0.72;
     const w = r * 0.52, h = r * 1.9;
-    ctx.fillStyle = rgba(cols.color, 0.34);
-    ctx.strokeStyle = rgba(cols.color2, 0.9);
+    ctx.fillStyle = rgba(cols.color, 0.55);
+    ctx.strokeStyle = rgba(INK, 0.7);
     ctx.lineWidth = 2.6;
     for (let row = 0; row < 4; row++) {
       const y0 = center[1] - h / 2 + row * h / 4;
@@ -5411,7 +5611,7 @@ function drawShieldShape(ctx, element, center, r, facing, cols, t) {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = rgba('#ffffff', 0.55);
+    ctx.strokeStyle = rgba('#fffaf0', 0.55);
     ctx.lineWidth = 1.5;
     for (let i = 0; i < 5; i++) {
       const a = -Math.PI / 2 + (i - 2) * 0.55;
@@ -5428,7 +5628,7 @@ function drawShieldShape(ctx, element, center, r, facing, cols, t) {
     ctx.strokeStyle = rgba(cols.color2, 0.95);
     ctx.lineWidth = 2.6;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     const n = 18;
     for (let i = 0; i <= n; i++) {
@@ -5450,7 +5650,7 @@ function drawShieldShape(ctx, element, center, r, facing, cols, t) {
     ctx.strokeStyle = rgba(cols.color2, 0.85);
     ctx.lineWidth = 2.6;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.arc(center[0], center[1], r, 0, TAU);
     ctx.stroke();
@@ -5482,7 +5682,7 @@ function drawShieldShape(ctx, element, center, r, facing, cols, t) {
     ctx.beginPath();
     ctx.ellipse(center[0], center[1], r + wob, r - wob * 0.7, 0, 0, TAU);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.strokeStyle = 'rgba(242,232,213,0.8)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(center[0], center[1], r * 0.78, Math.PI * 1.05, Math.PI * 1.45);
@@ -5537,7 +5737,12 @@ function drawShieldShape(ctx, element, center, r, facing, cols, t) {
 function drawGrabFx(ctx, element, hand, facing, cols, t, active) {
   ctx.save();
   ctx.lineJoin = 'round';
-  ctx.globalCompositeOperation = 'lighter';
+  const fam = DA1_FAMILY[element];
+  if (fam) {
+    drawSprite(ctx, fam, active ? 1 : 0, hand[0] + facing * 16, hand[1],
+      active ? 118 : 88, { alpha: active ? 0.85 : 0.55, flip: facing < 0 });
+  }
+  ctx.globalCompositeOperation = 'multiply';
   const a = active ? 0.95 : 0.6;
   if (element === 'feu') {
     for (let i = 0; i < 5; i++) {
@@ -5599,7 +5804,7 @@ function drawGrabFx(ctx, element, hand, facing, cols, t, active) {
     ctx.strokeStyle = rgba(cols.color2, a);
     ctx.lineWidth = 3;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 9;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.moveTo(hand[0], hand[1]);
     for (let i = 1; i <= 4; i++) {
@@ -5633,8 +5838,13 @@ function drawDodgeFx(ctx, element, center, groundY, dirX, cols, t, p) {
   ctx.save();
   ctx.lineJoin = 'round';
   const fade = Math.sin(clamp(p, 0, 1) * Math.PI);
+  const fam = DA1_FAMILY[element];
+  if (fam) {
+    drawSprite(ctx, fam, da1Frame(p), center[0] - dirX * 34, center[1],
+      150, { alpha: 0.55 * fade, flip: dirX < 0 });
+  }
   if (element === 'feu') {
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     for (let i = 0; i < 14; i++) {
       const back = (i / 14) * 95 * p + hash(i * 37) * 12;
       const px = center[0] - dirX * back;
@@ -5687,7 +5897,7 @@ function drawDodgeFx(ctx, element, center, groundY, dirX, cols, t, p) {
     ctx.strokeStyle = rgba(cols.color2, fade * 0.9);
     ctx.lineWidth = 2.6;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 8;
+    ctx.shadowBlur = 0;
     for (let k = 0; k < 3; k++) {
       ctx.beginPath();
       let px = center[0] - dirX * (18 + k * 26);
@@ -5893,6 +6103,20 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
   ctx.lineJoin = 'round';
 
   if (layer === 'back') {
+    const fam = DA1_FAMILY[spawn.element];
+    if (fam) {
+      drawSprite(ctx, fam, da1Frame(p), x, y - 44, 158,
+        { alpha: 0.62 * spawn.fxAlpha });
+      ctx.globalAlpha = spawn.fxAlpha;
+    }
+    if (spawn.phase === 'anticipation') {
+      // Pointillé = futur : le corps va apparaître ici.
+      telegraph(ctx, () => {
+        ctx.beginPath();
+        ctx.ellipse(x, y - 46, 30, 48, 0, 0, TAU);
+        ctx.stroke();
+      }, cols.color, 0.8, 2.4);
+    }
     // Anneau de base commun : repère lisible du point d'apparition.
     ctx.strokeStyle = rgba(cols.color, 0.55 * (1 - diss * 0.6));
     ctx.lineWidth = 2.4;
@@ -5904,7 +6128,7 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
   switch (spawn.element) {
     case 'feu': {
       if (layer === 'back') {
-        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalCompositeOperation = 'multiply';
         // Monticule incandescent + langues de flamme qui montent.
         const grad = ctx.createRadialGradient(x, y, 4, x, y, 56);
         grad.addColorStop(0, rgba(cols.color2, 0.5));
@@ -5928,7 +6152,7 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
         }
       } else {
         // Braises montantes déterministes + base qui couvre l'émergence.
-        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalCompositeOperation = 'multiply';
         ctx.fillStyle = rgba(cols.color, 0.34 * (1 - diss));
         ctx.beginPath();
         ctx.ellipse(x, y + 1, 34 - 10 * diss, 9 - 3 * diss, 0, 0, TAU);
@@ -5937,7 +6161,7 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
           const cyc = (p * 1.6 + hash(i * 23 + seed)) % 1;
           const ex = x + (hash(i * 29 + seed) - 0.5) * 64 + Math.sin(cyc * 5 + i) * 5;
           const ey = y - cyc * (58 + hash(i * 31 + seed) * 46);
-          ctx.fillStyle = rgba(i % 3 ? cols.color2 : '#ffffff', 0.9 * (1 - cyc));
+          ctx.fillStyle = rgba(i % 3 ? cols.color2 : '#fffaf0', 0.9 * (1 - cyc));
           ctx.beginPath();
           ctx.arc(ex, ey, 2.6 - cyc * 1.4, 0, TAU);
           ctx.fill();
@@ -6115,10 +6339,10 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
       const step = Math.floor(p * prof.frames);
       if (layer === 'back') {
         // Éclair vertical fin, flash bref et borné (jamais plein écran).
-        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalCompositeOperation = 'multiply';
         if (spawn.phase === 'anticipation' || q < 0.3) {
           const grad = ctx.createRadialGradient(x, y - 46, 4, x, y - 46, 74);
-          grad.addColorStop(0, `rgba(255,255,255,${0.34 * (1 - q / 0.3)})`);
+          grad.addColorStop(0, `rgba(255,250,240,${0.34 * (1 - q / 0.3)})`);
           grad.addColorStop(0.5, rgba(cols.color, 0.20 * (1 - q / 0.3)));
           grad.addColorStop(1, rgba(cols.color, 0));
           ctx.fillStyle = grad;
@@ -6127,10 +6351,10 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
           ctx.fill();
         }
         const boltA = spawn.phase === 'anticipation' ? 0.95 : 0.85 * (1 - diss);
-        ctx.strokeStyle = rgba('#ffffff', boltA);
+        ctx.strokeStyle = rgba('#fffaf0', boltA);
         ctx.lineWidth = 3.4;
         ctx.shadowColor = cols.glow;
-        ctx.shadowBlur = 13;
+        ctx.shadowBlur = 0;
         ctx.beginPath();
         let px = x + (hash(step * 13 + seed) - 0.5) * 14;
         ctx.moveTo(px, y - 196);
@@ -6145,11 +6369,11 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
         ctx.shadowBlur = 0;
       } else {
         // Arcs de matérialisation sur le corps, redessinés à chaque marche.
-        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalCompositeOperation = 'multiply';
         ctx.strokeStyle = rgba(cols.color2, 0.92);
         ctx.lineWidth = 2.3;
         ctx.shadowColor = cols.glow;
-        ctx.shadowBlur = 9;
+        ctx.shadowBlur = 0;
         for (let i = 0; i < 5; i++) {
           const y0 = y - 8 - i * 19;
           let px = x - 24 + hash(step * 19 + i * 3 + seed) * 10;
@@ -6180,7 +6404,7 @@ function drawSpawnFx(ctx, f, cols, t, spawn, layer) {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.strokeStyle = 'rgba(255,250,240,0.85)';
         ctx.lineWidth = 1.2;
         line(ctx, bx, y - hgt, bx, y + 1);
       };
@@ -6250,18 +6474,20 @@ export function drawStickman(ctx, f, time = 0) {
     const hx = x + facing * 18, hy = y - 82;
     const mx = (hx + gx) / 2 + Math.sin(t * 7) * 7;
     const my = (hy + gy) / 2 + Math.cos(t * 6) * 5;
-    ctx.strokeStyle = rgba(cols.color, 0.85);
-    ctx.lineWidth = 4.5;
+    // Corde pleine = active (jamais pointillée), pinceau indigo effilé.
+    ctx.strokeStyle = rgba(cols.color, 0.92);
+    ctx.lineWidth = 4.2;
     ctx.beginPath();
     ctx.moveTo(hx, hy);
     ctx.quadraticCurveTo(mx, my, gx, gy);
     ctx.stroke();
-    ctx.strokeStyle = rgba(cols.color2, 0.9);
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = rgba(cols.color2, 0.85);
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(hx, hy);
     ctx.quadraticCurveTo(mx, my - 3, gx, gy);
     ctx.stroke();
+    drawSprite(ctx, 'vague', 0, gx, gy, 74, { alpha: 0.7, flip: gx < hx });
     ctx.fillStyle = rgba(cols.color2, 0.95);
     for (let i = 0; i < 5; i++) {
       const a = t * 3 + i * (TAU / 5);
@@ -6543,7 +6769,7 @@ export function drawStickman(ctx, f, time = 0) {
   const trailK = clamp((percent - 55) / 110, 0, 1) * clamp(speedNow / 950, 0, 1);
   if ((state === 'hurt' || trailK > 0.25) && speedNow > 420) {
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     const ux = num(f.vx, 0) / speedNow;
     const uy = num(f.vy, 0) / speedNow;
     const ghosts = 3 + Math.floor(trailK * 4);
@@ -6567,7 +6793,7 @@ export function drawStickman(ctx, f, time = 0) {
         Math.max(4, 13 - i * 1.3), cols, ga * 1.5, t, i);
     }
     // Lignes de vitesse.
-    ctx.strokeStyle = rgba(cols.color2, 0.35 * trailK + 0.12);
+    ctx.strokeStyle = rgba(INK, 0.30 * trailK + 0.10);
     ctx.lineWidth = 2;
     for (let i = 0; i < 5; i++) {
       const off = (hash(i * 163) - 0.5) * 74;
@@ -6587,18 +6813,18 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.save();
     for (let i = 3; i >= 1; i--) {
       const off = -dirX * i * 21 * (0.5 + dp);
-      ctx.globalAlpha = alpha * 0.30 * (1 - i / 4);
-      const ghostColor = rgba(cols.color, 0.9);
+      ctx.globalAlpha = alpha * 0.17 * (1 - i / 4);
+      const ghostColor = rgba(cols.color, 0.85);
       const shift = (pts) => mapPts(pts).map(([px, py]) => [px + off, py + i * 1.5]);
-      drawLimb(ctx, shift(pose.legB), ghostColor, 4.6);
-      drawLimb(ctx, shift(pose.armB), ghostColor, 4.2);
-      drawLimb(ctx, shift(pose.legF), ghostColor, 5);
-      drawLimb(ctx, shift(pose.armF), ghostColor, 4.6);
+      drawGhostLimb(ctx, shift(pose.legB), ghostColor, 4.6);
+      drawGhostLimb(ctx, shift(pose.armB), ghostColor, 4.2);
+      drawGhostLimb(ctx, shift(pose.legF), ghostColor, 5);
+      drawGhostLimb(ctx, shift(pose.armF), ghostColor, 4.6);
       const gh = shift([pose.head])[0];
       ctx.strokeStyle = ghostColor;
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(gh[0], gh[1], 11.5, 0, TAU);
+      ctx.arc(gh[0], gh[1], 15, 0, TAU);
       ctx.stroke();
     }
     ctx.restore();
@@ -6612,16 +6838,16 @@ export function drawStickman(ctx, f, time = 0) {
     const flick = 0.85 + 0.15 * Math.sin(t * 17 + x * 0.05);
     const r = (52 + 26 * aura) * flick;
     const grad = ctx.createRadialGradient(center[0], center[1], 6, center[0], center[1], r);
-    grad.addColorStop(0, rgba(cols.glow, 0.34 * aura));
-    grad.addColorStop(0.6, rgba(cols.color, 0.16 * aura));
+    grad.addColorStop(0, rgba(cols.color, 0.30 * aura));
+    grad.addColorStop(0.6, rgba(cols.color, 0.15 * aura));
     grad.addColorStop(1, rgba(cols.color, 0));
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(center[0], center[1], r, 0, TAU);
     ctx.fill();
     // Flammes / éclats d'aura déterministes.
-    ctx.strokeStyle = rgba(cols.color2, 0.55 * aura);
+    ctx.strokeStyle = rgba(cols.color, 0.65 * aura);
     ctx.lineWidth = 2;
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * TAU + t * (state === 'ult' ? 2.6 : 0.9);
@@ -6634,14 +6860,23 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  // Anneau au sol / repère joueur sous les pieds (plein J1, pointillé J2).
-  ctx.strokeStyle = rgba(accent, 0.75);
-  ctx.lineWidth = 2.4;
-  if (isP2) ctx.setLineDash([7, 6]);
+  // Anneau au sol / repère joueur : J1 plein encre, J2 double plein
+  // vermillon (pointillé réservé au futur, jamais à l'identité).
+  // Omis en aperçu carte : le socle encre/or de drawElementPreview
+  // porte déjà le repère au sol.
+  if (!f.preview) {
+  ctx.strokeStyle = rgba(accent, 0.85);
+  ctx.lineWidth = 2.6;
   ctx.beginPath();
   ctx.ellipse(x, y + 3, 24, 6.5, 0, 0, TAU);
   ctx.stroke();
-  ctx.setLineDash([]);
+  if (isP2) {
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 3, 30, 8.5, 0, 0, TAU);
+    ctx.stroke();
+  }
+  }
 
   // Traînée d'esquive.
   if (state === 'dodge') {
@@ -6667,7 +6902,7 @@ export function drawStickman(ctx, f, time = 0) {
     shieldR = 34 + 24 * hp + Math.sin(t * 6) * 1.6;
     drawShieldShape(ctx, f.element, center, shieldR, facing, cols, t);
     if (hp < 0.38) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+      ctx.strokeStyle = 'rgba(29,26,22,0.7)';
       ctx.lineWidth = 1.4;
       for (let i = 0; i < 4; i++) {
         const a = hash(i * 67) * TAU;
@@ -6692,9 +6927,11 @@ export function drawStickman(ctx, f, time = 0) {
   // hurt < 2/60 s pour les aperçus sans moteur.
   const flash = num(f.hitFlash, 0) > 0
     || (state === 'hurt' && stateTime < 2 / 60);
-  const farColor = flash ? '#ffffff' : mix(cols.color, '#10141f', 0.45);
-  const nearColor = flash ? '#ffffff' : mix(cols.color, '#ffffff', 0.18);
-  const torsoColor = flash ? '#ffffff' : nearColor;
+  // Corps encre : arrière dilué, avant base texturée, flash = réserve
+  // de papier pleine (prototype validé) cernée d'encre à la tête.
+  const farColor = flash ? PAPER_HI : INK_FAR;
+  const nearColor = flash ? PAPER_HI : INK_BODY;
+  const torsoColor = flash ? PAPER_HI : INK_BODY;
 
   const hip = toWorld(pose.hip);
   const chest = toWorld(pose.chest);
@@ -6707,36 +6944,19 @@ export function drawStickman(ctx, f, time = 0) {
   // (phase active seulement), second membre atténué à 55 %.
   if (smear) {
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     smear.limbs.forEach((limb, li) => {
       for (let i = limb.ghosts; i >= 1; i--) {
         const k = i / (limb.ghosts + 1);
         const ghost = limb.prev.map((p, j) => lerpPt(p, limb.now[j], k));
         ctx.globalAlpha = alpha * (i === limb.ghosts ? 0.25 : 0.4) * (li ? 0.55 : 1);
-        drawLimb(ctx, mapPts(ghost), rgba(cols.color2, 0.9), li ? 4.6 : 5.4);
+        drawGhostLimb(ctx, mapPts(ghost), rgba(cols.color2, 0.9), li ? 2.2 : 2.7);
       }
     });
     ctx.restore();
     ctx.globalAlpha = alpha;
   }
 
-  // Halo élémentaire subtil permanent + silhouette renforcée à l'impact
-  // (début de fenêtre active) : la pose de contact se lit même sans
-  // particules ni couleur.
-  {
-    const haloR = 60 + aura * 22;
-    const grad = ctx.createRadialGradient(center[0], center[1], 8, center[0], center[1], haloR);
-    grad.addColorStop(0, rgba(cols.glow, 0.10 + aura * 0.10));
-    grad.addColorStop(1, rgba(cols.glow, 0));
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.ellipse(center[0], center[1], haloR * 0.82, haloR, 0, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-    ctx.globalAlpha = alpha;
-  }
   if (state === 'dodge') {
     const dp = clamp(stateTime / 0.36, 0, 1);
     const dirX = Math.abs(num(f.vx, 0)) > 40 ? Math.sign(num(f.vx, 0)) : facing;
@@ -6750,83 +6970,104 @@ export function drawStickman(ctx, f, time = 0) {
     : 0;
   if (impactK > 0.02) {
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = alpha * impactK * 0.5;
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = alpha * impactK * 0.42;
     for (const key of ['legB', 'armB', 'legF', 'armF']) {
-      drawLimb(ctx, mapPts(pose[key]), rgba(cols.color2, 0.85), 9.5, { joint: false });
+      drawGhostLimb(ctx, mapPts(pose[key]), rgba(cols.color, 0.9), 4.2);
     }
-    drawLimb(ctx, mapPts(pose.spine), rgba(cols.color2, 0.85), 10.5, { joint: false });
+    drawGhostLimb(ctx, mapPts(pose.spine), rgba(cols.color, 0.9), 4.6);
     ctx.restore();
     ctx.globalAlpha = alpha;
   }
 
-  drawLimb(ctx, mapPts(pose.legB), farColor, 5.2, { speed: limbSpeeds.legB });
-  // Segment de pied talon -> pointe : angle de cheville lisible
-  // (talon d'abord, plat, pointe qui pousse, pointe tombante).
-  if (pose.heelB && pose.toeB) drawLimb(ctx, mapPts([pose.heelB, pose.toeB]), farColor, 4.2);
-  drawLimb(ctx, mapPts(pose.armB), farColor, 4.8, { speed: limbSpeeds.armB });
-  ctx.shadowColor = cols.glow;
-  ctx.shadowBlur = 11;
-  drawLimb(ctx, mapPts(pose.spine), torsoColor, 6.4, { joint: false, taper: 0.82 });
-  ctx.shadowBlur = 0;
+  const seedBase = isP2 ? 41 : 3;
+  drawLimb(ctx, mapPts(pose.legB), farColor, 3.0, { speed: limbSpeeds.legB, seed: seedBase + 11 });
+  // Segment de pied talon -> pointe : angle de cheville lisible.
+  if (pose.heelB && pose.toeB) drawLimb(ctx, mapPts([pose.heelB, [pose.heelB[0] + (pose.toeB[0] - pose.heelB[0]) * 0.62, pose.heelB[1] + (pose.toeB[1] - pose.heelB[1]) * 0.62]]), farColor, 1.15, { seed: seedBase + 13, joint: false, taper: 0.5 });
+  drawLimb(ctx, mapPts(pose.armB), farColor, 2.7, { speed: limbSpeeds.armB, seed: seedBase + 19, fist: true });
+  // Torse masse pleine, trait large texturé.
+  drawLimb(ctx, mapPts(pose.spine), torsoColor, 3.6, { joint: false, taper: 0.92, seed: seedBase + 23 });
 
   // Noyau élémentaire à la poitrine.
   const corePulse = 0.8 + 0.2 * Math.sin(t * 5 + (isP2 ? 2 : 0));
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = rgba(cols.color2, 0.95);
+  ctx.fillStyle = rgba(cols.color, 0.28);
   ctx.beginPath();
-  ctx.arc(chest[0], chest[1] + 4, 4.6 * corePulse + aura * 2.4, 0, TAU);
+  ctx.arc(chest[0], chest[1] + 4, 5.5 * corePulse + aura * 4, 0, TAU);
   ctx.fill();
-  ctx.fillStyle = rgba(cols.color, 0.30);
-  ctx.beginPath();
-  ctx.arc(chest[0], chest[1] + 4, 10 * corePulse + aura * 6, 0, TAU);
-  ctx.fill();
-  ctx.globalCompositeOperation = 'source-over';
+  inkDisc(ctx, chest[0], chest[1] + 4, 2.4 * corePulse + aura * 1.6,
+    flash ? PAPER_HI : cols.color, seedBase + 29, 0.5);
 
   drawElementShoulders(ctx, f.element, chest, facing, cols);
-  drawLimb(ctx, mapPts(pose.legF), nearColor, 5.6, { speed: limbSpeeds.legF });
-  if (pose.heelF && pose.toeF) drawLimb(ctx, mapPts([pose.heelF, pose.toeF]), nearColor, 4.6);
-  drawLimb(ctx, mapPts(pose.armF), nearColor, 5.2, { speed: limbSpeeds.armF });
+  drawLimb(ctx, mapPts(pose.legF), nearColor, 3.15, { speed: limbSpeeds.legF, seed: seedBase + 31 });
+  if (pose.heelF && pose.toeF) drawLimb(ctx, mapPts([pose.heelF, [pose.heelF[0] + (pose.toeF[0] - pose.heelF[0]) * 0.62, pose.heelF[1] + (pose.toeF[1] - pose.heelF[1]) * 0.62]]), nearColor, 1.2, { seed: seedBase + 37, joint: false, taper: 0.5 });
+  drawLimb(ctx, mapPts(pose.armF), nearColor, 2.85, { speed: limbSpeeds.armF, seed: seedBase + 43, fist: true });
 
-  // Tête : disque sombre, contour élémentaire, œil-visière, bandeau joueur.
-  const headR = 11.5;
-  ctx.fillStyle = flash ? '#ffffff' : '#0d1119';
-  ctx.strokeStyle = flash ? '#ffffff' : cols.color;
-  ctx.lineWidth = 3;
-  ctx.shadowColor = cols.glow;
-  ctx.shadowBlur = 9;
+  // Tête DA1 variante 1 : disque plein grand texturé, bandeau élément
+  // en bande pleine + rubans fins verlet, œil blanc rond. Flash :
+  // réserve de papier cernée d'encre, œil encre.
+  const headR = 14; // D=26, hauteur ~97 px = 3,7 D, compromis lisibilité
+  inkDisc(ctx, head[0], head[1], headR, flash ? PAPER_HI : INK_BODY,
+    seedBase + 47, flash ? 0 : 0.95);
+  if (flash) {
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(head[0], head[1], headR, 0, TAU);
+    ctx.stroke();
+  }
+  // Traînée élémentaire derrière la tête + éclaboussures autour du
+  // personnage (jamais sur la structure : silhouette 85-90 % lisible).
+  if (!flash && !DA1_LITE) {
+    ctx.strokeStyle = rgba(cols.color, 0.75);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      ctx.lineWidth = 2.1 - i * 0.45;
+      const ty = head[1] - 4 + i * 4.2;
+      line(ctx, head[0] - facing * (headR + 3), ty,
+        head[0] - facing * (headR + 13 - i * 3), ty + 1.6 - i);
+    }
+    ctx.fillStyle = 'rgba(29,26,22,0.55)';
+    for (let i = 0; i < 7; i++) {
+      const a = hash(seedBase * 31 + i * 17) * TAU;
+      const r = 30 + hash(seedBase * 37 + i * 19) * 22;
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * r, y - 48 + Math.sin(a) * r * 0.82,
+        0.8 + hash(seedBase * 41 + i * 23) * 1.3, 0, TAU);
+      ctx.fill();
+    }
+  }
+  drawElementCrest(ctx, f.element, head, facing, cols, t);
+  // Bandeau : bande élémentaire clippée dans la tête, texture multiply.
+  ctx.save();
   ctx.beginPath();
   ctx.arc(head[0], head[1], headR, 0, TAU);
-  ctx.fill();
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-
-  // Crête élémentaire, puis bandeau joueur : anneau + pans en verlet
-  // (inertie selon vitesse et accélération du combattant).
-  drawElementCrest(ctx, f.element, head, facing, cols, t);
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 4.4;
+  ctx.clip();
+  ctx.fillStyle = cols.color;
+  ctx.fillRect(head[0] - headR, head[1] - 9.5, headR * 2, 7.5);
+  inkTexture(ctx, head[0], head[1] - 4.8, 0, headR * 2, 3.2, seedBase + 53, 0.6);
+  ctx.restore();
+  // Nœud du bandeau côté arrière, point accent joueur.
+  inkDisc(ctx, head[0] - facing * (headR - 1.5), head[1] - 4.8, 2.3, cols.color, seedBase + 59, 0.4);
+  ctx.fillStyle = accent;
   ctx.beginPath();
-  ctx.arc(head[0], head[1], headR - 0.5, Math.PI * 1.08, Math.PI * 1.92);
-  ctx.stroke();
-  updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt);
+  ctx.arc(head[0] - facing * (headR - 1.5), head[1] - 4.8, 1.1, 0, TAU);
+  ctx.fill();
+  updateAndDrawBandana(ctx, cache, f, head, facing, cols.color, dt);
 
-  // Œil : fente lumineuse vers l'avant ; croix si mort/sonné.
-  const eyeX = head[0] + facing * (4.6 + clamp(num(pose.gaze && pose.gaze[0], 0), -4, 4) * 0.45);
-  const eyeY = head[1] + 0.5 + clamp(num(pose.gaze && pose.gaze[1], 0), -3, 3) * 0.4;
+  // Œil blanc rond vers l'avant ; croix si mort/sonné/touché.
+  const eyeX = head[0] + facing * (4.8 + clamp(num(pose.gaze && pose.gaze[0], 0), -4, 4) * 0.35);
+  const eyeY = head[1] + 2.6 + clamp(num(pose.gaze && pose.gaze[1], 0), -3, 3) * 0.35;
   if (state === 'dead' || state === 'hurt' || stun > 0) {
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.2;
-    line(ctx, eyeX - 3, eyeY - 3, eyeX + 3, eyeY + 3);
-    line(ctx, eyeX + 3, eyeY - 3, eyeX - 3, eyeY + 3);
+    ctx.strokeStyle = flash ? INK : PAPER;
+    ctx.lineWidth = 2.4;
+    line(ctx, eyeX - 3.4, eyeY - 3.4, eyeX + 3.4, eyeY + 3.4);
+    line(ctx, eyeX + 3.4, eyeY - 3.4, eyeX - 3.4, eyeY + 3.4);
   } else {
     const blink = state === 'idle' && ((t + seedPhase(f)) % 3.4) > 3.28;
-    ctx.strokeStyle = cols.color2;
-    ctx.lineWidth = blink ? 1.4 : 2.8;
-    ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 6;
-    line(ctx, eyeX - facing * 2.6, eyeY, eyeX + facing * 3.4, eyeY - 0.6);
-    ctx.shadowBlur = 0;
+    ctx.fillStyle = flash ? INK : PAPER_HI;
+    ctx.beginPath();
+    ctx.ellipse(eyeX, eyeY, 2.1, blink ? 0.5 : 2.1, 0, 0, TAU);
+    ctx.fill();
   }
 
   // Arc de frappe : croissant élémentaire rempli, bord vif + halo,
@@ -6840,14 +7081,26 @@ export function drawStickman(ctx, f, time = 0) {
     // Sens de balayage : les coups haut/bas ont a1 < a0 ; sans ce calcul,
     // l'arc faisait presque un tour complet au lieu du croissant voulu.
     const anti = (sw.a1 < sw.a0) !== (facing < 0);
+    // Sprite slash généré aligné sur l'arc (forme dominante = portée),
+    // frame pleine tenue pendant la fenêtre active.
+    const midA = (a0 + a1) / 2;
+    // Sprite borné et décalé vers l'extérieur de l'arc : il habille
+    // le croissant sans laver le corps de la victime (explosion feu
+    // surtout, réduite et diluée).
+    const swFam = f.element === 'air' ? 'slash' : (DA1_FAMILY[f.element] || 'slash');
+    const swK = swFam === 'explosion' ? 1.45 : 1.75;
+    drawSprite(ctx, swFam,
+      1, c[0] + Math.cos(midA) * sw.r * 0.72, c[1] + Math.sin(midA) * sw.r * 0.72,
+      sw.r * swK, { alpha: (swFam === 'explosion' ? 0.42 : 0.58) * swAlpha,
+        rot: midA + (anti ? -0.5 : 0.5), flip: facing < 0 });
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     // Corps du croissant : secteur annulaire dégradé.
     const grad = ctx.createRadialGradient(c[0], c[1], sw.r * 0.45, c[0], c[1], sw.r * 1.12);
     grad.addColorStop(0, rgba(cols.color, 0));
-    grad.addColorStop(0.72, rgba(cols.color, 0.42 * swAlpha));
-    grad.addColorStop(0.94, rgba(cols.color2, 0.78 * swAlpha));
-    grad.addColorStop(1, rgba(cols.color2, 0));
+    grad.addColorStop(0.72, rgba(cols.color, 0.30 * swAlpha));
+    grad.addColorStop(0.94, rgba(cols.color, 0.55 * swAlpha));
+    grad.addColorStop(1, rgba(cols.color, 0));
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(c[0], c[1], sw.r * 1.12, a0, a1, anti);
@@ -6855,15 +7108,15 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.closePath();
     ctx.fill();
     // Bord d'attaque vif.
-    ctx.strokeStyle = rgba('#ffffff', 0.85 * swAlpha);
+    ctx.strokeStyle = rgba(INK, 0.75 * swAlpha);
     ctx.lineWidth = 2.6;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 12;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.arc(c[0], c[1], sw.r, a0, a1, anti);
     ctx.stroke();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = rgba(cols.color2, 0.8 * swAlpha);
+    ctx.strokeStyle = rgba(cols.color, 0.55 * swAlpha);
     ctx.lineWidth = num(sw.width, 8);
     ctx.beginPath();
     ctx.arc(c[0], c[1], sw.r - 6, a0, a1, anti);
@@ -6890,7 +7143,7 @@ export function drawStickman(ctx, f, time = 0) {
   if (pose.crystals) {
     ctx.save();
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 0;
     for (const cr of pose.crystals) {
       const base = toWorld([cr.x, cr.y]);
       const ang = (cr.angle || 0) * Math.PI / 180;
@@ -6909,7 +7162,7 @@ export function drawStickman(ctx, f, time = 0) {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = 'rgba(29,26,22,0.55)';
       ctx.lineWidth = 1.6;
       line(ctx, base[0], base[1], tip[0], tip[1]);
     }
@@ -6921,11 +7174,14 @@ export function drawStickman(ctx, f, time = 0) {
     const o = toWorld([pose.orb.x, pose.orb.y]);
     const flick = 1 + Math.sin(t * 31) * 0.13;
     const r = pose.orb.r * flick;
-    ctx.globalCompositeOperation = 'lighter';
+    const fam = DA1_FAMILY[f.element];
+    if (fam) drawSprite(ctx, fam, pose.orb.full ? 1 : 0, o[0], o[1],
+      r * 4.4, { alpha: 0.8 });
+    ctx.globalCompositeOperation = 'multiply';
     const grad = ctx.createRadialGradient(o[0], o[1], 1, o[0], o[1], r * 2.1);
-    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
-    grad.addColorStop(0.35, rgba(cols.color2, 0.9));
-    grad.addColorStop(0.7, rgba(cols.color, 0.45));
+    grad.addColorStop(0, rgba(cols.color2, 0.85));
+    grad.addColorStop(0.35, rgba(cols.color, 0.75));
+    grad.addColorStop(0.7, rgba(cols.color, 0.35));
     grad.addColorStop(1, rgba(cols.color, 0));
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -6938,13 +7194,12 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.lineWidth = pose.orb.variant ? 2.8 : 2;
     for (let i = 0; i < (pose.orb.variant ? 3 : 2); i++) {
       const ringR = r * (2.6 - chargeK * 0.9) + i * 7;
-      ctx.setLineDash([10, 9]);
-      ctx.lineDashOffset = (i ? 1 : -1) * t * 60;
+      // Anneau plein interrompu par rotation : charge active, pas futur.
+      const a0 = (i ? 1 : -1) * t * 4 + i * 2.1;
       ctx.beginPath();
-      ctx.arc(o[0], o[1], ringR, 0, TAU);
+      ctx.arc(o[0], o[1], ringR, a0, a0 + Math.PI * 1.45);
       ctx.stroke();
     }
-    ctx.setLineDash([]);
     ctx.strokeStyle = rgba(cols.color2, 0.8);
     ctx.lineWidth = 2;
     const spikes = pose.orb.variant ? 10 : 6;
@@ -6957,14 +7212,14 @@ export function drawStickman(ctx, f, time = 0) {
     }
     if (pose.orb.variant) {
       // Cœur blanc franc : la variante est prête, ce n'est plus le neutre.
-      ctx.fillStyle = 'rgba(255,255,255,0.95)';
+      ctx.fillStyle = 'rgba(29,26,22,0.95)';
       ctx.beginPath();
       ctx.arc(o[0], o[1], r * 0.42, 0, TAU);
       ctx.fill();
     }
     if (pose.orb.full) {
       // Pleine charge : halo pulsant en plus du tremblement de pose.
-      ctx.strokeStyle = rgba('#ffffff', 0.35 + 0.3 * Math.sin(t * 26));
+      ctx.strokeStyle = rgba(INK, 0.45 + 0.3 * Math.sin(t * 26));
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.arc(o[0], o[1], r * 2.3, 0, TAU);
@@ -6999,15 +7254,12 @@ export function drawStickman(ctx, f, time = 0) {
   if (state !== 'dead' && percent >= 110 && speedNow > 650) {
     const focusK = clamp((percent - 110) / 90, 0, 1) * clamp(speedNow / 1150, 0, 1);
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = rgba(cols.color2, 0.28 + 0.5 * focusK);
-    ctx.lineWidth = 2.4;
-    ctx.setLineDash([16, 11]);
-    ctx.lineDashOffset = -t * 90;
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.strokeStyle = rgba(VERM, 0.35 + 0.5 * focusK);
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     ctx.ellipse(center[0], center[1], 66 - focusK * 16, 78 - focusK * 18, 0, 0, TAU);
     ctx.stroke();
-    ctx.setLineDash([]);
     ctx.restore();
   }
 
@@ -7020,10 +7272,18 @@ export function drawStickman(ctx, f, time = 0) {
   if (state !== 'dead' && !f.preview) {
     ctx.globalAlpha = 1;
     const crouchAmtM = smoother01(clamp(num(f.crouchAmount, state === 'crouch' ? 1 : 0), 0, 1));
-    const my = y - lerp(122, 82, crouchAmtM) + Math.sin(t * 3.2 + (isP2 ? 1.6 : 0)) * 2.4;
+    const my = y - lerp(108, 74, crouchAmtM) + Math.sin(t * 3.2 + (isP2 ? 1.6 : 0)) * 2.4;
+    // Cartouche papier : le marqueur reste lisible quand il chevauche
+    // le bord d'une plateforme fine au-dessus du combattant.
+    ctx.fillStyle = 'rgba(242,232,213,0.92)';
+    ctx.strokeStyle = 'rgba(29,26,22,0.75)';
+    ctx.lineWidth = 1.4;
+    rr(ctx, x - 13, my - 22, 26, 29, 5);
+    ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = accent;
-    ctx.strokeStyle = 'rgba(5,7,12,0.9)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(29,26,22,0.9)';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     if (isP2) {
       ctx.moveTo(x, my - 8);
@@ -7038,13 +7298,13 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.font = "700 11px Georgia, 'Times New Roman', serif";
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.lineWidth = 3.5;
-    ctx.strokeStyle = 'rgba(5,7,12,0.85)';
+    ctx.strokeStyle = 'rgba(242,232,213,0.9)';
     ctx.strokeText(label, x, my - 10);
-    ctx.fillStyle = accent;
+    ctx.fillStyle = INK;
     ctx.fillText(label, x, my - 10);
   }
 
@@ -7054,11 +7314,14 @@ export function drawStickman(ctx, f, time = 0) {
 // ---------------------------------------------------------------------------
 // Aperçu élément (cartes de sélection, vague 5)
 // ---------------------------------------------------------------------------
-// Réutilise drawStickman tel quel (pose idle, posture et accessoires par
-// élément) sur un combattant factice PERSISTANT par élément : le cache de
-// rendu (WeakMap) et le bandeau gardent leur continuité d'une frame à
-// l'autre, aucune allocation par frame. preview:true supprime marqueur
-// J1/J2, indicateur DI et ombre plateforme.
+// Réutilise drawStickman (pose idle, posture et accessoires par élément)
+// sur un combattant factice PERSISTANT par élément : le cache de rendu
+// (WeakMap) et le bandeau gardent leur continuité d'une frame à l'autre,
+// aucune allocation par frame. preview:true supprime marqueur J1/J2,
+// indicateur DI, ombre plateforme et anneau joueur. Mode lite DA1
+// (DA1_LITE, posé ici seul) : silhouette encre conservée, zéro texture,
+// zéro sprite, zéro éclaboussure — 6 cartes à 30 Hz sous 300 ops/carte,
+// combat jamais dégradé.
 const previewFighters = new Map();
 export function previewFighterFor(element) {
   let f = previewFighters.get(element);
@@ -7086,14 +7349,28 @@ export function drawElementPreview(ctx, element, time = 0, opts = {}) {
   const phase = Math.max(0, PREVIEW_ORDER.indexOf(element)) * 0.9;
   ctx.save();
   ctx.clearRect(0, 0, w, h);
-  // Halo élémentaire + anneau au sol + socle.
+  // Papier + lavis élémentaire multiply + socle encre dessus doré.
   const groundY = h - 13;
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, w, h);
   const halo = ctx.createRadialGradient(w / 2, h * 0.52, 4, w / 2, h * 0.52, w * 0.52);
-  halo.addColorStop(0, rgba(cols.color, 0.30));
+  halo.addColorStop(0, rgba(cols.color, 0.26));
   halo.addColorStop(0.6, rgba(cols.color, 0.10));
   halo.addColorStop(1, rgba(cols.color, 0));
+  ctx.globalCompositeOperation = 'multiply';
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.18, groundY + 2);
+  ctx.lineTo(w * 0.82, groundY + 2);
+  ctx.lineTo(w * 0.72, groundY + 11);
+  ctx.lineTo(w * 0.28, groundY + 11);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(w * 0.18, groundY, w * 0.64, 2.6);
   ctx.strokeStyle = rgba(cols.color2, 0.55);
   ctx.lineWidth = 1.6;
   ctx.beginPath();
@@ -7104,27 +7381,25 @@ export function drawElementPreview(ctx, element, time = 0, opts = {}) {
   ctx.beginPath();
   ctx.ellipse(w / 2, groundY, w * 0.40, 9.5, 0, 0, TAU);
   ctx.stroke();
-  ctx.fillStyle = 'rgba(2,4,9,0.5)';
+  ctx.fillStyle = 'rgba(29,26,22,0.35)';
   ctx.beginPath();
   ctx.ellipse(w / 2, groundY + 1, w * 0.20, 4.5, 0, 0, TAU);
   ctx.fill();
-  // Étincelles montantes déterministes, sobres (7 max).
-  for (let i = 0; i < 7; i++) {
-    const rise = ((hash(i * 149 + phase * 10) + t * (0.05 + hash(i * 151) * 0.06)) % 1);
-    const px = w / 2 + (hash(i * 157) - 0.5) * w * 0.62 + Math.sin(t * 1.4 + i * 2.2) * 4;
-    const py = groundY - rise * (h - 26);
-    ctx.fillStyle = rgba(cols.color2, 0.5 * Math.sin(rise * Math.PI));
-    ctx.beginPath();
-    ctx.arc(px, py, 1 + hash(i * 163) * 1.4, 0, TAU);
-    ctx.fill();
-  }
-  // Silhouette : même rendu que le combat, échelle contenue dans la carte.
+  // Pas d'étincelles montantes en lite : éclaboussures réservées au
+  // combat, la carte garde papier, lavis, socle et silhouette.
+  // Silhouette DA1 lite, échelle contenue dans la carte.
   const scale = Math.min(w / 168, h / 132);
   const f = previewFighterFor(element);
   f.stateTime = t + phase;
   ctx.translate(w / 2, groundY);
   ctx.scale(scale, scale);
-  drawStickman(ctx, f, t + phase);
+  const prevLite = DA1_LITE;
+  DA1_LITE = true;
+  try {
+    drawStickman(ctx, f, t + phase);
+  } finally {
+    DA1_LITE = prevLite;
+  }
   ctx.restore();
 }
 
@@ -7152,7 +7427,7 @@ export function drawProjectile(ctx, p, time = 0) {
   // Traînée derrière le projectile : longueur et densité selon la vitesse,
   // gouttelettes/étincelles déterministes qui s'écartent du sillage.
   if (speed > 30) {
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     const trailN = 5 + Math.floor(clamp(speed / 260, 0, 6));
     const stretch = clamp(speed / 900, 0.4, 1.9);
     for (let i = 1; i <= trailN; i++) {
@@ -7164,10 +7439,10 @@ export function drawProjectile(ctx, p, time = 0) {
         x - Math.cos(angle) * d - Math.sin(angle) * wob,
         y - Math.sin(angle) * d + Math.cos(angle) * wob,
         Math.max(1.6, r * 0.62 * (1 - i * 0.09)), angle, cols,
-        0.5 * (1 - i / (trailN + 1)), i * 7 + Math.floor(t * 18));
+        0.34 * (1 - i / (trailN + 1)), i * 7 + Math.floor(t * 18));
     }
     // Ligne de cœur du sillage.
-    ctx.strokeStyle = rgba(cols.color2, 0.4);
+    ctx.strokeStyle = rgba(cols.color, 0.45);
     ctx.lineWidth = Math.max(1.6, r * 0.34);
     line(ctx, x, y, x - Math.cos(angle) * r * 3.4 * stretch, y - Math.sin(angle) * r * 3.4 * stretch);
     ctx.globalCompositeOperation = 'source-over';
@@ -7177,13 +7452,23 @@ export function drawProjectile(ctx, p, time = 0) {
   ctx.rotate(angle);
   const stretchK = clamp(speed / 2600, 0, 0.42);
   ctx.scale(1 + stretchK, 1 - stretchK * 0.55);
-  ctx.shadowColor = cols.glow;
-  ctx.shadowBlur = 14;
+  // Sprite généré multiply : forme dominante calée sur le rayon moteur
+  // (cœur ≈ diamètre hitbox, éclaboussures au-delà), frame tenue qui
+  // alterne naissance/plein à pas discret. Repli code dessous.
+  const fam = DA1_FAMILY[element];
+  if (fam) {
+    const frame = Math.floor(t * 9) % 3 === 2 ? 0 : 1;
+    // Sprite borné sur le noyau code : à 4,6r l'éruption cristal se
+    // lisait détachée de sa trajectoire ; 3,1r garde le cœur lisible.
+    drawSprite(ctx, fam, frame, 0, 0, r * (element === 'glace' ? 2.35 : 3.1),
+      { alpha: element === 'glace' ? 0.66 : 0.82,
+        rot: element === 'foudre' ? Math.PI / 2 : 0 });
+  }
 
   if (element === 'terre') {
     // Rocher anguleux qui tourne.
     ctx.rotate(t * 4.2);
-    ctx.fillStyle = mix(cols.color, '#241a10', 0.35);
+    ctx.fillStyle = mix(cols.color, INK, 0.35);
     ctx.strokeStyle = cols.color2;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -7214,7 +7499,7 @@ export function drawProjectile(ctx, p, time = 0) {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.strokeStyle = 'rgba(29,26,22,0.55)';
     line(ctx, r * 1.45, 0, -r * 0.6, 0);
     if (p.def?.prison) {
       // Prison cristalline : cage de pointes autour du noyau,
@@ -7236,7 +7521,7 @@ export function drawProjectile(ctx, p, time = 0) {
     }
   } else if (element === 'air') {
     // Lame de vent : croissant translucide.
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = rgba(cols.color2, 0.9);
     ctx.lineWidth = 4.5;
     ctx.beginPath();
@@ -7252,9 +7537,9 @@ export function drawProjectile(ctx, p, time = 0) {
     // Étincelle traqueuse : sphère électrique avec anneau de visée
     // qui se resserre, par-dessus l'éclair dentelé.
     if (p.def?.homing) {
-      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalCompositeOperation = 'multiply';
       const gradS = ctx.createRadialGradient(0, 0, 1, 0, 0, r * 1.5);
-      gradS.addColorStop(0, 'rgba(255,255,255,0.98)');
+      gradS.addColorStop(0, rgba(cols.color2, 0.95));
       gradS.addColorStop(0.45, rgba(cols.color2, 0.95));
       gradS.addColorStop(1, rgba(cols.color, 0.15));
       ctx.fillStyle = gradS;
@@ -7272,7 +7557,7 @@ export function drawProjectile(ctx, p, time = 0) {
       ctx.globalCompositeOperation = 'source-over';
     }
     // Éclair dentelé, régénéré chaque frame.
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = cols.color2;
     ctx.lineWidth = 3.4;
     ctx.beginPath();
@@ -7292,8 +7577,8 @@ export function drawProjectile(ctx, p, time = 0) {
   } else if (element === 'eau') {
     // Goutte / jet condensé.
     const grad = ctx.createRadialGradient(r * 0.3, -r * 0.3, 1, 0, 0, r * 1.35);
-    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
-    grad.addColorStop(0.4, rgba(cols.color2, 0.9));
+    grad.addColorStop(0, rgba(cols.color2, 0.9));
+    grad.addColorStop(0.4, rgba(cols.color, 0.85));
     grad.addColorStop(1, rgba(cols.color, 0.75));
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -7302,17 +7587,17 @@ export function drawProjectile(ctx, p, time = 0) {
     ctx.quadraticCurveTo(-r * 1.35, 0, -r * 0.9, r * 0.45);
     ctx.quadraticCurveTo(r * 0.3, r * 0.95, r * 1.45, 0);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = 'rgba(242,232,213,0.85)';
     ctx.beginPath();
     ctx.arc(r * 0.45, -r * 0.34, r * 0.2, 0, TAU);
     ctx.fill();
   } else {
     // Feu et repli générique : orbe incandescente qui palpite.
     const flick = 1 + Math.sin(t * 34 + x * 0.08) * 0.14;
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, r * 1.9 * flick);
-    grad.addColorStop(0, 'rgba(255,255,255,0.98)');
-    grad.addColorStop(0.32, rgba(cols.color2, 0.95));
+    grad.addColorStop(0, rgba(cols.color2, 0.95));
+    grad.addColorStop(0.32, rgba(cols.color, 0.9));
     grad.addColorStop(0.68, rgba(cols.color, 0.65));
     grad.addColorStop(1, rgba(cols.color, 0));
     ctx.fillStyle = grad;
@@ -7360,6 +7645,11 @@ export function drawEffect(ctx, e, time = 0) {
   const fade = progress === null ? 1 : clamp(Math.min(progress / 0.12, (1 - progress) / 0.22), 0, 1);
   const grow = progress === null ? 1 : clamp(progress / 0.16, 0, 1);
   const facing = e.facing < 0 ? -1 : 1;
+  // DA1 : famille sprite de l'élément, frame tenue selon la progression.
+  // Forme dominante du sprite = emprise moteur (w/h/radius/range) ;
+  // pointillé réservé au télégraphe (futur), plein = actif.
+  const fam = DA1_FAMILY[e.element];
+  const frame = da1Frame(progress);
 
   ctx.save();
   ctx.lineCap = 'round';
@@ -7403,7 +7693,7 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.setLineDash([]);
       ctx.shadowBlur = 0;
     };
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     if (tele) {
       jag(baseW + 3, rgba(cols.color, 0.35), 0.7 + 0.3 * Math.sin(t * 18));
       jag(baseW, rgba(cols.color2, 0.95), 0.95);
@@ -7419,9 +7709,11 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
+      const [lx, ly] = pts[pts.length - 1];
+      drawSprite(ctx, 'eclair', frame, lx, ly, 150, { alpha: 0.8 * fade });
       jag(baseW * 2.6, rgba(cols.color, 0.4), 0.85);
       jag(baseW * 1.4, rgba(cols.color2, 0.95), 1);
-      jag(Math.max(1.4, baseW * 0.55), 'rgba(255,255,255,0.98)', 1);
+      jag(Math.max(1.4, baseW * 0.55), 'rgba(29,26,22,0.9)', 1);
       // Étincelles aux nœuds du réseau.
       for (const [px, py] of pts) {
         ctx.fillStyle = rgba(cols.color2, 0.9);
@@ -7436,6 +7728,8 @@ export function drawEffect(ctx, e, time = 0) {
     // Sol fracturé : fissures rayonnantes au sol sur toute la largeur
     // des plaques, lueur dans les failles, poussière qui monte.
     const w = num(e.w, 775);
+    drawSprite(ctx, 'rocher', frame, x, y - 26, w * 0.52,
+      { alpha: 0.55 * fade, squashY: 0.42 });
     ctx.fillStyle = rgba(cols.color, 0.30);
     ctx.beginPath();
     ctx.ellipse(x, y + 3, w / 2, 11, 0, 0, TAU);
@@ -7451,7 +7745,7 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.lineTo(fx + 32, y - 2 - hash(i * 409) * 4);
       ctx.stroke();
     }
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = rgba(cols.color2, 0.75);
     ctx.lineWidth = 1.8;
     for (let i = 0; i < 9; i++) {
@@ -7460,30 +7754,52 @@ export function drawEffect(ctx, e, time = 0) {
     }
     ctx.globalCompositeOperation = 'source-over';
   } else if (kind === 'cone') {
-    // Cône de flammes maintenu : triangle évasé depuis la bouche du
-    // lanceur, langues de flamme déterministes, portée = hitbox moteur.
+    // Cône de flammes maintenu : langues de pinceau effilées depuis la
+    // bouche du lanceur, portée et demi-hauteur = hitbox moteur exacte
+    // (30 + dx·0,36). Aucun aplat géométrique : le lavis reste dilué,
+    // les bords sont des traits de pinceau le long des limites.
     const range = num(e.range, num(e.w, 220));
     const halfH = 30 + range * 0.36;
-    ctx.globalCompositeOperation = 'lighter';
+    drawSprite(ctx, fam || 'explosion', frame, x + facing * range * 0.78, y,
+      range * 0.72, { alpha: 0.45 * fade, flip: facing < 0 });
+    ctx.globalCompositeOperation = 'multiply';
+    // Lavis dilué en forme de flamme (pointe effilée, pas de trapèze).
     const grad = ctx.createLinearGradient(x, y, x + facing * range, y);
-    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
-    grad.addColorStop(0.25, rgba(cols.color2, 0.9));
-    grad.addColorStop(0.7, rgba(cols.color, 0.55));
-    grad.addColorStop(1, rgba(cols.color, 0.08));
+    grad.addColorStop(0, rgba(cols.color2, 0.40));
+    grad.addColorStop(0.45, rgba(cols.color, 0.26));
+    grad.addColorStop(1, rgba(cols.color, 0.05));
     ctx.fillStyle = grad;
-    ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 18;
     ctx.beginPath();
-    ctx.moveTo(x, y - 10);
-    ctx.quadraticCurveTo(x + facing * range * 0.55, y - halfH * 0.72,
-      x + facing * range, y - halfH * 0.55);
-    ctx.quadraticCurveTo(x + facing * range * 1.04, y,
-      x + facing * range, y + halfH * 0.55);
-    ctx.quadraticCurveTo(x + facing * range * 0.55, y + halfH * 0.72, x, y + 10);
+    ctx.moveTo(x, y - 9);
+    ctx.quadraticCurveTo(x + facing * range * 0.5, y - halfH * 0.86,
+      x + facing * range * 0.97, y - halfH * 0.52);
+    ctx.quadraticCurveTo(x + facing * range * 1.02, y - halfH * 0.12,
+      x + facing * range * 0.9, y + halfH * 0.18);
+    ctx.quadraticCurveTo(x + facing * range * 0.55, y + halfH * 0.78, x, y + 9);
     ctx.closePath();
     ctx.fill();
-    ctx.shadowBlur = 0;
-    for (let i = 0; i < 16; i++) {
+    // Langues de pinceau effilées, déterministes, dans l'emprise moteur.
+    for (let i = 0; i < 9; i++) {
+      const lane = (i / 8 - 0.5) * 1.7; // -0,85..0,85 de la demi-hauteur
+      const wob = Math.sin(t * 19 + i * 2.7) * 0.08;
+      const tipX = x + facing * range * (0.82 + hash(i * 307) * 0.18);
+      const tipY = y + (lane + wob) * halfH * 0.92;
+      const midX = x + facing * range * 0.45;
+      const midY = y + lane * halfH * 0.55 + Math.sin(t * 23 + i * 1.9) * 5;
+      inkSegment(ctx, x + facing * 6, y + lane * 12, midX, midY,
+        7.5 - Math.abs(lane) * 3, 5.5 - Math.abs(lane) * 2.2,
+        rgba(i % 3 ? cols.color : cols.color2, 0.50 * fade), i * 13 + 5, 0);
+      inkSegment(ctx, midX, midY, tipX, tipY,
+        5.5 - Math.abs(lane) * 2.2, 0.7,
+        rgba(i % 3 ? cols.color : cols.color2, 0.44 * fade), i * 17 + 9, 0);
+    }
+    // Bords = limites exactes, en trait de pinceau effilé, pas en règle.
+    inkSegment(ctx, x, y - 10, x + facing * range, y - halfH * 0.55,
+      2.6, 0.8, rgba(INK, 0.55 * fade), 41, 0);
+    inkSegment(ctx, x, y + 10, x + facing * range, y + halfH * 0.55,
+      2.6, 0.8, rgba(INK, 0.55 * fade), 43, 0);
+    // Braises dans le cône.
+    for (let i = 0; i < 14; i++) {
       const phase = (t * (1.6 + hash(i * 271)) + hash(i * 277)) % 1;
       const fx = x + facing * phase * range;
       const spread = (30 + phase * range * 0.36) * 0.8;
@@ -7491,7 +7807,7 @@ export function drawEffect(ctx, e, time = 0) {
         + Math.sin(t * 17 + i * 2.4) * 4;
       ctx.fillStyle = rgba(i % 3 ? cols.color : cols.color2, 0.8 * (1 - phase));
       ctx.beginPath();
-      ctx.arc(fx, fy, 3 + phase * 9, 0, TAU);
+      ctx.arc(fx, fy, 2.4 + phase * 7, 0, TAU);
       ctx.fill();
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -7500,10 +7816,12 @@ export function drawEffect(ctx, e, time = 0) {
     // queue de braises opposée à la trajectoire.
     const ang = Math.atan2(num(e.vy, 0), num(e.vx, facing));
     const r = num(e.radius, 56);
+    drawSprite(ctx, 'explosion', frame, x, y, r * 2.7,
+      { alpha: 0.62 * fade, rot: ang });
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(ang);
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     const flap = Math.sin(t * 21) * 0.25;
     for (const side of [-1, 1]) {
       ctx.fillStyle = rgba(cols.color, 0.75);
@@ -7536,12 +7854,12 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.fill();
     }
     const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.25);
-    grad.addColorStop(0, 'rgba(255,255,255,0.98)');
-    grad.addColorStop(0.4, rgba(cols.color2, 0.95));
+    grad.addColorStop(0, rgba(cols.color2, 0.95));
+    grad.addColorStop(0.4, rgba(cols.color, 0.9));
     grad.addColorStop(1, rgba(cols.color, 0.25));
     ctx.fillStyle = grad;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 22;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.ellipse(0, 0, r * 1.05, r * 0.72, 0, 0, TAU);
     ctx.fill();
@@ -7552,12 +7870,12 @@ export function drawEffect(ctx, e, time = 0) {
     const h = Math.abs(num(e.h, num(e.height, 190))) * (e.riseTime > 0 ? clamp(num(e.age, 0) / e.riseTime, 0.08, 1) : (0.25 + 0.75 * grow));
     const w = num(e.w, num(e.width, 54));
     const grad = ctx.createLinearGradient(0, y - h, 0, y);
-    grad.addColorStop(0, rgba(cols.color2, 0.95));
-    grad.addColorStop(0.5, rgba(cols.color, 0.8));
-    grad.addColorStop(1, rgba(cols.color, 0.35));
+    grad.addColorStop(0, rgba(cols.color2, 0.42));
+    grad.addColorStop(0.5, rgba(cols.color, 0.38));
+    grad.addColorStop(1, rgba(cols.color, 0.20));
     ctx.fillStyle = grad;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.moveTo(x - w / 2, y);
     ctx.lineTo(x - w * 0.34, y - h);
@@ -7567,7 +7885,7 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.fill();
     ctx.shadowBlur = 0;
     // Filets internes qui montent.
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = rgba(cols.color2, 0.65);
     ctx.lineWidth = 2.4;
     for (let i = 0; i < 4; i++) {
@@ -7577,6 +7895,13 @@ export function drawEffect(ctx, e, time = 0) {
       line(ctx, fx, fy + 20, fx + Math.sin(t * 9 + i) * 3, fy);
     }
     ctx.globalCompositeOperation = 'source-over';
+    if (fam) drawSprite(ctx, fam, frame, x, y - h * 0.52,
+      Math.max(w * 2.3, h * 0.72), { alpha: 0.85 * fade });
+    // Bords verticaux pleins = largeur exacte de la colonne moteur.
+    ctx.strokeStyle = rgba(INK, 0.5 * fade);
+    ctx.lineWidth = 2.2;
+    line(ctx, x - w / 2, y, x - w / 2, y - h);
+    line(ctx, x + w / 2, y, x + w / 2, y - h);
     // Socle.
     ctx.fillStyle = rgba(cols.color, 0.5);
     ctx.beginPath();
@@ -7586,13 +7911,15 @@ export function drawEffect(ctx, e, time = 0) {
     // Vague : (x, y) = base, crête orientée selon facing.
     const w = num(e.w, num(e.width, 170));
     const h = num(e.h, num(e.height, 105)) * (0.4 + 0.6 * grow);
+    drawSprite(ctx, e.element === 'glace' ? 'cristal' : 'vague', frame,
+      x, y - h * 0.48, w * 1.28, { alpha: 0.9 * fade, flip: facing < 0 });
     const grad = ctx.createLinearGradient(0, y - h, 0, y);
-    grad.addColorStop(0, rgba(cols.color2, 0.95));
-    grad.addColorStop(0.55, rgba(cols.color, 0.82));
-    grad.addColorStop(1, rgba(cols.color, 0.4));
+    grad.addColorStop(0, rgba(cols.color2, 0.40));
+    grad.addColorStop(0.55, rgba(cols.color, 0.34));
+    grad.addColorStop(1, rgba(cols.color, 0.18));
     ctx.fillStyle = grad;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 15;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.moveTo(x - facing * w * 0.55, y);
     ctx.quadraticCurveTo(x - facing * w * 0.35, y - h * 0.75, x + facing * w * 0.08, y - h);
@@ -7604,7 +7931,7 @@ export function drawEffect(ctx, e, time = 0) {
     if (e.element === 'glace') {
       // Glacier : crête de pointes de cristal et socle gelé, pas d'écume.
       ctx.fillStyle = rgba(cols.color2, 0.92);
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.strokeStyle = 'rgba(255,250,240,0.85)';
       ctx.lineWidth = 1.6;
       for (let i = 0; i < 7; i++) {
         const fx = x + facing * (w * 0.42 - i * w * 0.13);
@@ -7624,7 +7951,7 @@ export function drawEffect(ctx, e, time = 0) {
       ctx.fill();
     }
     // Écume sur la crête.
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = rgba(cols.color2, 0.9);
     for (let i = 0; i < 9; i++) {
       const fx = x + facing * (w * 0.42 - i * w * 0.075);
@@ -7637,6 +7964,8 @@ export function drawEffect(ctx, e, time = 0) {
   } else if (kind.includes('trap') || kind.includes('piege') || kind.includes('sol')) {
     // Piège au sol : nappe élémentaire + pics / flammes animés.
     const w = num(e.w, num(e.width, 150));
+    if (fam) drawSprite(ctx, fam, frame, x, y - 12, w * 1.02,
+      { alpha: 0.5 * fade, squashY: 0.4 });
     ctx.fillStyle = rgba(cols.color, 0.32);
     ctx.beginPath();
     ctx.ellipse(x, y + 2, w / 2, 10, 0, 0, TAU);
@@ -7646,7 +7975,7 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.beginPath();
     ctx.ellipse(x, y + 2, w / 2, 10, 0, 0, TAU);
     ctx.stroke();
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     const n = Math.max(4, Math.floor(w / 22));
     for (let i = 0; i < n; i++) {
       const fx = x - w / 2 + ((i + 0.5) / n) * w;
@@ -7665,7 +7994,9 @@ export function drawEffect(ctx, e, time = 0) {
     const h = hFull * grow;
     const w = num(e.w, num(e.width, num(e.radius, 60) * 2)); // largeur = diamètre de la zone
     const baseY = y + hFull / 2; // y = centre de la zone, colonne centrée dessus
-    ctx.globalCompositeOperation = 'lighter';
+    drawSprite(ctx, 'tornade', frame, x, y, Math.max(w * 1.45, h * 0.62),
+      { alpha: 0.88 * fade, flip: facing < 0 });
+    ctx.globalCompositeOperation = 'multiply';
     for (let i = 0; i < 11; i++) {
       const f01 = i / 10;
       const ey = baseY - f01 * h;
@@ -7682,16 +8013,21 @@ export function drawEffect(ctx, e, time = 0) {
     const p = progress === null ? (t % 0.7) / 0.7 : progress;
     const maxR = num(e.radius, num(e.r, 130));
     const r = maxR * (0.15 + 0.85 * p);
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = rgba(cols.color2, 0.9 * (1 - p));
+    // Sprite réduit, dilué et poussé vers l'avant : la masse rouge ne
+    // recouvre plus le combattant au centre, l'anneau code dit le rayon.
+    drawSprite(ctx, e.element === 'feu' ? 'explosion' : (fam || 'impact'),
+      da1Frame(p), x + facing * maxR * 0.26, y - maxR * 0.08, maxR * 1.52,
+      { alpha: 0.45 * fade, flip: facing < 0 });
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.strokeStyle = rgba(cols.color2, 0.55 * (1 - p));
     ctx.lineWidth = 7 * (1 - p) + 1.5;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, TAU);
     ctx.stroke();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = rgba(cols.color, 0.5 * (1 - p));
+    ctx.strokeStyle = rgba(cols.color, 0.30 * (1 - p));
     ctx.lineWidth = 16 * (1 - p) + 2;
     ctx.beginPath();
     ctx.arc(x, y, r * 0.82, 0, TAU);
@@ -7733,30 +8069,35 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(ang);
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     const grad = ctx.createLinearGradient(0, 0, len, 0);
     grad.addColorStop(0, rgba(cols.color2, 0.95));
     grad.addColorStop(1, rgba(cols.color, 0.25));
     ctx.fillStyle = grad;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 18;
+    ctx.shadowBlur = 0;
     rr(ctx, 0, -thick / 2, len, thick, thick / 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillStyle = 'rgba(29,26,22,0.85)';
     rr(ctx, 0, -thick * 0.18, len, thick * 0.36, thick * 0.18);
     ctx.fill();
     ctx.restore();
+    if (fam) drawSprite(ctx, fam, frame,
+      x + Math.cos(ang) * len, y + Math.sin(ang) * len, thick * 3.6,
+      { alpha: 0.8 * fade, rot: ang });
   } else if (kind.includes('slash') || kind.includes('lame')) {
     // Arc de lame.
     const r = num(e.radius, num(e.r, 74));
     const sweep = progress === null ? 0.6 : progress;
     const a0 = -1.25 + sweep * 0.7;
     const a1 = a0 + 1.5;
-    ctx.globalCompositeOperation = 'lighter';
+    drawSprite(ctx, 'slash', da1Frame(sweep), x, y, r * 2.3,
+      { alpha: 0.88 * fade, rot: (a0 + a1) / 2 * facing, flip: facing < 0 });
+    ctx.globalCompositeOperation = 'multiply';
     ctx.strokeStyle = rgba(cols.color2, 0.9);
     ctx.lineWidth = 7;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 13;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.arc(x, y, r, facing > 0 ? a0 : Math.PI - a1, facing > 0 ? a1 : Math.PI - a0, facing < 0);
     ctx.stroke();
@@ -7771,6 +8112,7 @@ export function drawEffect(ctx, e, time = 0) {
     // Zone de gel : voile glacé + cristaux.
     const r = num(e.radius, num(e.r, 150)) * grow;
     const ry = (num(e.h, num(e.height, r * 2)) / 2) * grow; // ellipse = zone moteur
+    drawSprite(ctx, 'cristal', frame, x, y, r * 2.05, { alpha: 0.55 * fade });
     const grad = ctx.createRadialGradient(x, y, 8, x, y, r);
     grad.addColorStop(0, rgba(cols.color2, 0.30));
     grad.addColorStop(0.75, rgba(cols.color, 0.16));
@@ -7792,12 +8134,85 @@ export function drawEffect(ctx, e, time = 0) {
         line(ctx, cx - Math.cos(aa) * s, cy - Math.sin(aa) * s, cx + Math.cos(aa) * s, cy + Math.sin(aa) * s);
       }
     }
+  } else if (kind.includes('rain') || kind.includes('pluie')
+      || kind.includes('grele') || kind.includes('meteor')
+      || kind.includes('strikes')) {
+    // Pluie (famille code) : traits d'encre tombants dans la boîte
+    // moteur w×h, bords latéraux pleins = emprise, sprite en tête.
+    const w = num(e.w, num(e.width, 260));
+    const h = num(e.h, num(e.height, 240));
+    if (fam) drawSprite(ctx, fam, frame, x, y - h * 0.42, w * 0.72,
+      { alpha: 0.6 * fade });
+    ctx.strokeStyle = rgba(INK, 0.45 * fade);
+    ctx.lineWidth = 2;
+    line(ctx, x - w / 2, y - h / 2, x - w / 2, y + h / 2);
+    line(ctx, x + w / 2, y - h / 2, x + w / 2, y + h / 2);
+    ctx.globalCompositeOperation = 'multiply';
+    const n = Math.max(8, Math.floor(w / 20));
+    for (let i = 0; i < n; i++) {
+      const phase = (t * (1.5 + hash(i * 401) * 0.9) + hash(i * 409)) % 1;
+      const fx = x - w / 2 + ((i + 0.5) / n) * w + (hash(i * 419) - 0.5) * 12;
+      const fy = y - h / 2 + phase * h;
+      inkSegment(ctx, fx, fy - 20, fx - 4, fy, 2.4, 0.7,
+        rgba(cols.color, 0.85 * fade), i * 3 + 1, 0);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  } else if (kind.includes('dome') || kind.includes('dôme')) {
+    // Dôme (famille code) : arc d'encre plein = frontière, sprite
+    // famille dilué dedans, base au sol.
+    const r = num(e.radius, num(e.r, num(e.w, 220) / 2));
+    if (fam) drawSprite(ctx, fam, frame, x, y - r * 0.42, r * 1.8,
+      { alpha: 0.5 * fade });
+    ctx.fillStyle = rgba(cols.color, 0.14 * fade);
+    ctx.beginPath();
+    ctx.arc(x, y, r, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = rgba(INK, 0.75 * fade);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, y, r, Math.PI, 0);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(cols.color, 0.8 * fade);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.86, Math.PI, 0);
+    ctx.stroke();
+    line(ctx, x - r, y, x + r, y);
+  } else if (kind.includes('aura')) {
+    // Aura (famille code) : lavis multiply + anneau plein interrompu
+    // tournant + glyphes orbitaux. Actif = plein.
+    const r = num(e.radius, num(e.r, num(e.w, 190) / 2));
+    const grad = ctx.createRadialGradient(x, y, 6, x, y, r);
+    grad.addColorStop(0, rgba(cols.color, 0.30 * fade));
+    grad.addColorStop(1, rgba(cols.color, 0));
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = rgba(cols.color, 0.85 * fade);
+    ctx.lineWidth = 2.6;
+    const a0 = t * 2.2;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.92, a0, a0 + Math.PI * 1.5);
+    ctx.stroke();
+    if (e.element) {
+      for (let i = 0; i < 6; i++) {
+        const a = t * 1.7 + (i / 6) * TAU;
+        drawElementGlyph(ctx, e.element, x + Math.cos(a) * r * 0.78,
+          y + Math.sin(a) * r * 0.78, 6.5, a + Math.PI / 2, cols, 0.9 * fade, i * 7);
+      }
+    }
   } else {
     // Zone générique (zone, dash, teleport, recovery, ult...) :
     // disque élémentaire pulsant, anneau rotatif, étincelles déterministes.
     const r = num(e.radius, num(e.r, num(e.w, 190) / 2)) * (0.35 + 0.65 * grow);
     const ry = (num(e.h, num(e.height, num(e.radius, 95) * 2)) / 2) * (0.35 + 0.65 * grow);
     const pulse = 0.9 + 0.1 * Math.sin(t * 6);
+    if (fam) drawSprite(ctx, kind.includes('dash') ? 'slash' : fam, frame,
+      x, y, r * 2.18, { alpha: 0.8 * fade, flip: facing < 0 });
     const grad = ctx.createRadialGradient(x, y, 6, x, y, r * pulse);
     grad.addColorStop(0, rgba(cols.color2, 0.34));
     grad.addColorStop(0.65, rgba(cols.color, 0.18));
@@ -7806,18 +8221,20 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.beginPath();
     ctx.ellipse(x, y, r * pulse, ry * pulse, 0, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = rgba(cols.color2, 0.8);
-    ctx.lineWidth = 2.6;
-    ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 11;
-    ctx.setLineDash([26, 16]);
-    ctx.lineDashOffset = -t * 46;
+    // Frontière pleine interrompue tournante = emprise active exacte.
+    ctx.strokeStyle = rgba(INK, 0.55);
+    ctx.lineWidth = 2.4;
+    const ga0 = -t * 1.8;
     ctx.beginPath();
-    ctx.ellipse(x, y, r * 0.92 * pulse, ry * 0.92 * pulse, 0, 0, TAU);
+    ctx.ellipse(x, y, r * 0.96 * pulse, ry * 0.96 * pulse, 0, ga0, ga0 + Math.PI * 1.55);
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.strokeStyle = rgba(cols.color, 0.75);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 0.88 * pulse, ry * 0.88 * pulse, 0, ga0 + Math.PI, ga0 + Math.PI * 2.4);
+    ctx.stroke();
     ctx.shadowBlur = 0;
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = rgba(cols.color2, 0.85);
     for (let i = 0; i < 14; i++) {
       const a = hash(i * 137) * TAU + t * (0.5 + hash(i * 139));
@@ -7835,6 +8252,10 @@ export function drawEffect(ctx, e, time = 0) {
   // Arc électrique, rupture et phénix ont déjà leur silhouette propre.
   if (e.element && kind !== 'arc' && kind !== 'reseau-orage'
       && kind !== 'rupture' && kind !== 'phenix'
+      && !kind.includes('explosion') && !kind.includes('ring')
+      && !kind.includes('tornado') && !kind.includes('wave')
+      && !kind.includes('vague') && !kind.includes('pillar')
+      && !kind.includes('pilier') && !kind.includes('geyser')
       && !(kind === 'cone' && e.element === 'feu')) {
     const mw = num(e.w, num(e.width, num(e.range, num(e.radius, 95) * 2)));
     const mh = num(e.h, num(e.height, num(e.radius, 70) * 1.5));
@@ -7854,7 +8275,7 @@ export function drawEffect(ctx, e, time = 0) {
     const rp = progress / 0.4;
     const baseR = num(e.radius, num(e.w, num(e.width, 150)) / 2);
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     ctx.globalAlpha = fade * (1 - rp) * 0.8;
     ctx.strokeStyle = rgba(cols.color2, 0.9);
     ctx.lineWidth = 5 * (1 - rp) + 1.2;
@@ -7864,7 +8285,7 @@ export function drawEffect(ctx, e, time = 0) {
     ctx.restore();
   }
   ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalCompositeOperation = 'multiply';
   const emberBaseY = kind.includes('pillar') || kind.includes('wave') || kind.includes('trap') ? y : y + num(e.radius, 60) * 0.5;
   const emberW = num(e.w, num(e.width, num(e.radius, 90) * 1.6));
   for (let i = 0; i < 8; i++) {
@@ -7907,6 +8328,13 @@ export function drawObject(ctx, o, time = 0) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.globalAlpha = armed ? 1 : 0.45 + 0.3 * Math.sin(t * 16);
+  // Fond sprite DA1 (multiply) pour les objets non-plateformes :
+  // la forme code reste la frontière lisible de la boîte moteur.
+  if (!o.platform) {
+    const fam = DA1_FAMILY[o.element];
+    if (fam) drawSprite(ctx, fam, armed ? 1 : 0, x, y,
+      Math.max(w, h) * 1.85, { alpha: 0.42 * lifeK });
+  }
 
   if (o.platform) {
     // Plateforme temporaire : dalle élémentaire, dessus = surface solide.
@@ -7916,22 +8344,22 @@ export function drawObject(ctx, o, time = 0) {
       // dessus = surface solide moteur, éclate à l'expiration.
       const squash = 1 + Math.sin(t * 14) * 0.05;
       const gradB = ctx.createRadialGradient(x - w * 0.18, top + 4, 2, x, y, w * 0.55);
-      gradB.addColorStop(0, 'rgba(255,255,255,0.75)');
+      gradB.addColorStop(0, 'rgba(242,232,213,0.8)');
       gradB.addColorStop(0.55, rgba(cols.color2, 0.35));
       gradB.addColorStop(1, rgba(cols.color, 0.55));
       ctx.fillStyle = gradB;
       ctx.strokeStyle = rgba(cols.color2, 0.95);
       ctx.lineWidth = 2.4;
       ctx.shadowColor = cols.glow;
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = 0;
       ctx.beginPath();
       ctx.ellipse(x, y, (w / 2) * squash, (h / 2 + 8) / squash, 0, 0, TAU);
       ctx.fill();
       ctx.stroke();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = 'rgba(29,26,22,0.65)';
       line(ctx, x - w / 2 + 6, top + 2, x + w / 2 - 6, top + 2);
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillStyle = 'rgba(242,232,213,0.9)';
       ctx.beginPath();
       ctx.arc(x - w * 0.24, y - 4, 4.5, 0, TAU);
       ctx.fill();
@@ -7940,14 +8368,14 @@ export function drawObject(ctx, o, time = 0) {
       // surface solide moteur, pointes sous la dalle, fissures
       // quand la durée s'épuise.
       const gradD = ctx.createLinearGradient(0, top, 0, top + h + 14);
-      gradD.addColorStop(0, 'rgba(255,255,255,0.95)');
+      gradD.addColorStop(0, 'rgba(242,232,213,0.95)');
       gradD.addColorStop(0.35, rgba(cols.color2, 0.92));
       gradD.addColorStop(1, rgba(cols.color, 0.6));
       ctx.fillStyle = gradD;
       ctx.strokeStyle = rgba(cols.color2, 0.95);
       ctx.lineWidth = 2;
       ctx.shadowColor = cols.glow;
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = 0;
       ctx.beginPath();
       ctx.moveTo(x - w / 2, top + 3);
       ctx.lineTo(x - w * 0.34, top);
@@ -7961,7 +8389,7 @@ export function drawObject(ctx, o, time = 0) {
       ctx.fill();
       ctx.stroke();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = 'rgba(29,26,22,0.7)';
       ctx.lineWidth = 2.4;
       line(ctx, x - w * 0.34, top + 1.5, x + w * 0.36, top + 1.5);
       ctx.strokeStyle = 'rgba(20,60,90,0.45)';
@@ -7984,7 +8412,7 @@ export function drawObject(ctx, o, time = 0) {
       grad2.addColorStop(1, rgba(cols.color, 0.75));
       ctx.fillStyle = grad2;
       ctx.shadowColor = cols.glow;
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = 0;
       ctx.beginPath();
       ctx.moveTo(x - w / 2, top);
       ctx.lineTo(x + w / 2, top);
@@ -7992,7 +8420,7 @@ export function drawObject(ctx, o, time = 0) {
       ctx.closePath();
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.strokeStyle = 'rgba(29,26,22,0.65)';
       ctx.lineWidth = 2.4;
       line(ctx, x - w / 2 + 3, top + 1.5, x + w / 2 - 3, top + 1.5);
       ctx.strokeStyle = 'rgba(20,12,5,0.55)';
@@ -8008,7 +8436,7 @@ export function drawObject(ctx, o, time = 0) {
       grad3.addColorStop(1, rgba(cols.color, 0.55));
       ctx.fillStyle = grad3;
       ctx.shadowColor = cols.glow;
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = 0;
       ctx.beginPath();
       ctx.moveTo(x - w / 2, top + 3);
       ctx.lineTo(x - w * 0.36, top);
@@ -8019,7 +8447,7 @@ export function drawObject(ctx, o, time = 0) {
       ctx.closePath();
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.strokeStyle = 'rgba(29,26,22,0.65)';
       ctx.lineWidth = 2.4;
       line(ctx, x - w * 0.36, top + 1.5, x + w * 0.38, top + 1.5);
       ctx.strokeStyle = 'rgba(20,12,5,0.5)';
@@ -8040,11 +8468,11 @@ export function drawObject(ctx, o, time = 0) {
     grad.addColorStop(1, rgba(cols.color, 0.45));
     ctx.fillStyle = grad;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 12;
+    ctx.shadowBlur = 0;
     rr(ctx, x - w / 2, top, w, h, 6);
     ctx.fill();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.strokeStyle = 'rgba(29,26,22,0.65)';
     ctx.lineWidth = 2.4;
     line(ctx, x - w / 2 + 4, top + 2, x + w / 2 - 4, top + 2);
     // Fissures quand la durée s'épuise.
@@ -8063,13 +8491,11 @@ export function drawObject(ctx, o, time = 0) {
     const baseY = y + h / 2;
     const gradS = ctx.createLinearGradient(x - w / 2, baseY, x + w / 2, baseY);
     gradS.addColorStop(0, rgba(cols.color, 0.75));
-    gradS.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+    gradS.addColorStop(0.5, rgba(cols.color2, 0.85));
     gradS.addColorStop(1, rgba(cols.color, 0.8));
     ctx.fillStyle = gradS;
-    ctx.strokeStyle = rgba(cols.color2, 0.95);
+    ctx.strokeStyle = 'rgba(29,26,22,0.65)';
     ctx.lineWidth = 2;
-    ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 12;
     ctx.beginPath();
     ctx.moveTo(x, y - h / 2);
     ctx.lineTo(x + w * 0.34, baseY - h * 0.3);
@@ -8080,7 +8506,7 @@ export function drawObject(ctx, o, time = 0) {
     ctx.fill();
     ctx.stroke();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.strokeStyle = 'rgba(29,26,22,0.55)';
     line(ctx, x, y - h / 2 + 4, x, baseY - 4);
     ctx.strokeStyle = 'rgba(20,60,90,0.4)';
     line(ctx, x - w * 0.2, baseY - h * 0.45, x - w * 0.34, baseY - 2);
@@ -8090,14 +8516,14 @@ export function drawObject(ctx, o, time = 0) {
     // sol ou en vol, hauteur selon la durée restante.
     const baseY = y + h / 2;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 8;
+    ctx.shadowBlur = 0;
     const n = 6;
     for (let i = 0; i < n; i++) {
       const fx = x - w / 2 + ((i + 0.5) / n) * w;
       const fh = (14 + hash(i * 463) * 22) * Math.max(0.25, lifeK);
       const lean = (hash(i * 467) - 0.5) * 14;
       ctx.fillStyle = rgba(i % 2 ? cols.color2 : cols.color, 0.9);
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.strokeStyle = 'rgba(29,26,22,0.65)';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.moveTo(fx - 8, baseY);
@@ -8164,7 +8590,7 @@ export function drawObject(ctx, o, time = 0) {
       ctx.lineTo(bx + 13, baseY);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.strokeStyle = 'rgba(242,232,213,0.7)';
       ctx.lineWidth = 1.6;
       line(ctx, bx - 8, baseY - 11, bx + 7, baseY - 13);
     }
@@ -8198,7 +8624,7 @@ export function drawObject(ctx, o, time = 0) {
     }
   } else if (type.includes('trainee') || type.includes('trainée')) {
     // Traînée basse éphémère : nappe de flammes au ras du sol.
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = rgba(cols.color, 0.4 * lifeK);
     ctx.beginPath();
     ctx.ellipse(x, y + h / 2 - 2, w / 2, 8, 0, 0, TAU);
@@ -8232,7 +8658,7 @@ export function drawObject(ctx, o, time = 0) {
     ctx.ellipse(x, y, triggerR, triggerR * 0.8, 0, 0, TAU);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     for (let i = 0; i < 5; i++) {
       const yy = y + r * tall * 0.75 - i * r * tall * 0.36;
       const rr2 = r * (0.45 + i * 0.17);
@@ -8245,7 +8671,7 @@ export function drawObject(ctx, o, time = 0) {
     ctx.globalCompositeOperation = 'source-over';
     if (o.fuse != null && o.spec?.fuse) {
       const fk = clamp(o.fuse / o.spec.fuse, 0, 1);
-      ctx.strokeStyle = fk < 0.25 ? '#ef4444' : rgba(cols.color2, 0.95);
+      ctx.strokeStyle = fk < 0.25 ? '#c73e1d' : rgba(cols.color2, 0.95);
       ctx.lineWidth = 3.4;
       ctx.beginPath();
       ctx.arc(x, y, r + 8, -Math.PI / 2, -Math.PI / 2 + fk * TAU);
@@ -8255,7 +8681,7 @@ export function drawObject(ctx, o, time = 0) {
     // Lame détachée / impact sous vide : croissant de pression ou
     // anneau d'air comprimé au sol, sens du déplacement lisible.
     const dir = Math.sign(num(o.vx, 1)) || 1;
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     if (type.includes('lame')) {
       ctx.strokeStyle = rgba(cols.color2, 0.92 * lifeK);
       ctx.lineWidth = 5;
@@ -8296,17 +8722,17 @@ export function drawObject(ctx, o, time = 0) {
     ctx.stroke();
     ctx.setLineDash([]);
     const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, 2, x, y, r);
-    grad.addColorStop(0, 'rgba(255,255,255,0.85)');
+    grad.addColorStop(0, 'rgba(242,232,213,0.9)');
     grad.addColorStop(0.45, rgba(cols.color2, 0.55));
     grad.addColorStop(1, rgba(cols.color, 0.75));
     ctx.fillStyle = grad;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, TAU);
     ctx.fill();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.strokeStyle = 'rgba(29,26,22,0.6)';
     for (let i = 0; i < 3; i++) {
       ctx.lineWidth = 2.6 - i * 0.5;
       ctx.beginPath();
@@ -8316,7 +8742,7 @@ export function drawObject(ctx, o, time = 0) {
     }
     if (o.fuse != null && o.spec?.fuse) {
       const fk = clamp(o.fuse / o.spec.fuse, 0, 1);
-      ctx.strokeStyle = fk < 0.25 ? '#ef4444' : rgba(cols.color2, 0.95);
+      ctx.strokeStyle = fk < 0.25 ? '#c73e1d' : rgba(cols.color2, 0.95);
       ctx.lineWidth = 3.4;
       ctx.beginPath();
       ctx.arc(x, y, r + 7, -Math.PI / 2, -Math.PI / 2 + fk * TAU);
@@ -8326,7 +8752,7 @@ export function drawObject(ctx, o, time = 0) {
     // Vague basse voyageuse / splash latéral : nappe d'eau au ras du
     // sol, crête écumante dans le sens du déplacement.
     const dir = Math.sign(num(o.vx, 1)) || 1;
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     const grad = ctx.createLinearGradient(x, y - h / 2, x, y + h / 2);
     grad.addColorStop(0, rgba(cols.color2, 0.9));
     grad.addColorStop(1, rgba(cols.color, 0.55));
@@ -8337,7 +8763,7 @@ export function drawObject(ctx, o, time = 0) {
     ctx.quadraticCurveTo(x + dir * w * 0.55, y - h * 0.1, x + w / 2, y + h / 2);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillStyle = 'rgba(242,232,213,0.95)';
     const n = Math.max(4, Math.floor(w / 18));
     for (let i = 0; i < n; i++) {
       const fx = x - w / 2 + ((i + 0.5) / n) * w;
@@ -8351,7 +8777,7 @@ export function drawObject(ctx, o, time = 0) {
     // Bulle : sphère translucide, reflet, anneau de zone.
     const r = Math.max(w, h) / 2;
     const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, 2, x, y, r);
-    grad.addColorStop(0, 'rgba(255,255,255,0.5)');
+    grad.addColorStop(0, 'rgba(242,232,213,0.55)');
     grad.addColorStop(0.6, rgba(cols.color2, 0.22));
     grad.addColorStop(1, rgba(cols.color, 0.4));
     ctx.fillStyle = grad;
@@ -8361,7 +8787,7 @@ export function drawObject(ctx, o, time = 0) {
     ctx.arc(x, y, r, 0, TAU);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = 'rgba(242,232,213,0.9)';
     ctx.beginPath();
     ctx.arc(x - r * 0.35, y - r * 0.4, r * 0.16, 0, TAU);
     ctx.fill();
@@ -8379,7 +8805,7 @@ export function drawObject(ctx, o, time = 0) {
     }
     if (o.fuse != null && o.spec?.fuse) {
       const fk = clamp(o.fuse / o.spec.fuse, 0, 1);
-      ctx.strokeStyle = fk < 0.25 ? '#ef4444' : rgba(cols.color2, 0.95);
+      ctx.strokeStyle = fk < 0.25 ? '#c73e1d' : rgba(cols.color2, 0.95);
       ctx.lineWidth = 3.2;
       ctx.beginPath();
       ctx.arc(x, y, r + 6, -Math.PI / 2, -Math.PI / 2 + fk * TAU);
@@ -8412,10 +8838,10 @@ export function drawObject(ctx, o, time = 0) {
       Math.PI * 0.15 + lifeK * Math.PI * 1.7);
     ctx.stroke();
     // Pointe-orbe.
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     const pulseB = relayReady ? 1 + Math.sin(t * 10) * 0.18 : 0.72;
     const gradB2 = ctx.createRadialGradient(x, tipY, 1, x, tipY, 20 * pulseB);
-    gradB2.addColorStop(0, 'rgba(255,255,255,0.98)');
+    gradB2.addColorStop(0, 'rgba(242,232,213,0.98)');
     gradB2.addColorStop(0.4, rgba(cols.color2, relayReady ? 0.95 : 0.5));
     gradB2.addColorStop(1, rgba(cols.color, 0));
     ctx.fillStyle = gradB2;
@@ -8440,14 +8866,14 @@ export function drawObject(ctx, o, time = 0) {
     // sol) : segment dentelé horizontal dans la boîte moteur,
     // fondu avec la vie restante.
     const dirL = num(o.spec?.dir, 1) >= 0 ? 1 : -1;
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     for (const [width, style] of [[7, rgba(cols.color, 0.4 * lifeK)],
         [3.4, rgba(cols.color2, 0.95 * lifeK)],
-        [1.6, `rgba(255,255,255,${0.95 * lifeK})`]]) {
+        [1.6, `rgba(29,26,22,${0.9 * lifeK})`]]) {
       ctx.strokeStyle = style;
       ctx.lineWidth = width;
       ctx.shadowColor = cols.glow;
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = 0;
       ctx.beginPath();
       const n = 7;
       for (let j = 0; j <= n; j++) {
@@ -8477,15 +8903,15 @@ export function drawObject(ctx, o, time = 0) {
       ctx.setLineDash([]);
     }
     const pulse = 1 + Math.sin(t * 9 + x * 0.05) * 0.1;
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'multiply';
     const grad = ctx.createRadialGradient(x, y, 1, x, y, Math.max(w, h) * 0.85 * pulse);
-    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
-    grad.addColorStop(0.35, rgba(cols.color2, 0.9));
+    grad.addColorStop(0, rgba(cols.color2, 0.92));
+    grad.addColorStop(0.35, rgba(cols.color, 0.88));
     grad.addColorStop(0.75, rgba(cols.color, 0.55));
     grad.addColorStop(1, rgba(cols.color, 0));
     ctx.fillStyle = grad;
     ctx.shadowColor = cols.glow;
-    ctx.shadowBlur = 14;
+    ctx.shadowBlur = 0;
     ctx.beginPath();
     ctx.ellipse(x, y, w * 0.62 * pulse, h * 0.72 * pulse, 0, 0, TAU);
     ctx.fill();
@@ -8507,7 +8933,7 @@ export function drawObject(ctx, o, time = 0) {
     // Mèche : jauge de fuse qui se consume autour de la braise.
     if (o.fuse != null && o.spec?.fuse) {
       const fk = clamp(o.fuse / o.spec.fuse, 0, 1);
-      ctx.strokeStyle = fk < 0.25 ? '#ef4444' : rgba(cols.color2, 0.95);
+      ctx.strokeStyle = fk < 0.25 ? '#c73e1d' : rgba(cols.color2, 0.95);
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(x, y, Math.max(w, h) * 0.72, -Math.PI / 2,
@@ -8518,10 +8944,14 @@ export function drawObject(ctx, o, time = 0) {
   // PV destructible : barre au-dessus de l'objet.
   if (o.hp != null && o.maxHp > 0) {
     const bw = Math.max(34, w);
-    ctx.fillStyle = 'rgba(8,12,22,0.75)';
+    ctx.fillStyle = 'rgba(242,232,213,0.9)';
     rr(ctx, x - bw / 2, y - h / 2 - 13, bw, 5, 2.5);
     ctx.fill();
-    ctx.fillStyle = cols.color2;
+    ctx.strokeStyle = 'rgba(29,26,22,0.8)';
+    ctx.lineWidth = 1;
+    rr(ctx, x - bw / 2, y - h / 2 - 13, bw, 5, 2.5);
+    ctx.stroke();
+    ctx.fillStyle = cols.color;
     rr(ctx, x - bw / 2 + 1, y - h / 2 - 12,
       (bw - 2) * clamp(o.hp / o.maxHp, 0, 1), 3, 1.5);
     ctx.fill();
@@ -8546,16 +8976,24 @@ export function drawSurface(ctx, s, time = 0) {
   grad.addColorStop(0.18, rgba(cols.color, 0.42));
   grad.addColorStop(0.82, rgba(cols.color, 0.42));
   grad.addColorStop(1, rgba(cols.color, 0));
+  ctx.globalCompositeOperation = 'multiply';
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.ellipse(x, y + 3, w / 2, 9, 0, 0, TAU);
   ctx.fill();
-  ctx.strokeStyle = rgba(cols.color2, 0.75);
+  ctx.globalCompositeOperation = 'source-over';
+  // Frontière pleine = emprise exacte de la surface moteur.
+  ctx.strokeStyle = rgba(INK, 0.6);
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.ellipse(x, y + 3, w / 2, 9, 0, 0, TAU);
   ctx.stroke();
-  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = rgba(cols.color, 0.8);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(x, y + 3, w / 2 - 3, 7, 0, 0, TAU);
+  ctx.stroke();
+  ctx.globalCompositeOperation = 'multiply';
   const n = Math.max(5, Math.floor(w / 34));
   for (let i = 0; i < n; i++) {
     const fx = x - w / 2 + ((i + 0.5) / n) * w;
@@ -8582,9 +9020,9 @@ export function drawSurface(ctx, s, time = 0) {
       ctx.arc(fx, y + 2 - phase * 7, 2.5 + phase * 3.5, 0, TAU);
       ctx.fill();
     } else {
-      // Eau / générique : vaguelettes qui glissent.
+      // Eau / générique : arcs seigaiha indigo qui glissent.
       const off = Math.sin(t * 3.4 + i * 1.7) * 6;
-      ctx.strokeStyle = rgba(cols.color2, 0.8);
+      ctx.strokeStyle = rgba(cols.color, 0.85);
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(fx + off, y + 4, 9, Math.PI * 1.08, Math.PI * 1.92);
@@ -8634,7 +9072,9 @@ function normalizeTrainingEntry(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const category = raw.category
     || (raw.kind === 'hurtbox' ? 'hurt' : 'entities');
-  const phase = raw.phase || 'active';
+  // Une hurtbox est verte par catégorie, quelle que soit la phase
+  // fournie par l'appelant (jamais rose « actif » contre la légende).
+  const phase = category === 'hurt' ? 'hurt' : (raw.phase || 'active');
   const entry = {
     category, kind: raw.kind || 'box', phase,
     label: raw.label || '', damage: raw.damage ?? null,
@@ -8720,6 +9160,7 @@ export function trainingGeometry(fighters, options) {
 }
 
 function trainingStyleFor(entry) {
+  if (entry.category === 'hurt') return TRAINING_PHASE_STYLES.hurt;
   if (entry.category === 'entities' && entry.phase === 'active') {
     return TRAINING_PHASE_STYLES.entity;
   }
@@ -8769,7 +9210,7 @@ function trainingEntryLabel(entry) {
   return parts.join(' · ');
 }
 
-function drawTrainingLabel(ctx, entry, ui) {
+function drawTrainingLabel(ctx, entry, ui, placed = []) {
   const text = trainingEntryLabel(entry);
   if (!text) return;
   const style = trainingStyleFor(entry);
@@ -8777,15 +9218,25 @@ function drawTrainingLabel(ctx, entry, ui) {
   ctx.font = `700 ${11 * ui}px system-ui, sans-serif`;
   const tw = ctx.measureText ? ctx.measureText(text).width : text.length * 6.5 * ui;
   const padX = 5 * ui, h = 16 * ui;
-  const x = entry.x + entry.w / 2 - (tw + padX * 2) / 2;
-  const y = entry.y - h - 3 * ui;
-  ctx.fillStyle = 'rgba(4,8,16,0.82)';
+  const w = tw + padX * 2;
+  const x = entry.x + entry.w / 2 - w / 2;
+  let y = entry.y - h - 3 * ui;
+  // Anti-chevauchement : remonter par paliers tant que le rectangle
+  // croise une étiquette ou un panneau déjà placé (borné, déterministe).
+  for (let guard = 0; guard < 8; guard++) {
+    const hit = placed.find((r) => x < r.x + r.w && x + w > r.x
+      && y < r.y + r.h && y + h > r.y);
+    if (!hit) break;
+    y = hit.y - h - 3 * ui;
+  }
+  placed.push({ x, y, w, h });
+  ctx.fillStyle = 'rgba(242,232,213,0.94)';
   ctx.strokeStyle = style.stroke;
   ctx.lineWidth = 1 * ui;
-  rr(ctx, x, y, tw + padX * 2, h, 4 * ui);
+  rr(ctx, x, y, w, h, 4 * ui);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = 'rgba(240,246,255,0.96)';
+  ctx.fillStyle = 'rgba(29,26,22,0.96)';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, entry.x + entry.w / 2, y + h / 2 + 0.5 * ui);
@@ -8806,8 +9257,8 @@ function drawTrainingLegend(ctx, legend, ui) {
     ? ctx.measureText(r.legend).width : r.legend.length * 6.5 * ui)));
   const w = pad * 2 + sw + 7 * ui + textW;
   const h = pad * 2 + rows.length * rowH;
-  ctx.fillStyle = 'rgba(4,8,16,0.80)';
-  ctx.strokeStyle = 'rgba(148,184,230,0.55)';
+  ctx.fillStyle = 'rgba(242,232,213,0.94)';
+  ctx.strokeStyle = 'rgba(29,26,22,0.65)';
   ctx.lineWidth = 1.2 * ui;
   rr(ctx, legend.x, legend.y, w, h, 8 * ui);
   ctx.fill();
@@ -8825,7 +9276,7 @@ function drawTrainingLegend(ctx, legend, ui) {
     ctx.fill();
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(232,240,255,0.95)';
+    ctx.fillStyle = 'rgba(29,26,22,0.95)';
     ctx.fillText(style.legend, legend.x + pad + sw + 7 * ui, y + rowH / 2);
   });
   ctx.restore();
@@ -8849,13 +9300,13 @@ function drawVelocityVector(ctx, f, accent, ui = 1) {
     const ey = y + vy * scale;
     const ux = vx / speed;
     const uy = vy / speed;
-    ctx.strokeStyle = 'rgba(3,6,12,0.9)';
+    ctx.strokeStyle = 'rgba(242,232,213,0.92)';
     ctx.lineWidth = 6 * ui;
     line(ctx, x, y, ex, ey);
-    ctx.strokeStyle = '#7dd3fc';
+    ctx.strokeStyle = '#274156';
     ctx.lineWidth = 3 * ui;
     line(ctx, x, y, ex, ey);
-    ctx.fillStyle = '#e0f2fe';
+    ctx.fillStyle = '#1d1a16';
     ctx.beginPath();
     ctx.moveTo(ex + ux * 7 * ui, ey + uy * 7 * ui);
     ctx.lineTo(ex - ux * 9 * ui - uy * 6 * ui, ey - uy * 9 * ui + ux * 6 * ui);
@@ -8890,7 +9341,18 @@ export function drawTrainingOverlay(ctx, fighters, options) {
   const order = { hurt: 0, entities: 1, hit: 2 };
   const sorted = [...entries].sort((a, b) => (order[a.category] ?? 1) - (order[b.category] ?? 1));
   for (const entry of sorted) drawTrainingEntry(ctx, entry, ui);
-  if (showLabels) for (const entry of sorted) drawTrainingLabel(ctx, entry, ui);
+  // Rectangles des panneaux combattants réservés d'abord : les
+  // étiquettes de boîtes s'empilent au-dessus sans les recouvrir.
+  const placed = [];
+  if (showLabels) {
+    list.forEach((f) => {
+      if (!f || typeof f !== 'object') return;
+      placed.push({ x: num(f.x, 0) - 86 * ui, y: num(f.y, 0) - 178 * ui,
+        w: 172 * ui, h: 42 * ui });
+      placed.push({ x: num(f.x, 0) - 19, y: num(f.y, 0) - 148, w: 38, h: 42 });
+    });
+    for (const entry of sorted) drawTrainingLabel(ctx, entry, ui, placed);
+  }
 
   list.forEach((f, index) => {
     if (!f || typeof f !== 'object') return;
@@ -8921,7 +9383,7 @@ export function drawTrainingOverlay(ctx, fighters, options) {
     const panelH = 42 * ui;
     const panelX = x - panelW / 2;
     const panelY = y - 178 * ui;
-    ctx.fillStyle = 'rgba(4,8,16,0.78)';
+    ctx.fillStyle = 'rgba(242,232,213,0.94)';
     ctx.strokeStyle = rgba(cols.color, 0.72);
     ctx.lineWidth = 1.4 * ui;
     rr(ctx, panelX, panelY, panelW, panelH, 7 * ui);
@@ -8933,7 +9395,7 @@ export function drawTrainingOverlay(ctx, fighters, options) {
     ctx.fillStyle = accent;
     ctx.fillText(title, x, panelY + 13 * ui);
     ctx.font = `600 ${10.5 * ui}px system-ui, sans-serif`;
-    ctx.fillStyle = 'rgba(226,238,255,0.92)';
+    ctx.fillStyle = 'rgba(29,26,22,0.92)';
     ctx.fillText(detail, x, panelY + 30 * ui);
     ctx.restore();
   });

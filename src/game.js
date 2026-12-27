@@ -17,7 +17,26 @@ const GRAVITY = 1750, MAX_FALL = 920;
 // +27 %), +120 en haut, +100 en bas. KNOCKBACK_MUL inchangé cette
 // vague : les seuils KO reculent d'autant, mesurés avant/après dans
 // tests/smoke.mjs (section blast/knockback + seuils réels D/équilibrage).
-const BLAST = { left: -1180, right: 1180, top: -960, bottom: 780 };
+// Vague 2 limites (playtest 2026-12-27 : saut + spécial haut Air sortait
+// par le haut, auto-éjection). Apex mesurés moteur réel, entrées
+// clavier, depuis la plateforme haute (y=-300), combo maximal fini
+// (spécial haut au sol, qui ne consomme pas la récupération, + double
+// saut à l'apex + spécial haut aérien à l'apex) : Air -1690, Terre
+// -1410, Feu -1315, Glace -1306 ; Eau (saut + double saut + lasso,
+// repli) -869 ; Foudre (saut + double saut + téléport) -1236 sans
+// clamp. Saut + double saut + spécial haut seuls : Air -1339, Foudre
+// -1236, Feu -1155, Terre -1075, Glace -1053, Eau -869 — cinq éléments
+// sur six franchissaient l'ancien haut -960. Nouveau haut : -1850,
+// soit 160 px de marge au-delà de l'apex maximal (Air -1690) et
+// >= 440 px pour les cinq autres. Côtés/bas inchangés, mesurés :
+// spécial avant sortant depuis le bord (x=420) + freinage = extent
+// max 923 (Terre), marge 257 px ; aucun combo de récupération ne
+// descend sous la scène. Exception connue, hors limites : le repli du
+// lasso Eau rend la récupération à chaque whiff, la chaîne monte de
+// ~98 px par cycle sans borne — aucun haut fini ne la contient, le
+// correctif relève de la mécanique du lasso, pas des limites.
+// Seuils KO haut mesurés avant/après dans tests/smoke.mjs.
+const BLAST = { left: -1180, right: 1180, top: -1850, bottom: 780 };
 // Éjection globale +10 % (playtest : frappes plus franches), appliquée
 // dans applyHit à toute éjection (légères, spéciaux, projectiles,
 // entités, projection de grab, ultimes) et au push d'Eau. Le hitstun,
@@ -4814,9 +4833,13 @@ const CAM = {
   // blast (+160/-120/+100) : l'écart borne->limite reste 260 px en x,
   // 140 px en y, pour suivre une récupération profonde/haute sans
   // coller le combattant au bord du cadre.
-  minScale: 0.35, maxScale: 1.02,
+  // Vague 2 (haut -1850) : écart extrême complet 2360×2630 px, zoom
+  // arrière jusqu'à 0,25 (590×658 px d'écran, coins opposés tenus) ;
+  // borne centre haute décalée du même delta que la blast (-890) :
+  // -1710, écart borne->limite inchangé (140 px).
+  minScale: 0.25, maxScale: 1.02,
   marginX: 40, feetTop: 150, feetBottom: H - 36, // cadre écran des pieds (tête ~115 px au-dessus)
-  boundX: 920, boundYMin: -820, boundYMax: 640,
+  boundX: 920, boundYMin: -1710, boundYMax: 640,
   weightDown: 2.4, weightUp: 3.0, respawnLead: 0.6,
 };
 function camPoint(f) {
@@ -4904,6 +4927,7 @@ function updateCamera(dt, fighters) {
   // Confinement : intervalle de centre gardant chaque vivant dans le
   // cadre ; marge relâchée tant que son poids de cadrage remonte.
   let loX = -Infinity, hiX = Infinity, loY = -Infinity, hiY = Infinity;
+  let minFX = Infinity, maxFX = -Infinity, minFY = Infinity, maxFY = -Infinity;
   fighters.forEach((f, i) => {
     if (f.dead) return;
     const slack = (1 - cam.weights[i]) * 260; // px écran tolérés hors cadre en transition
@@ -4911,11 +4935,18 @@ function updateCamera(dt, fighters) {
     loX = Math.max(loX, f.x - mx); hiX = Math.min(hiX, f.x + mx);
     loY = Math.max(loY, f.y - (CAM.feetBottom - H / 2 + slack) / cam.scale);
     hiY = Math.min(hiY, f.y + (H / 2 - CAM.feetTop + slack) / cam.scale);
+    minFX = Math.min(minFX, f.x); maxFX = Math.max(maxFX, f.x);
+    minFY = Math.min(minFY, f.y); maxFY = Math.max(maxFY, f.y);
   });
+  // Intervalle infaisable (coins opposés vague 2 : écart vertical
+  // 2630 px au zoom plancher 0,25, les marges pieds/tête ne tiennent
+  // plus ensemble) : centrer sur le milieu des combattants, qui les
+  // garde tous dans le cadre, plutôt que sur le milieu de
+  // l'intervalle vide, qui en sortait un par le bas.
   if (loX <= hiX) { const c = clamp(cam.x, loX, hiX); if (c !== cam.x) { cam.x = c; cam.vx = 0; } }
-  else cam.x = (loX + hiX) / 2;
+  else if (minFX <= maxFX) { cam.x = (minFX + maxFX) / 2; cam.vx = 0; }
   if (loY <= hiY) { const c = clamp(cam.y, loY, hiY); if (c !== cam.y) { cam.y = c; cam.vy = 0; } }
-  else cam.y = (loY + hiY) / 2;
+  else if (minFY <= maxFY) { cam.y = (minFY + maxFY) / 2 - 46; cam.vy = 0; }
   return cam;
 }
 function resetCamera(fighters) {
@@ -4929,8 +4960,8 @@ function resetCamera(fighters) {
 // Indicateur hors champ : position écran clampée, direction du
 // combattant depuis l'indicateur, danger = proximité relative de la
 // limite d'éjection la plus proche (0 centre, 1 sur la ligne ; le
-// danger suit BLAST, donc l'anneau rouge > 0,85 part maintenant à
-// |x| > 1003, y < -816 ou y > 663). Avec les limites élargies, un
+// danger suit BLAST, donc l'anneau rouge > 0,85 part à |x| > 1003,
+// y < -1573 (vague 2, haut -1850) ou y > 663). Avec les limites élargies, un
 // combattant peut rester hors champ plus longtemps pendant sa
 // récupération : l'indicateur doit dire où il est et s'il est sur le
 // point de sortir. Centre du corps (y-46),
