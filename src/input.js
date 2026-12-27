@@ -19,6 +19,7 @@
 //                              // [{ index, assignedTo, axisX, axisY,
 //                              //    dirs: {left,right,up,down} (tenues),
 //                              //    confirmPressed, backPressed,
+//                              //    pausePressed, anyPressed,
 //                              //    confirmHeld, backHeld }]
 //                              // confirm/back suivent le remappage du
 //                              // joueur attribué, sinon A/Croix et B/Rond.
@@ -95,6 +96,18 @@ const DIRECTION_THRESHOLD = 0.5; // seuil d'axe pour pressed.left/right/up/down
 const DEADZONE_MIN = 0.08;
 const DEADZONE_MAX = 0.35;
 const INPUT_STORAGE_KEY = 'stickman-elementaire.input.v1';
+
+// Cible éditable (nom de tournoi…) : les touches de jeu y tapent du
+// texte, elles ne doivent ni être avalées (preventDefault) ni produire
+// d'action. Couvre INPUT/TEXTAREA/SELECT et contentEditable.
+function isEditableTarget(e) {
+  const t = e && e.target;
+  if (!t) return false;
+  const tag = String(t.tagName || t.tag || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+    || t.isContentEditable === true || t.contentEditable === 'true'
+    || t.contentEditable === '';
+}
 
 function validPlayerIndex(playerIndex) {
   return playerIndex === 0 || playerIndex === 1;
@@ -196,6 +209,7 @@ export class InputManager {
 
     this._onKeyDown = (e) => {
       if (!e || typeof e.code !== 'string' || !e.code) return;
+      if (isEditableTarget(e)) { this._keys.delete(e.code); return; }
       // Raccourcis navigateur/OS (Ctrl+F, Cmd+…) : ne pas les avaler ni
       // les transformer en action de jeu.
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -208,6 +222,7 @@ export class InputManager {
     };
     this._onKeyUp = (e) => {
       if (!e || typeof e.code !== 'string') return;
+      if (isEditableTarget(e)) { this._keys.delete(e.code); return; }
       if (MAPPED_CODES.has(e.code)) e.preventDefault();
       this._keys.delete(e.code);
       // La file n'est pas purgée : un tap bref doit survivre jusqu'au poll.
@@ -459,6 +474,64 @@ export class InputManager {
     this._refreshGamepadList();
   }
 
+  // Entraînement (et tout mode solo contre mannequin) : la manette qui a
+  // navigué dans les menus (preferredIndex) devient Joueur 1, sans jamais
+  // être écrasée par un autoAssignKeyboard. Une manette déjà attribuée
+  // est conservée ; attribuée en J2 seule, elle passe en J1 (le mannequin
+  // n'a pas d'entrée). Sans manette manifestée, les claviers déjà en
+  // place sont conservés et seules les places vides sont complétées.
+  // Renvoie la source de J1 ('gamepad' | 'keyboard1').
+  assignTrainingPad(preferredIndex = null, options = {}) {
+    const pads = this._connectedGamepads();
+    this._reconcileAssignments(pads);
+    const connected = (join) => join.source === 'gamepad'
+      && pads.some((g) => g.index === join.gamepadIndex);
+    const keyboard = (slot) => ({
+      source: slot === 0 ? 'keyboard1' : 'keyboard2',
+      gamepadIndex: null, gamepadId: null,
+      label: slot === 0 ? 'Clavier J1' : 'Clavier J2',
+    });
+    const asPad = (gp) => ({
+      source: 'gamepad', gamepadIndex: gp.index, gamepadId: gp.id || null,
+      label: gamepadLabel(gp),
+    });
+    const [j1, j2] = this.joinState;
+    if (connected(j1)
+      && (preferredIndex === null || preferredIndex === j1.gamepadIndex)) {
+      if (!j2.source) this.joinState[1] = keyboard(1);
+    } else if (connected(j2)
+      && (preferredIndex === null || preferredIndex === j2.gamepadIndex)) {
+      this.joinState[0] = { ...j2 };
+      this.joinState[1] = keyboard(1);
+    } else {
+      const gp = preferredIndex === null ? null
+        : pads.find((g) => g.index === preferredIndex);
+      if (gp) {
+        this.joinState[0] = asPad(gp);
+        // Le mannequin ne pilote rien : J2 repasse au clavier sauf si une
+        // autre manette y est déjà attribuée (pause possible à deux).
+        if (!connected(j2) || j2.gamepadIndex === gp.index) {
+          this.joinState[1] = keyboard(1);
+        }
+      } else {
+        if (!j1.source || (j1.source === 'gamepad' && !connected(j1))) {
+          this.joinState[0] = keyboard(0);
+        }
+        if (!this.joinState[1].source) this.joinState[1] = keyboard(1);
+      }
+    }
+    this._disconnectNotified.delete(0);
+    // Prise de main en plein entraînement : l'appui qui attribue doit
+    // aussi agir. Oublier l'état précédent de la manette fait ressortir
+    // le front montant à l'update suivant si le bouton est encore tenu.
+    // Jamais depuis les menus : le A qui lance ne doit pas faire sauter.
+    if (options.replayPress && this.joinState[0].source === 'gamepad') {
+      this._prev.delete(`gamepad:${this.joinState[0].gamepadIndex}`);
+    }
+    this._refreshGamepadList(pads);
+    return this.joinState[0].source;
+  }
+
   // À appeler après update() sur l'écran d'attribution 2 joueurs.
   // Attribue Joueur 1 puis Joueur 2 à la première source libre qui se
   // manifeste : n'importe quel bouton ou mouvement franc du stick pour
@@ -685,6 +758,10 @@ export class InputManager {
           dirs: { ...input._dirs },
           confirmPressed: input.pressed.confirm,
           backPressed: input.pressed.back,
+          pausePressed: input.pressed.pause,
+          // Tout appui franc (bouton quelconque ou stick) : permet à une
+          // manette non attribuée de prendre la main en entraînement.
+          anyPressed: input.joinPressed === true,
           confirmHeld: input.held.confirm,
           backHeld: input.held.back,
         });

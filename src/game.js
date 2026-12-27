@@ -378,6 +378,19 @@ function show(name) {
   $('hud').classList.toggle('hidden', !(name === 'fight' || name === 'pause'));
   if (name !== 'fight') $('announce').classList.add('hidden');
   navOnShow(name, changed); // focus manette : reset si écran nouveau, conservé si rebuild
+  // Retour au menu depuis un sous-écran : le focus revient sur l'entrée
+  // d'où l'on vient (Entraînement, Réglages…), pas sur Jouer. Depuis la
+  // pause ou le résultat, focus initial Jouer inchangé.
+  if (changed && name === 'menu' && navReturnEl
+    && ['training', 'settings', 'gamepads', 'stats', 'controls',
+      'tournament', 'join'].includes(prev)) {
+    const items = navItems();
+    const i = items.indexOf(navReturnEl);
+    if (i >= 0) {
+      navIndex = i; navEl = items[i];
+      items.forEach((el, j) => domClassToggle(el, 'pad-focus', j === i));
+    }
+  }
 }
 function announce(text, ms = 700) {
   const el = $('announce');
@@ -445,6 +458,8 @@ const menuExtraButtons = [];   // boutons injectés du menu principal
 let trainingPause = null;      // contrôles du mannequin dans la pause
 let bracketBtn = null;         // bouton tableau de l'écran de résultat
 let remapListening = null;     // capture de bouton en cours (écran manettes)
+let navReturnEl = null;        // entrée du menu d'où l'on vient (focus au retour)
+let lastMenuPadIndex = null;   // dernière manette ayant navigué les menus
 
 addEventListener('pointerdown', () => {
   padNavUsed = false;
@@ -523,7 +538,7 @@ function navRefresh() {
   if (cur >= 0) navIndex = cur;
   else if (navIndex < 0) navIndex = navInitialIndex(items);
   else navIndex = Math.min(navIndex, items.length - 1);
-  items.forEach((el, i) => el.classList.toggle('pad-focus', i === navIndex));
+  items.forEach((el, i) => domClassToggle(el, 'pad-focus', i === navIndex));
   navEl = items[navIndex];
   return items;
 }
@@ -614,7 +629,7 @@ function navMove(dir) {
   if (next === null || next === navIndex) return;
   navIndex = next;
   navEl = items[next];
-  items.forEach((el, i) => el.classList.toggle('pad-focus', i === navIndex));
+  items.forEach((el, i) => domClassToggle(el, 'pad-focus', i === navIndex));
   sound.play('select');
   navEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }
@@ -622,6 +637,7 @@ function navActivate() {
   const items = navRefresh();
   const el = items[navIndex];
   if (!el) return;
+  if (game.screen === 'menu') navReturnEl = el; // focus restauré au retour
   unlockAudio();
   if (el._navActivate) el._navActivate();
   else if (el._navAdjust) { el._navAdjust(1); sound.play('select'); }
@@ -657,6 +673,11 @@ function navPoll(now) {
   if (game.screen === 'gamepads' && remapListening) return;
   navRefresh();
   const pads = input.menuPads || [];
+  // La manette qui navigue est celle qui jouera l'entraînement : mémorisée
+  // avant l'activation, pour que le A qui lance l'entraînement l'attribue.
+  for (const p of pads) {
+    if (p.confirmPressed || p.backPressed || navPadDir(p)) lastMenuPadIndex = p.index;
+  }
   if (pads.some((p) => p.confirmPressed || p.backPressed || navPadDir(p))) {
     unlockAudio();
     padNavUsed = true;
@@ -747,20 +768,24 @@ function drawSelectPreviews() {
 }
 function refreshSelect() {
   cardEls.forEach((card, i) => {
-    card.classList.toggle('cursor-p1', game.cursors[0] === i);
-    card.classList.toggle('cursor-p2', game.cursors[1] === i);
-    card.classList.toggle('locked-p1', game.locked[0] && game.cursors[0] === i);
-    card.classList.toggle('locked-p2', game.locked[1] && game.cursors[1] === i);
+    domClassToggle(card, 'cursor-p1', game.cursors[0] === i);
+    domClassToggle(card, 'cursor-p2', game.cursors[1] === i);
+    domClassToggle(card, 'locked-p1', game.locked[0] && game.cursors[0] === i);
+    domClassToggle(card, 'locked-p2', game.locked[1] && game.cursors[1] === i);
     const locks = [];
     if (game.locked[0] && game.cursors[0] === i) locks.push('<span class="hud-tag tag-p1">J1</span>');
     if (game.locked[1] && game.cursors[1] === i) locks.push('<span class="hud-tag tag-p2">J2</span>');
-    card.querySelector('.lock').innerHTML = locks.join('');
+    domHTML(card.querySelector('.lock'), locks.join(''));
   });
   for (let p = 0; p < 2; p++) {
     const e = ELEMENTS[ELEMENT_ORDER[game.cursors[p]]];
-    $(p === 0 ? 'select-p1' : 'select-p2').querySelector('.select-choice').textContent =
-      e.name + (game.locked[p] ? ' — prêt' : '');
+    domText($(p === 0 ? 'select-p1' : 'select-p2').querySelector('.select-choice'),
+      e.name + (game.locked[p] ? ' — prêt' : ''));
   }
+}
+let lockTimer = null;
+function cancelLockTimer() {
+  if (lockTimer !== null) { clearTimeout(lockTimer); lockTimer = null; }
 }
 function lockChoice(p) {
   if (game.locked[p]) return;
@@ -768,13 +793,25 @@ function lockChoice(p) {
   game.choices[p] = ELEMENT_ORDER[game.cursors[p]];
   sound.play('confirm');
   refreshSelect();
-  if (game.locked[0] && game.locked[1]) setTimeout(startMatch, 450);
+  if (game.locked[0] && game.locked[1]) {
+    cancelLockTimer();
+    // Revérifié à l'échéance : un déverrouillage (B/Échap) ou un
+    // départ d'écran pendant les 450 ms annule le lancement, même si
+    // l'annulation du timer a été manquée.
+    lockTimer = setTimeout(() => {
+      lockTimer = null;
+      if (game.screen === 'select' && game.locked[0] && game.locked[1]) {
+        startMatch();
+      }
+    }, 450);
+  }
 }
 // Répétition du curseur de sélection, par joueur manette (même rythme que
 // les menus). Amorcée à l'entrée : le stick tenu pour rejoindre ne déplace
 // pas le curseur immédiatement.
 const selectTrackers = [{ dir: null, next: 0 }, { dir: null, next: 0 }];
 function openSelect() {
+  cancelLockTimer();
   game.locked = [false, false];
   for (let p = 0; p < 2; p++) {
     selectTrackers[p] = {
@@ -828,12 +865,26 @@ function makeFighter(playerIndex, elementKey) {
     stats: { dealt: 0, taken: 0, kos: 0 },
   };
 }
-// Apparition / réapparition vague 4 : déclenche l'animation élémentaire
-// (src/render.js SPAWN_PROFILES) et son émission de particules. Visuel
-// seul : ni invulnérabilité, ni position, ni timing de contrôle ne
-// changent. Les particules passent par Particles.spawn (qualité
-// adaptative, budget 700). Nettoyage : KO, fin de match, reset
-// entraînement, ou expiration naturelle dans advanceSpawn.
+// Apparition / réapparition : déclenche l'animation élémentaire
+// (src/render.js SPAWN_PROFILES) et son émission de particules. Les
+// profils du rendu durent 8 à 24 frames (0,13–0,40 s, illisibles) : le
+// moteur les étire ×3, soit 0,40 s (foudre) à 1,20 s (terre), à
+// l'identique au début du match (pendant le compte à rebours de 3,2 s,
+// terminée avant le GO) et à chaque réapparition. Aucune latence de
+// combat : contrôle immédiat dès la première frame, et attaquer
+// matérialise instantanément (materializeSpawn) au lieu d'attendre la
+// fin de l'animation. Invulnérabilité cohérente : à la réapparition
+// elle couvre l'animation plus la chute (spawnInvuln), jamais moins ;
+// au début du match le compte à rebours couvre l'animation, donc
+// aucune invulnérabilité ne déborde sur le GO. Les particules passent
+// par Particles.spawn (qualité adaptative, budget 700), vie allongée
+// pour accompagner la matérialisation. Nettoyage : KO, fin de match,
+// reset entraînement, attaque, coup reçu, ou expiration naturelle.
+const SPAWN_TIME_SCALE = 3;
+const spawnDuration = (f) =>
+  ((SPAWN_PROFILES[f.element]?.frames ?? 0) / 60) * SPAWN_TIME_SCALE;
+// Réapparition en l'air (0,-340) : animation + marge de chute/atterrissage.
+const spawnInvuln = (f) => Math.max(1, spawnDuration(f) + 0.55);
 function startSpawn(f, kind) {
   f.spawnT = 0;
   f.spawnKind = kind;
@@ -841,19 +892,31 @@ function startSpawn(f, kind) {
   if (spec) {
     particles.spawn(f.x, f.y + (spec.dy || 0), {
       count: spec.count, color: f.color, color2: f.color2, shape: spec.shape,
-      speed: spec.speed, life: spec.life, size: spec.size,
+      speed: spec.speed, life: spec.life * 1.8, size: spec.size,
       gravity: spec.gravity, drag: spec.drag, angle: spec.angle, spread: spec.spread,
     });
   }
 }
 function clearSpawn(f) { f.spawnT = null; f.spawnKind = null; }
+// Attaquer pendant l'apparition : corps plein et vulnérable tout de
+// suite, l'attaque part à son timing normal (aucun retard, aucun coup
+// porté depuis un corps à moitié matérialisé et invulnérable). Seule
+// l'invulnérabilité d'apparition tombe : une invulnérabilité de coup
+// (def.invuln) déjà supérieure à la durée restante est conservée.
+function materializeSpawn(f) {
+  if (f.spawnT === null || f.spawnT === undefined) return;
+  const remaining = Math.max(0, spawnDuration(f) - f.spawnT * SPAWN_TIME_SCALE);
+  clearSpawn(f);
+  if (f.invuln <= remaining + 0.56) f.invuln = 0;
+}
 function advanceSpawn(f, dt) {
   if (f.spawnT === null || f.spawnT === undefined) return;
-  f.spawnT += dt;
+  f.spawnT += dt / SPAWN_TIME_SCALE;
   const frames = SPAWN_PROFILES[f.element]?.frames ?? 0;
   if (f.spawnT >= frames / 60) clearSpawn(f);
 }
 function startMatch() {
+  clearPendingPressed();
   game.fighters = [makeFighter(0, game.choices[0]), makeFighter(1, game.choices[1])];
   game.projectiles = []; game.effects = []; game.objects = []; game.surfaces = []; particles.clear();
   // Apparition de début de match, pendant le compte à rebours existant
@@ -899,10 +962,16 @@ function endMatch(winnerIndex, reason) {
   }
   $('result-title').textContent = `${game.names[winnerIndex]} gagne`;
   $('result-title').style.color = ELEMENTS[w.element].color;
-  $('result-detail').innerHTML =
-    `${game.names[0]} contre ${game.names[1]} — ${reason}<br>` +
-    `Éjections ${a.stats.kos}–${b.stats.kos} · ` +
-    `% infligés ${Math.round(a.stats.dealt)}–${Math.round(b.stats.dealt)}`;
+  // Noms saisis par les joueurs : textContent + <br> construit, jamais
+  // d'interpolation dans innerHTML (un nom « <img onerror> » reste du texte).
+  const detail = $('result-detail');
+  detail.textContent = '';
+  detail.appendChild(document.createTextNode(
+    `${game.names[0]} contre ${game.names[1]} — ${reason}`));
+  detail.appendChild(document.createElement('br'));
+  detail.appendChild(document.createTextNode(
+    `Éjections ${a.stats.kos}–${b.stats.kos} · `
+    + `% infligés ${Math.round(a.stats.dealt)}–${Math.round(b.stats.dealt)}`));
   // En tournoi, pas de revanche : on passe au tableau.
   $('btn-rematch').classList.toggle('hidden', game.mode === 'tournament');
   $('btn-change').classList.toggle('hidden', game.mode === 'tournament');
@@ -1034,6 +1103,18 @@ const canAffect = (f) => !f.dead && f.invuln <= 0 && !dodgeIframe(f) && !shieldU
 //    boue = adversaire englué (cap ×0,55, accel ×0,5, friction ×2),
 //    propriétaire peu gêné. ownerEffect/foeEffect remplacent le
 //    préréglage champ par champ. La surface la plus récente gagne.
+//    Dégâts de zone : l'adversaire au sol sur la surface prend des
+//    tics (grâce 0,35 s, puis toutes les 0,5 s, plafond par surface
+//    et par cible, voir SURFACE_TICKS) plus le statut de l'élément
+//    (glace : jauge de gel + slow ; eau : mouillé ; boue/terre : slow ;
+//    feu : brûlure ; foudre : marque). Propriétaire toujours immunisé
+//    contre sa propre surface, une seule surface tic à la fois (la
+//    plus récente sous les pieds, segments de traînée compris : pas
+//    d'empilement), invulnérabilité/esquive i-frames = tics en pause,
+//    bouclier levé = tics absorbés en PV de bouclier. Aucun knockback
+//    ni hitstun : sortir de la zone ou sauter suffit. Surcharge
+//    déclarative : spec.tick = { damage, interval, grace, cap, ... }
+//    ou spec.tick = false pour une surface purement friction.
 //    Nettoyage comme les objets.
 //
 // 6. Grappin : spécial kind: 'grapple', def : { range (défaut 340),
@@ -1233,6 +1314,7 @@ function objectTriggerBox(o) {
   const h = o.triggerH ?? (o.triggerRadius ? o.triggerRadius * 2 : o.h);
   return { x: o.x - w / 2, y: o.y - h / 2, w, h };
 }
+const surfaceFamily = (type) => String(type || '').split('-')[0];
 function enforceCap(list, owner, type, maxPerType, maxPerOwner, capMode) {
   const mine = list.filter(e => e.owner === owner);
   const sameType = mine.filter(e => e.type === type);
@@ -1310,6 +1392,12 @@ function spawnObject(owner, spec = {}) {
     const top = obj.y - obj.h / 2;
     for (const g of game.fighters) {
       if (g.dead) continue;
+      // Propriétaire seul soulevé sur le dessus (disque/plaque posés
+      // sous ses pieds). L'adversaire au sol n'est jamais hissé par
+      // un spawn adverse : il reste sur son sol, le mur construit le
+      // pousse latéralement, la plateforme fine se traverse/atterrit
+      // normalement par le dessus.
+      if (g.playerIndex !== obj.owner) continue;
       if (overlap(hurtbox(g), objectBox(obj)) && g.y > top + 1) {
         g.y = top; if (g.vy > 0) g.vy = 0; g.onGround = true;
       }
@@ -1625,6 +1713,23 @@ function updateObjects(dt) {
       }
     }
   }
+  // Expiration/destruction d'un support temporaire : le combattant
+  // debout dessus perd son sol tout de suite (coyote conservé), au
+  // lieu d'un pas de course fantôme sur une plateforme disparue.
+  for (const o of game.objects) {
+    if (!o.platform || o.life > 0) continue;
+    const top = o.y - o.h / 2;
+    for (const g of game.fighters) {
+      if (g.dead || !g.onGround) continue;
+      if (Math.abs(g.y - top) < 2 && g.x >= o.x - o.w / 2 - 8
+          && g.x <= o.x + o.w / 2 + 8) {
+        // Sauf si un autre support réel est exactement au même niveau.
+        const other = allPlatforms().some(p => p.src !== o
+          && Math.abs(g.y - p.y) < 2 && g.x >= p.x - 8 && g.x <= p.x + p.w + 8);
+        if (!other) { g.onGround = false; g.coyote = Math.max(g.coyote, 0.1); }
+      }
+    }
+  }
   game.objects = game.objects.filter(o => o.life > 0);
 }
 // --- Surfaces de friction ---
@@ -1642,15 +1747,47 @@ const SURFACE_PRESETS = {
     foe: { frictionMul: 2.0, accelMul: 0.5, capMul: 0.55 },
   },
 };
+// Tics de dégâts des surfaces posées au sol, par type puis par élément.
+// damage par tic, interval entre tics, grace avant le premier, cap =
+// plafond total par surface et par cible (bouclier absorbé compris).
+const SURFACE_TICKS = {
+  glace: { damage: 1.1, interval: 0.5, grace: 0.35, cap: 8,
+    freezeGauge: 5, slow: { factor: 0.8, duration: 0.55 } },
+  eau: { damage: 0.8, interval: 0.5, grace: 0.35, cap: 6, wet: 0.8 },
+  boue: { damage: 1.0, interval: 0.5, grace: 0.35, cap: 7,
+    slow: { factor: 0.65, duration: 0.55 } },
+  feu: { damage: 1.3, interval: 0.5, grace: 0.35, cap: 9,
+    burn: { dps: 1.5, duration: 0.7 } },
+  foudre: { damage: 1.0, interval: 0.5, grace: 0.35, cap: 7, mark: 1.2 },
+  air: { damage: 0.7, interval: 0.5, grace: 0.35, cap: 5 },
+  terre: { damage: 1.0, interval: 0.5, grace: 0.35, cap: 7,
+    slow: { factor: 0.7, duration: 0.55 } },
+};
+function surfaceTickProfile(type, element, spec = {}) {
+  if (spec.tick === false) return null;
+  const key = Object.keys(SURFACE_TICKS).find((k) => type === k
+    || type.startsWith(k + '-')) || element;
+  const base = SURFACE_TICKS[key];
+  if (!base && !spec.tick) return null;
+  return { ...(base || { damage: 1, interval: 0.5, grace: 0.35, cap: 6 }),
+    ...(spec.tick || {}) };
+}
 function spawnSurface(owner, spec = {}) {
   const f = typeof owner === 'number' ? game.fighters[owner] : owner;
   if (!f) return null;
   const type = spec.type || 'eau';
+  const family = surfaceFamily(type);
+  // Plafond propriétaire cohérent par famille : glace / glace-bref /
+  // glace-patin / glace-ult partagent 10 (traînées segmentées), les
+  // autres familles 4. Avant, poser une plaque (défaut 4) amputait
+  // la traînée du patin (10) et l'ult (8) réduisait l'ensemble.
+  // Le plafond par type reste propre à chaque surface.
   if (!enforceCap(game.surfaces, f.playerIndex, type,
-      spec.maxPerType ?? 2, spec.maxPerOwner ?? 4,
+      spec.maxPerType ?? 2,
+      spec.maxPerOwner ?? (family === 'glace' ? 10 : 4),
       spec.capMode || 'replace')) return null;
   const surf = {
-    id: ++_objectSeq, type, owner: f.playerIndex,
+    id: ++_objectSeq, type, family, owner: f.playerIndex,
     element: spec.element || f.element,
     color: spec.color || f.color, color2: spec.color2 || f.color2,
     glow: spec.glow || f.glow, spec,
@@ -1659,6 +1796,8 @@ function spawnSurface(owner, spec = {}) {
     age: 0, life: spec.duration ?? 4, duration: spec.duration ?? 4,
     ownerEffect: spec.ownerEffect, foeEffect: spec.foeEffect,
     applyWet: !!spec.applyWet, applyWetTo: spec.applyWetTo || 'foe',
+    tick: surfaceTickProfile(type, spec.element || f.element, spec),
+    _tickDealt: [0, 0],
   };
   game.surfaces.push(surf);
   particles.burst(surf.x, surf.y - 4, surf.color, 12, 180);
@@ -1680,6 +1819,81 @@ function surfaceEffectFor(f) {
   }
   return NEUTRAL_SURFACE;
 }
+function applySurfaceTick(s, f) {
+  const tick = s.tick;
+  // Plafond partagé par famille + propriétaire : les segments d'une
+  // traînée (patin, ult) ne cumulent pas chacun leur cap de 8 %.
+  const dealt = Math.max(s._tickDealt[f.playerIndex] || 0,
+    f._surfCapDealt || 0);
+  const damage = Math.min(tick.damage, Math.max(0, tick.cap - dealt));
+  if (damage <= 0) return;
+  s._tickDealt[f.playerIndex] = dealt + damage;
+  f._surfCapDealt = dealt + damage;
+  const owner = game.fighters[s.owner];
+  // Bouclier levé : le tic est absorbé en PV de bouclier (même taux
+  // que les coups), aucun statut, le plafond de la surface compte.
+  if (shieldUp(f)) {
+    f.shieldHp -= damage * 1.4;
+    f.shieldRegenDelay = Math.max(f.shieldRegenDelay, 1);
+    if (f.shieldHp <= 0) {
+      f.shieldHp = 0; f.shielding = false; f.stun = Math.max(f.stun, 2.2);
+      playAt('heavy', f);
+    } else playAt('shield', f);
+    particles.spawn(f.x, f.y - 8, { count: 6, color: '#7dd3fc',
+      shape: 'spark', angle: -Math.PI / 2, spread: 1.1, speed: 220,
+      life: 0.25, size: 3 });
+    return;
+  }
+  f.percent += damage;
+  f.stats.taken += damage;
+  if (owner && owner !== f) {
+    owner.stats.dealt += damage;
+    if (owner.ulting <= 0) {
+      owner.ultGauge = clamp(owner.ultGauge + damage * 0.9, 0, ULT_MAX);
+    }
+    if (game.mode !== 'training') {
+      journal.recordHit({ attacker: s.owner, damage,
+        move: 'Surface ' + s.type });
+    }
+  }
+  if (f.ulting <= 0) f.ultGauge = clamp(f.ultGauge + damage * 0.55, 0, ULT_MAX);
+  // Statut de l'élément, rafraîchi à chaque tic sans écraser un statut
+  // plus fort déjà en place.
+  if (tick.slow && (f.slow <= 0 || tick.slow.factor <= f.slowFactor)) {
+    f.slow = Math.max(f.slow, tick.slow.duration);
+    f.slowFactor = tick.slow.factor;
+  }
+  if (tick.wet) {
+    f.wet = Math.max(f.wet || 0, tick.wet);
+    f.wetTotal = Math.max(f.wetTotal || 0, tick.wet);
+    f.wetBy = s.owner;
+  }
+  if (tick.mark) {
+    f.marked = Math.max(f.marked || 0, tick.mark);
+    f.markedTotal = Math.max(f.markedTotal || 0, tick.mark);
+    f.markedBy = s.owner;
+  }
+  if (tick.burn && f.burn <= tick.burn.duration) {
+    f.burn = tick.burn.duration;
+    f.burnDps = Math.max(f.burnDps || 0, tick.burn.dps);
+  }
+  if (tick.freezeGauge && f.freezeImmune <= 0 && f.frozen <= 0) {
+    f.freezeGauge = Math.min(100, (f.freezeGauge || 0) + tick.freezeGauge);
+    f.freezeGaugeDelay = 2;
+    if (f.freezeGauge >= 100) {
+      f.freezeGauge = 0; f.frozen = 0.75; f.freezeImmune = 3.5;
+      playAt('freeze', f);
+      particles.burst(f.x, f.y - 52, '#bae6fd', 24, 300);
+    }
+  }
+  f.hitFlash = Math.max(f.hitFlash, JUICE.flashFramesLight * STEP);
+  particles.spawn(f.x, f.y - 6, { count: 7, color: s.color,
+    color2: s.color2, shape: 'spark', angle: -Math.PI / 2, spread: 0.9,
+    speed: 200, life: 0.3, size: 3.4 });
+  juice.spawnPop(f.x, f.y - 104, s.element, damage, f.playerIndex);
+  playAt('hit', f);
+  updateHud();
+}
 function updateSurfaces(dt) {
   for (const s of game.surfaces) {
     s.age += dt; s.life -= dt;
@@ -1697,6 +1911,67 @@ function updateSurfaces(dt) {
     }
   }
   game.surfaces = game.surfaces.filter(s => s.life > 0);
+  // Conduction sur flaque (interaction eau×foudre) : surface
+  // électrifiée 1 s, 4 % + stun 0,25 s une fois par combattant,
+  // propriétaire de l'eau inclus ; bouclier/esquive = pas consommé,
+  // nouvelle tentative après 0,3 s (même règle que la zone d'eau).
+  for (const s of game.surfaces) {
+    if (!(s.electrified > 0)) continue;
+    s.electrified -= dt;
+    const src = game.fighters[s._electrifiedBy ?? s.owner];
+    for (const f of game.fighters) {
+      if (f.dead || !f.onGround || s._zapped?.has(f.playerIndex)) continue;
+      if (s.age < (s._zapNext?.[f.playerIndex] ?? 0)) continue;
+      if (Math.abs(f.x - s.x) > s.w / 2 || Math.abs(f.y - s.y) >= 8) continue;
+      s._zapNext ??= {};
+      s._zapNext[f.playerIndex] = s.age + 0.3;
+      queueHit(src, f, { damage: 4, knockback: 160, angle: 60, stun: 0.25,
+        dir: f.x >= s.x ? 1 : -1, move: 'Conduction', elemental: true,
+        moveKind: 'zone' },
+        { source: s, onResult: (result) => {
+          if (result === 'hit' || result === 'armor') {
+            s._zapped ??= new Set();
+            s._zapped.add(f.playerIndex);
+          }
+        } });
+    }
+  }
+  // Tics de dégâts : la surface qui gouverne la friction
+  // (surfaceEffectFor, la plus récente sous les pieds) est aussi
+  // celle qui ticque — sélection alignée. Une surface propre plus
+  // récente couvre donc les tics adverses dessous, et inversement.
+  // Grâce et plafond partagés par famille + propriétaire : passer
+  // d'un segment de traînée au suivant ne réarme ni l'une ni
+  // l'autre. Propriétaire immunisé, invulnérabilité et i-frames
+  // d'esquive mettent le compteur en pause.
+  for (const f of game.fighters) {
+    // Le plafond partagé survit tant qu'une surface de la famille
+    // du même propriétaire existe ; il repart à zéro avec elle.
+    if (f._surfCapKey && !game.surfaces.some(s =>
+        `${s.owner}:${surfaceFamily(s.type)}` === f._surfCapKey)) {
+      f._surfCapKey = null; f._surfCapDealt = 0;
+    }
+    let surf = null;
+    if (!f.dead && f.onGround) {
+      const effSurf = surfaceEffectFor(f).surface;
+      if (effSurf && effSurf.tick && effSurf.owner !== f.playerIndex) {
+        surf = effSurf;
+      }
+    }
+    if (!surf) { f._surfTickKey = null; f._surfTickT = 0; continue; }
+    const key = `${surf.owner}:${surfaceFamily(surf.type)}`;
+    if (f._surfCapKey !== key) { f._surfCapKey = key; f._surfCapDealt = 0; }
+    if (f._surfTickKey !== key) {
+      f._surfTickKey = key;
+      f._surfTickT = surf.tick.grace;
+    }
+    if (f.invuln > 0 || dodgeIframe(f)) continue; // compteur en pause
+    f._surfTickT -= dt;
+    if (f._surfTickT <= 0) {
+      f._surfTickT += surf.tick.interval;
+      applySurfaceTick(surf, f);
+    }
+  }
 }
 // Spawn déclaratif depuis une définition de coup (spécial ou légère).
 function spawnFromDef(f, def) {
@@ -2116,6 +2391,7 @@ function applyHit(attacker, target, hit) {
     }
     return 'armor';
   }
+  clearSpawn(target); // touché pendant l'apparition : corps plein aussitôt
   target.percent += hit.damage;
   target.stats.taken += hit.damage;
   if (attacker !== target) {
@@ -2295,6 +2571,7 @@ function resolveGrab(entry) {
   // Le grab bat le bouclier et ignore l'armure ; il perd contre une hitbox
   // active (tranché dans resolvePendingHits avant d'arriver ici).
   at.grabbedFoe = foe; at.holdT = 0.18; at.hitDone = true;
+  clearSpawn(foe); // saisi pendant l'apparition : corps plein aussitôt
   foe.grabbedBy = f.playerIndex;
   foe.shielding = false; foe.crouching = false; foe.crouchAmount = 0; clearAttack(foe);
   foe.state = 'grabbed'; foe.stateTime = 0;
@@ -2633,6 +2910,7 @@ function releaseCharge(f, at, auto) {
 }
 function startGrab(f, inp) {
   if (!f.onGround) return false;
+  materializeSpawn(f);
   if (Math.abs(inp.axisX) > 0.4) f.facing = Math.sign(inp.axisX);
   f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
   const def = ELEMENTS[f.element].lights?.grab || GRAB;
@@ -2644,6 +2922,7 @@ function startGrab(f, inp) {
   return true;
 }
 function startCommonAttack(f, inp) {
+  materializeSpawn(f);
   f.comboQueued = false;
   f._landObjectPending = null; // une nouvelle attaque remplace l'atterrissage différé
   let key = null, a = null, comboStep = -1;
@@ -2698,6 +2977,7 @@ function startSpecial(f, inp) {
     if (!f.onGround && f.recoveryLeft <= 0) return false;
     f.recoveryLeft = 0;
   }
+  materializeSpawn(f);
   f.cooldowns.special = def.cooldown;
   f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
   f.attack = { kind: 'special', def, dirKey, t: 0, spawned: false, hitDone: false, airborne: !f.onGround,
@@ -3043,6 +3323,7 @@ function spawnEndExplosion(f, at) {
 }
 function startUlt(f) {
   if (!settings.ults || f.ultGauge < ULT_MAX || f.ulting > 0) return;
+  materializeSpawn(f);
   const def = ELEMENTS[f.element].ult;
   f.ultGauge = 0; f.ulting = def.duration + def.startup;
   f._ultJournal = { hit: false };
@@ -3345,8 +3626,8 @@ function updateFighter(f, inp, dt) {
       f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false; f.inputBuffer = {}; f.jumpBuffer = 0;
       f.diTime = 0; f.grabbedBy = null; f.hitbox = null;
       if (game.mode === 'training' && f.playerIndex === 1) f.percent = game.training.percent;
-      f.invuln = 2; f.shieldHp = 60; f.state = 'fall';
-      startSpawn(f, 'respawn'); // position (0,-340) et invuln 2 s inchangées
+      f.invuln = spawnInvuln(f); f.shieldHp = 60; f.state = 'fall';
+      startSpawn(f, 'respawn'); // position (0,-340), invuln = animation + chute
       updateHud();
     }
     return;
@@ -3893,12 +4174,16 @@ function updateFighter(f, inp, dt) {
     f.vx -= clamp(f.vx, -520 * dt, 520 * dt); // décélération d'éjection
   } else if (f.attack?.charging && f.onGround) {
     // Charge maintenue au sol : enraciné, freinage dur dès le point prêt
-    // (le momentum du startup ne doit pas faire glisser la charge).
-    f.vx -= clamp(f.vx, -6500 * dt, 6500 * dt);
+    // (le momentum du startup ne doit pas faire glisser la charge),
+    // modulé par la surface : sur glace adverse la charge patine.
+    const fr = 6500 * surf.frictionMul;
+    f.vx -= clamp(f.vx, -fr * dt, fr * dt);
   } else if (f.onGround) {
-    // Bouclier poussé, stun, gel : friction au sol, sinon le combattant
-    // glisse indéfiniment à vitesse constante.
-    f.vx -= clamp(f.vx, -2200 * dt, 2200 * dt);
+    // Bouclier poussé, stun, gel : friction au sol modulée par la
+    // surface (glace = longue glissade, boue = arrêt net), sinon le
+    // combattant glisse indéfiniment à vitesse constante.
+    const fr = 2200 * surf.frictionMul;
+    f.vx -= clamp(f.vx, -fr * dt, fr * dt);
   }
 
   // Gravité et intégration (sous-pas anti-tunneling)
@@ -4213,11 +4498,11 @@ function startSuddenDeath() {
   game.fighters.forEach((f, i) => {
     f.dead = false; f.stocks = 1; f.percent = 150;
     f.x = i === 0 ? -190 : 190; f.y = -2; f.vx = 0; f.vy = 0;
-    f.facing = i === 0 ? 1 : -1; f.invuln = 1; f.hitstun = 0; f.stun = 0; f.frozen = 0;
+    f.facing = i === 0 ? 1 : -1; f.invuln = spawnDuration(f); f.hitstun = 0; f.stun = 0; f.frozen = 0;
     f.burn = 0; f.slow = 0; f.attack = null; f.inputBuffer = {}; f.crouching = false; f.crouchAmount = 0;
     f.wet = 0; f.wetBy = null; f.marked = 0; f.markedBy = null; f.grapple = null;
     f.dropThrough = 0; f._dropPlatform = null; f._dropFastFallLatch = false; f._dropJumpGrace = 0;
-    startSpawn(f, 'respawn'); // réapparition aux positions de départ, invuln 1 s inchangée
+    startSpawn(f, 'respawn'); // positions de départ, invuln = durée d'animation
   });
   announce('MORT SUBITE', 1000);
   updateHud();
@@ -4366,6 +4651,47 @@ function tryInteraction(att, def, attIsProj, defIsProj) {
 function resolveInteractions() {
   if (!settings.interactions) return;
   const projs = game.projectiles;
+  // Surfaces posées au sol : fonte (projectile feu rasant une surface
+  // glace adverse : surface fondue en 0,4 s, flaque glissante 1 s,
+  // projectile affaibli ×0,7) et conduction (projectile foudre rasant
+  // une flaque eau adverse : surface électrifiée 1 s, projectile
+  // consommé). Une interaction par projectile, comme les autres.
+  for (const p of projs) {
+    if (p.life <= 0 || p._interactionDone) continue;
+    for (const s of game.surfaces || []) {
+      if (s.owner === p.owner || s.life <= 0) continue;
+      const family = surfaceFamily(s.type);
+      const kind = family === 'glace' ? 'trap'
+        : family === 'eau' ? 'puddle' : null;
+      if (!kind) continue;
+      const box = { x: s.x - s.w / 2, y: s.y - 26, w: s.w, h: 30 };
+      if (!overlap(entityBox(p, true), box)) continue;
+      const fx = resolveInteraction({
+        attackerElement: p.element, defenderElement: s.element,
+        moveKind: entityMoveKind(p, true),
+        targetState: { kind }, enabled: true,
+      });
+      if (!fx) continue;
+      p._interactionDone = true;
+      particles.burst(p.x, s.y - 10, '#e2e8f0', 20, 320);
+      playAt('heavy', p.x);
+      if (fx.type === 'fonte') {
+        if (fx.weakenMul) p.damageMul = (p.damageMul ?? 1) * fx.weakenMul;
+        s.life = Math.min(s.life, 0.4);
+        game.effects.push({ owner: p.owner, element: 'eau',
+          color: '#7dd3fc', color2: '#e0f2fe', glow: '#38bdf8', def: {},
+          type: 'trap', x: s.x, y: s.y, w: s.w, h: 20, life: 1, age: 0,
+          trap: true, hitDone: true, noDamage: true, frictionScale: 0.18 });
+      } else if (fx.type === 'conduction') {
+        p.life = 0;
+        s.electrified = fx.duration || 1;
+        s._zapped = new Set();
+        s._zapNext = {};
+        s._electrifiedBy = p.owner;
+      }
+      break;
+    }
+  }
   for (let i = 0; i < projs.length; i++) {
     for (let j = i + 1; j < projs.length; j++) {
       const a = projs[i], b = projs[j];
@@ -4934,6 +5260,17 @@ function hudSet(el, key, value, apply) {
   m.set(key, value); apply(value);
 }
 function hudText(el, value) { hudSet(el, 'text', value, v => { el.textContent = v; }); }
+// Écritures DOM conditionnelles génériques (refreshSelect/refreshJoin
+// tournent à chaque rAF : innerHTML/textContent/className identiques
+// ne doivent pas invalider le layout à 120 Hz).
+function domText(el, value) { hudSet(el, 'text', value, v => { el.textContent = v; }); }
+function domHTML(el, value) { hudSet(el, 'html', value, v => { el.innerHTML = v; }); }
+function domClassName(el, value) {
+  hudSet(el, 'className', value, v => { el.className = v; });
+}
+function domClassToggle(el, cls, on) {
+  if (el.classList.contains(cls) !== !!on) el.classList.toggle(cls, !!on);
+}
 function hudStyle(el, prop, value) {
   hudSet(el, 'style:' + prop, value, v => { el.style[prop] = v; });
 }
@@ -5325,7 +5662,8 @@ function trainingBoxes(dispFighters = game.fighters) {
     if (s2.life <= 0) continue;
     // Zone moteur : |x - centre| <= w/2, pieds à moins de 8 px de y.
     rect({ category: 'entities', kind: 'surface', phase: 'surface',
-      label: 'Surface ' + s2.type, damage: null, owner: s2.owner },
+      label: 'Surface ' + s2.type, damage: s2.tick?.damage ?? null,
+      owner: s2.owner },
       { x: s2.x - s2.w / 2, y: s2.y - 8, w: s2.w, h: 16 });
   }
   return out;
@@ -5415,7 +5753,19 @@ function drawFight(opts = {}) {
   }
   drawFade();
 }
+const backdropStats = { draws: 0, skipped: 0 };
+let backdropScreen = null;
 function drawBackdrop() {
+  // Écrans DOM opaques (papier plein) : le canvas de fond n'est
+  // visible que pendant le fondu d'entrée (fadeT). Hors fondu, on
+  // garde la dernière image au lieu de redessiner arène + 2
+  // combattants + particules à chaque rAF pour rien.
+  if (fadeT <= 0 && backdropScreen === game.screen) {
+    backdropStats.skipped++;
+    return;
+  }
+  backdropScreen = game.screen;
+  backdropStats.draws++;
   baseTransform();
   ctx.fillStyle = '#070b16'; ctx.fillRect(0, 0, W, H);
   ctx.translate(W / 2, H / 2 + 40); ctx.scale(0.92, 0.92); ctx.translate(0, 90);
@@ -5437,6 +5787,32 @@ function drawBackdrop() {
 
 // ---------- Boucle ----------
 let last = performance.now(), acc = 0;
+// Fronts montants conservés entre rAF et pas de simulation : à
+// 120/144 Hz (et pire en slowmo ×0,35), la plupart des rAF ne
+// produisent aucun pas de 60 Hz ; sans ce verrou, un pressed né sur
+// un rAF sans pas était écrasé par l'input.update() suivant et
+// l'appui disparaissait. Les fronts (et l'axe au moment de l'appui)
+// sont fusionnés dans le premier pas qui suit, une seule fois.
+const pendingPressed = [null, null];
+function latchPressed() {
+  input.players.forEach((p, i) => {
+    const fresh = Object.keys(p.pressed).filter((k) => p.pressed[k]);
+    if (!fresh.length) return;
+    if (!pendingPressed[i]) {
+      pendingPressed[i] = { pressed: {}, axisX: p.axisX, axisY: p.axisY,
+        downDigital: p.downDigital, stickAxisY: p.stickAxisY };
+    }
+    for (const k of fresh) pendingPressed[i].pressed[k] = true;
+    pendingPressed[i].axisX = p.axisX;
+    pendingPressed[i].axisY = p.axisY;
+    pendingPressed[i].downDigital = p.downDigital;
+    pendingPressed[i].stickAxisY = p.stickAxisY;
+  });
+}
+function clearPendingPressed() {
+  pendingPressed[0] = null;
+  pendingPressed[1] = null;
+}
 function frame(now) {
   requestAnimationFrame(frame);
   perf.frame(now);
@@ -5452,7 +5828,9 @@ function frameInner(now) {
   // Écart > 0,25 s (onglet caché, reprise) : accumulateur remis à zéro,
   // aucun rattrapage en rafale. Sinon delta clampé, max 5 pas plus bas.
   let dt;
-  if (!(rawDt >= 0) || rawDt > 0.25) { acc = 0; renderAlpha = 1; dt = 0; }
+  if (!(rawDt >= 0) || rawDt > 0.25) {
+    acc = 0; renderAlpha = 1; dt = 0; clearPendingPressed();
+  }
   else dt = Math.min(rawDt, 0.1);
   frameDt = dt > 0 ? dt : STEP;
   game.time += dt;
@@ -5499,7 +5877,8 @@ function frameInner(now) {
       const inp = input.players[p];
       if (inp.pressed.back) {
         if (game.locked[p]) {
-          game.locked[p] = false; sound.play('select'); refreshSelect();
+          game.locked[p] = false; cancelLockTimer();
+          sound.play('select'); refreshSelect();
         } else {
           input.resetJoin(); show('join'); refreshJoin();
         }
@@ -5558,8 +5937,13 @@ function frameInner(now) {
     drawBackdrop(); particles.update(dt); return;
   }
 
-  // Pause
-  if (input.players.some(p => p.pressed.pause)) { show('pause'); sound.stopMusic(); return; }
+  // Pause (y compris Start de la manette qui vient de prendre la main
+  // en entraînement : l'appui compte, il n'est pas avalé par l'attribution)
+  const claimedPad = claimTrainingPad();
+  if (input.players.some(p => p.pressed.pause) || claimedPad?.pausePressed) {
+    clearPendingPressed();
+    show('pause'); sound.stopMusic(); return;
+  }
   if (game.countdown > 0) {
     const before = Math.ceil(game.countdown);
     game.countdown -= dt;
@@ -5576,6 +5960,9 @@ function frameInner(now) {
     game.fighters.forEach((f, i) => { if (!f.dead) captureBuffers(f, input.players[i]); });
     drawFight({ freezeCam: true }); return; // gel d'impact : ni caméra ni alpha ne sautent, le shake vit
   }
+  // Chaque rAF de combat actif verrouille ses fronts, pas ou pas ;
+  // captureBuffers du pas les consommera via l'entrée fusionnée.
+  latchPressed();
   const timeScale = game.slowmo > 0 ? 0.35 : 1;
   if (game.slowmo > 0) game.slowmo -= dt;
   acc += dt * timeScale;
@@ -5597,8 +5984,16 @@ function frameInner(now) {
       }
       break;
     }
-    const inputs = steps === 1 ? [...input.players]
+    const inputs = steps === 1
+      ? input.players.map((p, i) => {
+          const pend = pendingPressed[i];
+          if (!pend) return p;
+          return { ...p, axisX: pend.axisX, axisY: pend.axisY,
+            downDigital: pend.downDigital, stickAxisY: pend.stickAxisY,
+            pressed: { ...p.pressed, ...pend.pressed } };
+        })
       : input.players.map(p => ({ ...p, pressed: Object.fromEntries(Object.keys(p.pressed).map(k => [k, false])) }));
+    if (steps === 1) clearPendingPressed();
     if (game.mode === 'training') {
       // Mannequin : immobile, ou bouclier levé en permanence (PV restaurés
       // pour pouvoir répéter l'attrapage anti-bouclier).
@@ -5629,17 +6024,17 @@ function refreshJoin() {
   for (let p = 0; p < 2; p++) {
     const card = $(p === 0 ? 'join-p1' : 'join-p2');
     const join = input.joinState[p];
-    card.classList.toggle('ready', !!join.source);
-    if (join.source) card.querySelector('.join-state').textContent = join.label + ' — prêt';
-    else card.querySelector('.join-state').innerHTML = p === 0
+    domClassToggle(card, 'ready', !!join.source);
+    if (join.source) domText(card.querySelector('.join-state'), join.label + ' — prêt');
+    else domHTML(card.querySelector('.join-state'), p === 0
       ? 'Manette : un bouton<br>Clavier : Entrée'
-      : 'Manette : un bouton<br>Clavier : Entrée du pavé numérique';
+      : 'Manette : un bouton<br>Clavier : Entrée du pavé numérique');
   }
   const pads = input.gamepads.filter(g => g.connected);
   // Vue joueur : liste courte seulement, aucun diagnostic navigateur.
-  $('join-gamepads').textContent = pads.length
+  domText($('join-gamepads'), pads.length
     ? 'Manettes : ' + pads.map(g => g.label).join(' · ')
-    : 'Manettes : aucune';
+    : 'Manettes : aucune');
 }
 
 // ---------- Écrans injectés : entraînement ----------
@@ -5697,8 +6092,30 @@ function stateBtn(isOn, labelOn, labelOff, onSet) {
   b._navAdjust = (dir) => { if ((dir > 0) !== isOn) onSet(dir > 0); };
   return b;
 }
+// Attribution solo (entraînement, tournoi sans attribution préalable) :
+// la manette qui a navigué les menus devient J1, une manette déjà
+// attribuée n'est jamais écrasée par le clavier. Sans geste manette,
+// claviers conservés/complétés comme avant.
 function ensureInputs() {
-  if (!input.joinState[0].source || !input.joinState[1].source) input.autoAssignKeyboard();
+  input.assignTrainingPad(lastMenuPadIndex);
+}
+// Entraînement lancé au clavier/souris, manette prise ensuite : le premier
+// appui franc d'une manette non attribuée la met en J1, sans repasser par
+// les menus. Renvoie la manette qui vient de prendre la main, ou null.
+function claimTrainingPad() {
+  if (game.mode !== 'training') return null;
+  const j1 = input.joinState[0];
+  const j1PadLive = j1.source === 'gamepad'
+    && (input.menuPads || []).some((p) => p.index === j1.gamepadIndex);
+  if (j1PadLive) return null; // J1 a déjà sa manette : pas de vol
+  const pad = (input.menuPads || []).find((p) => p.anyPressed
+    && p.assignedTo === null);
+  if (!pad) return null;
+  lastMenuPadIndex = pad.index;
+  // Start a déjà agi cette frame (pause) : ne pas le rejouer, sinon la
+  // frame suivante referme la pause aussitôt ouverte.
+  input.assignTrainingPad(pad.index, { replayPress: !pad.pausePressed });
+  return pad;
 }
 function openTraining() {
   const t = game.training;
@@ -5990,13 +6407,16 @@ function updatePerfOverlay(now) {
   perfLastUpdate = now;
   const s = perf.stats();
   const warn = perf.quality() !== 'high';
-  el.innerHTML =
+  domHTML(el,
     `<b>${s.fps.toFixed(0)} FPS</b> · frame ${s.frameMsAvg.toFixed(1)} ms (p95 ${s.frameMsP95.toFixed(1)})<br>`
     + `latence entrée→affichage ${s.inputLatencyMsAvg ? s.inputLatencyMsAvg.toFixed(1) + ' ms' : '—'}`
     + ` · particules ×${perf.particleScale()}`
-    + (warn ? `<br><span class="perf-warn">qualité ${perf.quality()} (adaptative)</span>` : '');
+    + (warn ? `<br><span class="perf-warn">qualité ${perf.quality()} (adaptative)</span>` : ''));
 }
 addEventListener('keydown', (e) => {
+  const tag = String(e.target?.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+      || e.target?.isContentEditable) return;
   if (e.code === 'F9') {
     settings.perfOverlay = !settings.perfOverlay;
     saveSettings();
@@ -6161,7 +6581,7 @@ document.querySelectorAll?.('button').forEach(b =>
     ['Réglages', openSettings],
   ];
   for (const [label, fn] of extra) {
-    const b = mkButton(label, () => { sound.play('confirm'); fn(); });
+    const b = mkButton(label, () => { navReturnEl = b; sound.play('confirm'); fn(); });
     menuExtraButtons.push(b);
     nav.appendChild(b);
   }
@@ -6343,15 +6763,15 @@ trainingPause = mkEl('div', 'settings-list');
   acts.appendChild(mkButton('Reset positions et %', () => { resetTraining(); show('fight'); }));
   trainingPause.appendChild(acts);
   trainingPause._refresh = () => {
-    pctVal.textContent = t.percent + ' %';
-    modeBtn.textContent = t.dummyMode === 'shield' ? 'Bouclier levé' : 'Immobile';
-    modeBtn.className = 'settings-toggle' + (t.dummyMode === 'shield' ? ' on' : '');
-    hitBtn.textContent = t.showHitboxes ? 'Activé' : 'Désactivé';
-    hitBtn.className = 'settings-toggle' + (t.showHitboxes ? ' on' : '');
+    domText(pctVal, t.percent + ' %');
+    domText(modeBtn, t.dummyMode === 'shield' ? 'Bouclier levé' : 'Immobile');
+    domClassName(modeBtn, 'settings-toggle' + (t.dummyMode === 'shield' ? ' on' : ''));
+    domText(hitBtn, t.showHitboxes ? 'Activé' : 'Désactivé');
+    domClassName(hitBtn, 'settings-toggle' + (t.showHitboxes ? ' on' : ''));
     const preset = detailPresets.find(([, cats]) =>
       Object.keys(cats).every((k) => t.boxCats[k] === cats[k]));
-    detailBtn.textContent = preset ? preset[0] : 'Personnalisé';
-    detailBtn.className = 'settings-toggle on';
+    domText(detailBtn, preset ? preset[0] : 'Personnalisé');
+    domClassName(detailBtn, 'settings-toggle on');
   };
   screens.pause.appendChild(trainingPause);
 }
@@ -6361,11 +6781,12 @@ bracketBtn.classList.add('hidden');
 screens.result.querySelector('nav').appendChild(bracketBtn);
 
 onButton('btn-play', () => {
+  navReturnEl = $('btn-play');
   unlockAudio(); sound.play('confirm');
   game.mode = 'match'; game.tournament = null; game.names = ['Joueur 1', 'Joueur 2'];
   input.resetJoin(); show('join'); refreshJoin();
 });
-onButton('btn-controls', () => show('controls'));
+onButton('btn-controls', () => { navReturnEl = $('btn-controls'); show('controls'); });
 onButton('btn-controls-back', () => show('menu'));
 // Plein écran : un appui manette n'est pas une activation utilisateur pour
 // le navigateur, la promesse peut rejeter — on absorbe, sans plantage.
@@ -6409,9 +6830,13 @@ window.__stick = {
   entityBox, meleeBoxOf, meleeBoxGeometry, attackPhaseOf, trainingBoxes,
   clashPowerOf, meleeClashPower, hurtbox, CHARGE, DROP, JOSTLE,
   spawnObject, triggerObject, spawnSurface, surfaceEffectFor,
+  lockChoice, cancelLockTimer, backdropStats,
+  getPendingPressed: () => pendingPressed.map((p) => (p ? { ...p.pressed } : null)),
+  SURFACE_TICKS, surfaceTickProfile,
   juice, JUICE, hitstopFramesFor, traumaForDamage, addTrauma, contactPoint,
   cardPreviews, previewStats, drawSelectPreviews, menuDuelStats,
-  startSpawn, clearSpawn, advanceSpawn, particles,
+  startSpawn, clearSpawn, advanceSpawn, materializeSpawn, particles,
+  SPAWN_TIME_SCALE, spawnDuration, spawnInvuln, claimTrainingPad,
   startGrapple, releaseGrapple, isWet, isMarked, deflectActive, counterActive,
   openGamepads, openTournamentSetup, startTournament, advanceTournament,
   currentTournamentMatch, saveSettings,

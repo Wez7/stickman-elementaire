@@ -1800,7 +1800,7 @@ export const ELEMENTS = {
       crystalAngle: 72,
       surfaceTrail: {
         type: 'glace-ult', w: 230, duration: 4.2, interval: 0.20,
-        maxPerType: 5, maxPerOwner: 8,
+        maxPerType: 5, maxPerOwner: 10,
         foeEffect: { frictionMul: 0.15, accelMul: 0.4, capMul: 0.82 },
         ownerEffect: { frictionMul: 0.55, accelMul: 0.95, capMul: 1.06 },
       },

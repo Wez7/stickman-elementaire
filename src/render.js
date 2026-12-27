@@ -2,9 +2,10 @@
 // validée par Wez, prototype propositions/prototype-noir-plein.html,
 // limites docs/DOCUMENTATION_DA.md). Coordonnées monde : origine au
 // centre de l'arène, y vers le bas (voir docs/CONTRACT.md).
-// Corps : formes pleines fuselées continues #131210, membres arrière
-// #2e2c29, bras au profil effilé (0,28→0,29 D, poignet 0,17) à
-// liseré crème après l'épaule, masses deltoïde/bassin, pied semelle
+// Corps : formes pleines fuselées continues #131210, jambe arrière
+// #2e2c29, bras avant #0d0d0d / bras arrière #454545 au profil
+// effilé (0,28→0,26 D, poignet 0,16, ~69 % de la jambe) à contour
+// papier 1,6 px au croisement du torse, masses deltoïde/bassin, pied semelle
 // orientée, œil crème, bandeau frontal à nœud et pans
 // rubans Verlet, gabarit/accessoire/gestuelle par élément. Zéro
 // texture interne, zéro reflet, zéro pointillé en production.
@@ -40,7 +41,9 @@ const DEFAULT_COLORS = { color: '#131210', color2: '#8a7f6a', glow: '#131210' };
 // Matière noir plein (prototype validé).
 const INK = '#131210';        // noir plein (corps avant, plateformes)
 const INK_BODY = '#131210';   // corps avant : aplat, aucune texture
-const INK_FAR = '#2e2c29';    // membres arrière, charbon
+const INK_FAR = '#2e2c29';    // jambe arrière, charbon
+const INK_ARM_NEAR = '#0d0d0d'; // bras avant : noir franc, devant le torse
+const INK_ARM_FAR = '#454545';  // bras arrière : gris lisible sur torse/aile
 const PAPER = '#efe6d4';      // papier uni
 const PAPER_HI = '#faf5ea';   // crème (œil, ligne supérieure, flash)
 const CREAM = PAPER_HI;
@@ -1225,8 +1228,20 @@ export class Particles {
   // est reporté d'un spawn à l'autre, donc même les émissions d'une seule
   // particule respectent le taux demandé sur la durée.
   setQuality(scale) {
+    const prev = this.quality;
     this.quality = clamp(num(scale, 1), 0.3, 1);
     if (this.quality >= 1) this._qualityCarry = 0;
+    // Élagage à la baisse : le stock vivant est ramené au plafond de
+    // qualité (max × scale), plus anciennes / plus éteintes d'abord,
+    // rendues au pool. Sans ça, 700 particules survivaient à la chute
+    // de qualité qui devait justement soulager la frame.
+    if (this.quality < prev) {
+      const cap = Math.floor(this.max * this.quality);
+      if (this.list.length > cap) {
+        this.list.sort((a, b) => (a.life / a.maxLife) - (b.life / b.maxLife));
+        while (this.list.length > cap) this._free.push(this.list.shift());
+      }
+    }
     return this.quality;
   }
 
@@ -2412,13 +2427,20 @@ function applyStateSignature(pose, f, time, state, scale = 1, opts = {}) {
   add(pose.chest, sig.chest, prof.limbLag.arm * 0.5);
   add(pose.head, sig.head, prof.limbLag.head);
   const limb = (key, off, lag) => {
-    add(pose[key][0], off, lag, 0.5);
+    // Racine amortie : l'offset d'identité déplace coude et main,
+    // l'épaule reste attachée au torse (sinon bras arrière détaché
+    // en garde, lu comme un moignon gris derrière le dos).
+    add(pose[key][0], [off[0] * 0.35, off[1] * 0.35], lag, 0.5);
     pose[key][1][0] += off[0] * 0.6 * scale;
     pose[key][1][1] += off[1] * 0.6 * scale;
     add(pose[key][2], off, lag + prof.lagDistal * 0.4, 1.4);
   };
-  limb('armF', sig.armF, prof.limbLag.arm);
-  limb('armB', sig.armB, prof.limbLag.arm + 1);
+  // En course, la signature bras est amortie (opts.armScale) : les
+  // offsets d'identité ne doivent ni casser l'opposition stricte ni
+  // ramener une main dans le torse.
+  const armScale = opts.armScale ?? 1;
+  limb('armF', [sig.armF[0] * armScale, sig.armF[1] * armScale], prof.limbLag.arm);
+  limb('armB', [sig.armB[0] * armScale, sig.armB[1] * armScale], prof.limbLag.arm + 1);
   // Pieds au sol : écartement horizontal seulement (appuis plantés).
   // Course : pieds ancrés par la démarche, aucun offset de jambe.
   const grounded = f.onGround === true || state === 'idle' || state === 'shield' || state === 'crouch';
@@ -2597,10 +2619,11 @@ function computePose(f, time) {
       // Jambes : grande amplitude, genou levé, pied qui griffe le sol.
       pose.legF = [[5, -44], [5 + s * 20 + 8, -23 - Math.max(0, c) * 11], [5 + s * stride, -Math.max(0, -c) * 16]];
       pose.legB = [[3, -44], [3 - s * 20 + 5, -23 - Math.max(0, -c) * 11], [3 - s * stride, -Math.max(0, c) * 16]];
-      // Bras strictement opposés aux jambes, coudes pliés façon sprinteur.
-      const armAmp = 6 + 14 * smooth01((Math.abs(vx) - 60) / 500);
-      pose.armF = [[12, -66], [9 - s * armAmp * 0.55, -52], [16 - s * armAmp, -58 - Math.max(0, s) * 5]];
-      pose.armB = [[10, -66], [7 + s * armAmp * 0.55, -52], [14 + s * armAmp, -58 - Math.max(0, -s) * 5]];
+      // Bras strictement opposés aux jambes, coudes pliés façon
+      // sprinteur (pose brute ; refinePoseV3 recalcule par angles
+      // via counterSwingArms sur la phase de foulée intégrée).
+      pose.armF = [[13, -66], [3 - 13 * s, -51], [17 - 21 * s, -57 - Math.max(0, -s) * 4]];
+      pose.armB = [[7, -64], [-3 + 13 * s, -49], [11 + 21 * s, -55 - Math.max(0, s) * 4]];
       applyLanding();
       break;
     }
@@ -5154,16 +5177,14 @@ function drawGhostLimb(ctx, pts, color, width) {
 // fist + fistR (poing rond), foot {toe, heel} (pied identifiable
 // talon->pointe dans la continuité du tibia), edge (cerclage flash).
 // Profil d'épaisseur du bras en fractions du diamètre de tête
-// (D = 28 px), forme effilée du 26 décembre adaptée au papier :
-// épaule 0,28, biceps 0,25, coude pincé 0,19, avant-bras 0,21,
-// poignet 0,17, main 0,29. Aucun étranglement : le poignet ne
-// s'effondre plus avant la main (ancien 0,13 -> goutte détachée),
-// la main est la terminaison du membre, centre quasi sur le point
-// main, fermeture courte (capK 0,18) au lieu de la pointe douce.
-// Multiplié par le gabarit d'élément (thick) et par le facteur
-// poing propre à l'élément.
+// (D = 28 px) : épaule 0,28, biceps 0,25, coude pincé 0,19,
+// avant-bras 0,21, poignet 0,16, main ovale 0,26 (fourchette
+// 0,22-0,28 D, allongée dans l'axe de l'avant-bras par capK 0,34).
+// Racine à ~69 % de la largeur de jambe (11,4 px) : effilé, jamais
+// le moignon épais court lu sur la capture Air. Multiplié par le
+// gabarit d'élément (thick) et par le facteur poing de l'élément.
 const HEAD_D = 28;
-const ARM_PROFILE = [0.28, 0.25, 0.19, 0.21, 0.17, 0.29];
+const ARM_PROFILE = [0.28, 0.25, 0.19, 0.21, 0.16, 0.26];
 function drawArm(ctx, pts, coreColor, width, opts = {}) {
   const [root, elbow, hand] = pts;
   const thick = width / 9.4; // width arrive à 9,4*thick (appel historique)
@@ -5178,8 +5199,8 @@ function drawArm(ctx, pts, coreColor, width, opts = {}) {
   const fistD = (opts.fistR ? opts.fistR * 2 : ARM_PROFILE[5] * HEAD_D * thick);
   const dirX = hand[0] - elbow[0], dirY = hand[1] - elbow[1];
   const dirL = Math.hypot(dirX, dirY) || 1;
-  const fistC = [hand[0] + (dirX / dirL) * fistD * 0.16,
-    hand[1] + (dirY / dirL) * fistD * 0.16];
+  const fistC = [hand[0] + (dirX / dirL) * fistD * 0.30,
+    hand[1] + (dirY / dirL) * fistD * 0.30];
   const P = [
     root,
     [lerp(root[0], elbow[0], 0.48), lerp(root[1], elbow[1], 0.48)],
@@ -5193,18 +5214,18 @@ function drawArm(ctx, pts, coreColor, width, opts = {}) {
     const thin = (i === 1 || i === 3) ? speedThin : 1;
     return frac * HEAD_D * thick * thin * zoomComp;
   });
-  // Ligne crème de séparation : l'avant-bras qui croise le torse est
-  // d'abord dessiné en crème élargi de 3,4 px (1,7 px par bord), puis
-  // en encre par-dessus. Le liseré commence au coude seulement :
-  // l'épaule et le haut du bras restent une masse noire continue
-  // avec le torse (l'ancien départ au biceps sectionnait la racine
-  // et faisait flotter le bras). Fermeture crème quasi plate.
+  // Contour papier de séparation : le bras qui croise le torse (ou
+  // un accessoire dorsal) est d'abord dessiné en papier élargi de
+  // 3,2 px (1,6 px par bord), puis en encre par-dessus. Il part du
+  // biceps, pas de l'épaule : la racine reste soudée au deltoïde,
+  // le coude, l'avant-bras et la main se détachent du torse. Sur
+  // fond papier le contour est invisible, sur torse/aile il tranche.
   if (opts.separation && !opts.edge) {
-    solidPath(ctx, P.slice(2), W.slice(2).map((w) => w + 3.4), 0.12);
+    solidPath(ctx, P.slice(1), W.slice(1).map((w) => w + 3.2), 0.30);
     ctx.fillStyle = PAPER_HI;
     ctx.fill();
   }
-  solidPath(ctx, P, W, 0.18);
+  solidPath(ctx, P, W, 0.34);
   ctx.fillStyle = coreColor;
   ctx.fill();
   if (opts.edge) {
@@ -5503,33 +5524,61 @@ function gaitFoot(phase, amplitude, lift, duty = 0.5, asym = 0, runK = 0) {
 }
 
 // Bras en contre-balancement synchronisé sur la phase de foulée : à
-// φ=0 le pied avant se pose devant, le bras avant est derrière ;
-// cos(φ) pilote les deux bras en opposition exacte des jambes.
-// Amplitude et flexion du coude croissent avec la vitesse (marche :
-// balancement faible bras bas ; dash : coudes pliés façon sprinteur).
+// φ=0 le pied avant se pose devant, le bras avant est derrière.
+// Opposition stricte : s = -cos(φ) pour le bras avant, +cos(φ) pour
+// l'arrière, jamais les deux mains du même côté du torse.
+// Géométrie par angles (capture Air : l'ancienne cible main à ~7 px
+// de l'épaule repliait l'IK en moignon absorbé par le torse) :
+// segments fixes haut 18,2 + avant-bras 16,4 = 34,6 px = 1,24 D,
+// angle d'épaule asymétrique (avant ~+34°, arrière ~-66° à pleine
+// course, ~100° de course totale), angle d'avant-bras tel que le
+// coude reste plié 75-115° aux trois temps (main joue devant,
+// avant-bras horizontal au passage, main poche derrière la hanche),
+// jamais tendu. Coudes et poignets sortent du contour du torse aux
+// extrêmes (0,15-0,25 D) ; au passage, le contour papier sépare.
+// Style par élément : amplitude et flexion propres (feu pompe, eau
+// ondule, terre bas et lourd, air ouvert, foudre claque, glace
+// rigide mais balancé quand même : aucun élément sans bras lisibles).
+const ARM_SWING_STYLE = {
+  feu:    { amp: 1.05, bend: 1.55 },
+  eau:    { amp: 0.95, bend: 1.50 },
+  terre:  { amp: 0.72, bend: 1.20 },
+  air:    { amp: 1.00, bend: 1.50 },
+  foudre: { amp: 1.12, bend: 1.25 },
+  glace:  { amp: 0.62, bend: 1.05 },
+};
 function counterSwingArms(pose, phase, speedK, element) {
-  // Style de balancement par élément (vague 3) : feu pompe fort, eau
-  // ondule, terre bras bas lourds, air ailes ouvertes, foudre bras tendus
-  // qui claquent, glace bras quasi figés (glissade).
-  const gait = (motionProfileOf(element) || {}).gait || { armAmp: 1, armBend: 1 };
-  const amp = (6 + 14 * speedK) * gait.armAmp;
-  const bend = speedK * gait.armBend;
-  const c = Math.cos(phase);
-  const wave = element === 'eau' ? Math.sin(phase) * 4
-    : element === 'air' ? -6 - Math.abs(Math.sin(phase)) * 3
-    : element === 'terre' ? 5 : 0;
+  const style = ARM_SWING_STYLE[element] || { amp: 1, bend: 1.4 };
+  const swingK = (0.45 + 0.55 * clamp(speedK, 0, 1)) * style.amp;
+  // Déviation du coude (angle intérieur = 180 - déviation) : ~92-108°
+  // en course pour feu/eau/air, plus ouvert pour terre/glace rigides,
+  // jamais tendu même main derrière. Bras bas en marche.
+  const bendDev = (0.72 + style.bend * 0.52) * lerp(0.78, 1, clamp(speedK, 0, 1));
+  const wave = element === 'eau' ? Math.sin(phase) * 0.10 : 0;
   // Attaches asymétriques : épaule avant avancée et haute, épaule
-  // arrière reculée et basse — les deux bras ne naissent pas du même
-  // point, la silhouette garde deux lignes distinctes.
-  const shF = [pose.chest[0] + 2.2, pose.chest[1] + 2.4];
-  const shB = [pose.chest[0] - 2.2, pose.chest[1] + 4.4];
+  // arrière reculée et basse — deux lignes distinctes dès la racine.
+  const shF = [pose.chest[0] + 2.6, pose.chest[1] + 2.2];
+  const shB = [pose.chest[0] - 3.2, pose.chest[1] + 4.6];
+  const arm = (sh, s, lenK, waveSign) => {
+    // Angle du haut du bras depuis la verticale descendante.
+    const alpha = (s >= 0 ? 0.60 : 1.15) * s * swingK;
+    // Angle de l'avant-bras = angle d'épaule + déviation du coude :
+    // main joue devant, avant-bras horizontal au passage, main
+    // poche derrière la hanche, coude plié aux trois temps.
+    const beta = alpha + bendDev
+      - 0.28 * Math.max(0, -s) * Math.max(0, -s)
+      + wave * waveSign;
+    const upper = 18.2 * lenK, fore = 16.4 * lenK;
+    const elbow = [sh[0] + Math.sin(alpha - 0.08) * upper,
+      sh[1] + Math.cos(alpha - 0.08) * upper];
+    const hand = [elbow[0] + Math.sin(beta) * fore,
+      elbow[1] + Math.cos(beta) * fore];
+    return [sh, elbow, hand];
+  };
+  const c = Math.cos(phase);
   return {
-    armF: [shF,
-      [shF[0] - amp * 0.55 * c - 8, shF[1] + 15 - bend * 4 + wave * 0.5],
-      [shF[0] - amp * c + 7, shF[1] + 6 - bend * 7 + wave]],
-    armB: [shB,
-      [shB[0] + amp * 0.55 * c - 8, shB[1] + 15 - bend * 4 - wave * 0.5],
-      [shB[0] + amp * c + 7, shB[1] + 10 - bend * 7 - wave]],
+    armF: arm(shF, -c, 1, 1),
+    armB: arm(shB, c, 0.96, -1),
   };
 }
 
@@ -5563,10 +5612,12 @@ const BREATH_RATE = { feu: 2.9, eau: 2.0, terre: 1.6, air: 2.4, foudre: 3.3, gla
 
 // Écart bras/torse minimal (garde et course) : la main cible, puis
 // le coude après IK, sont repoussés hors de l'axe du torse jusqu'à
-// un écart de surface de 0,02 D seulement. C'est le liseré crème
-// qui sépare le bras avant du torse, pas le vide : l'ancien écart
-// forcé de 0,12 D décollait le bras (flottant). Purement visuel :
-// cibles de pose seulement, gameplay inchangé.
+// un écart de surface de 0,02 D seulement. C'est le contour papier
+// qui sépare le bras du torse, pas le vide. Le côté de poussée est
+// lu sur le point lui-même (sideSign 0 = automatique) : en course
+// chaque bras alterne avant/arrière, l'ancien côté fixe par bras
+// repoussait la main arrière vers le torse à mi-cycle. Purement
+// visuel : cibles de pose seulement, gameplay inchangé.
 function armClearancePush(pose, pt, sideSign, thick, maxPush) {
   const A = pose.hip, B = pose.chest;
   const abx = B[0] - A[0], aby = B[1] - A[1];
@@ -5575,6 +5626,7 @@ function armClearancePush(pose, pt, sideSign, thick, maxPush) {
   const cx = A[0] + abx * k, cy = A[1] + aby * k;
   let dx = pt[0] - cx, dy = pt[1] - cy;
   let dist = Math.hypot(dx, dy);
+  if (!sideSign) sideSign = dx >= 0 ? 1 : -1;
   // Demi-largeur torse (~7,2*thick) + demi-bras (~3) + écart 0,02 D.
   const minDist = 7.2 * thick + 3.0 + 0.02 * HEAD_D;
   if (dist >= minDist) return pt;
@@ -5764,6 +5816,7 @@ function refinePoseV3(pose, f, cache, dt) {
       const arms = counterSwingArms(pose, phase, speedK, f.element);
       pose.armF = arms.armF;
       pose.armB = arms.armB;
+      pose.armSwing = { phase, speedK };
     } else {
       // Saut/chute : la pose aérienne de computePose est mélangée depuis
       // la pose de foulée (airK lissé, τ=0,09 s). Au décollage airK≈0 :
@@ -5811,7 +5864,7 @@ function refinePoseV3(pose, f, cache, dt) {
     // bloc terre, ligne foudre, rigidité glace...).
     if (state === 'run') {
       applyStateSignature(pose, f, cache.breathPhase * 0.45, state, 0.65,
-        { noFeet: true, noBob: true, noSquash: true });
+        { noFeet: true, noBob: true, noSquash: true, armScale: 0.35 });
     } else {
       applyStateSignature(pose, f, cache.breathPhase * 0.45, state, 1.05);
     }
@@ -5955,14 +6008,25 @@ function refinePoseV3(pose, f, cache, dt) {
   // la portée du bras. Attaches asymétriques (avant avancée/haute,
   // arrière reculée/basse), espaces négatifs forcés en garde et en
   // course, coude stabilisé par hystérésis sur la pose précédente.
-  if (state !== 'dodge' && state !== 'dead') {
+  if (state === 'run' && pose.armSwing) {
+    // Course : bras recalculés par angles sur le torse final
+    // (signature comprise). Ni IK ni dégagement ni lissage de coude :
+    // ils déformaient les segments (26-44 px mesurés) et cassaient
+    // l'opposition. Longueurs et angle de coude exacts par construction.
+    const arms = counterSwingArms(pose, pose.armSwing.phase,
+      pose.armSwing.speedK, f.element);
+    pose.armF = arms.armF;
+    pose.armB = arms.armB;
+    pose.armF[2][1] += Math.sin(cache.breathPhase + seedPhase(f)) * 0.5;
+    pose.armB[2][1] -= Math.sin(cache.breathPhase + seedPhase(f)) * 0.5;
+  } else if (state !== 'dodge' && state !== 'dead') {
     const thick = bodyOf(f.element).thick;
     pose.armF[0] = [pose.armF[0][0] + 1.3, pose.armF[0][1] + 0.5];
     pose.armB[0] = [pose.armB[0][0] - 1.3, pose.armB[0][1] + 1.9];
     const guardOrRun = state === 'idle' || state === 'run';
     if (guardOrRun) {
-      pose.armF[2] = armClearancePush(pose, pose.armF[2], 1, thick, 5);
-      pose.armB[2] = armClearancePush(pose, pose.armB[2], -1, thick, 5);
+      pose.armF[2] = armClearancePush(pose, pose.armF[2], 0, thick, 3);
+      pose.armB[2] = armClearancePush(pose, pose.armB[2], 0, thick, 3);
     }
     const prevF = cache.lastPose && cache.lastPose.armF ? cache.lastPose.armF[1] : null;
     const prevB = cache.lastPose && cache.lastPose.armB ? cache.lastPose.armB[1] : null;
@@ -5987,7 +6051,7 @@ function refinePoseV3(pose, f, cache, dt) {
         const prev = cache.elbowSmooth[key];
         const elbow = pose[key][1];
         if (prev && dt > 0) {
-          const maxStep = 2.5 + 110 * dt;
+          const maxStep = 3.5 + 180 * dt; // suit le balancement, anti-pop seulement
           const dx = elbow[0] - prev[0], dy = elbow[1] - prev[1];
           const len = Math.hypot(dx, dy);
           if (len > maxStep) {
@@ -5996,12 +6060,12 @@ function refinePoseV3(pose, f, cache, dt) {
           }
         }
       }
-      pose.armF[1] = armClearancePush(pose, pose.armF[1], 1, thick, 4);
-      pose.armB[1] = armClearancePush(pose, pose.armB[1], -1, thick, 4);
+      pose.armF[1] = armClearancePush(pose, pose.armF[1], 0, thick, 3);
+      pose.armB[1] = armClearancePush(pose, pose.armB[1], 0, thick, 3);
       cache.elbowSmooth.armF = [...pose.armF[1]];
       cache.elbowSmooth.armB = [...pose.armB[1]];
-      pose.armF[2] = armClearancePush(pose, pose.armF[2], 1, thick, 4);
-      pose.armB[2] = armClearancePush(pose, pose.armB[2], -1, thick, 4);
+      pose.armF[2] = armClearancePush(pose, pose.armF[2], 0, thick, 2.5);
+      pose.armB[2] = armClearancePush(pose, pose.armB[2], 0, thick, 2.5);
     } else {
       pose.armF = ikLimb(pose.armF, [-0.45, 1], null, 0.97, prevF);
       pose.armB = ikLimb(pose.armB, [-0.45, 1], null, 0.97, prevB);
@@ -6310,15 +6374,32 @@ function drawElementBack(ctx, element, chest, facing, cols, t) {
     ctx.stroke();
   };
   if (element === 'air') {
+    // Aile derrière le bras arrière (dessinée avant les bras, le bras
+    // gris passe devant) : attache à l'omoplate, lobes réduits
+    // (pointe à -21 au lieu de -27), couloir papier ~0,15 D entre
+    // aile et dos/bras, contour fin, battement retardé d'1-2 frames
+    // et déphasé par lobe. Elle ne remplit plus le dos.
+    const wx = chest[0] - facing * 7;
+    const wy = chest[1] - 2;
     for (let i = 0; i < 3; i++) {
-      const flap = Math.sin(t * 7 + i * 0.9) * 4;
+      const flap = Math.sin((t - 0.025) * 7 - i * 0.55) * 3;
+      const len = 21 - i * 3.5;
       ctx.beginPath();
-      ctx.moveTo(bx, by + i * 5);
-      ctx.quadraticCurveTo(bx - facing * (16 + i * 2), by - 10 + i * 7 + flap,
-        bx - facing * (27 - i * 4), by + 1 + i * 8 + flap);
-      ctx.quadraticCurveTo(bx - facing * 11, by + 7 + i * 5, bx, by + 6 + i * 5);
+      ctx.moveTo(wx, wy + i * 4.5);
+      ctx.quadraticCurveTo(wx - facing * (len * 0.62), wy - 8 + i * 6 + flap,
+        wx - facing * len, wy + i * 7 + flap);
+      ctx.quadraticCurveTo(wx - facing * 8, wy + 5.5 + i * 4.5, wx, wy + 5 + i * 4.5);
       ctx.closePath();
-      outlined(cols.color);
+      // Couloir papier sous le remplissage : seul le bord extérieur
+      // (~0,15 D) sépare l'aile du dos, le lobe reste plein turquoise.
+      ctx.strokeStyle = PAPER_HI;
+      ctx.lineWidth = 8.4;
+      ctx.stroke();
+      ctx.fillStyle = cols.color;
+      ctx.fill();
+      ctx.strokeStyle = rgba(INK, 0.75);
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
     }
   } else if (element === 'eau') {
     ctx.beginPath();
@@ -6803,7 +6884,10 @@ function updateAndDrawBandana(ctx, cache, f, head, facing, accent, dt) {
           const velY = (pt.y - pt.py) * tail.damp;
           pt.px = pt.x;
           pt.py = pt.y;
-          const accX = -axFighter * 0.42 - vx * 2.1 * tail.wind - facing * 1350 * tail.wind;
+          // Force horizontale bornée : les pans flottent en diagonale
+          // arrière-bas, plus en lance horizontale qui fusionne avec
+          // la crête et masque le dos (capture Air).
+          const accX = -axFighter * 0.42 - vx * 1.35 * tail.wind - facing * 820 * tail.wind;
           const accY = 640 * tail.grav - ayFighter * 0.35 - vy * 0.55;
           pt.x += velX + accX * sh * sh;
           pt.y += velY + accY * sh * sh;
@@ -8985,17 +9069,19 @@ export function drawStickman(ctx, f, time = 0) {
   const flash = num(f.hitFlash, 0) > 0
     || (state === 'hurt' && stateTime < 2 / 60);
   const farColor = flash ? PAPER_HI : INK_FAR;
+  const armFarColor = flash ? PAPER_HI : INK_ARM_FAR;
+  const armNearColor = flash ? PAPER_HI : INK_ARM_NEAR;
   const nearColor = flash ? PAPER_HI : INK_BODY;
   const torsoColor = flash ? PAPER_HI : INK_BODY;
   const edge = flash ? INK : null;
   const body = bodyOf(f.element);
   const T = body.thick;
-  // Main intégrée : diamètre 0,29 D modulé par le gabarit
+  // Main intégrée ovale : diamètre ~0,26 D modulé par le gabarit
   // d'élément (body.fist relatif à 6,8), meneur grossi à l'impact
   // tenu (1,22, sans dépasser l'emprise du coup).
   const fistBoost = animNow.phase === 'active'
     && (state === 'attack' || state === 'special' || state === 'grab') ? 1.22 : 1;
-  const fistR = (key) => 0.15 * HEAD_D * (body.fist / 6.8)
+  const fistR = (key) => 0.13 * HEAD_D * (body.fist / 6.8)
     * (pose.leadLimb === key ? fistBoost : 1);
   // Échelle écran courante (zoom caméra ou échelle menu/aperçu) pour
   // compenser l'épaisseur minimale des bras au dézoom. Lecture
@@ -9005,9 +9091,12 @@ export function drawStickman(ctx, f, time = 0) {
     const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
     if (m && typeof m.a === 'number') screenScale = Math.hypot(m.a, m.b) || 1;
   } catch { screenScale = 1; }
-  // Le bras avant croise-t-il le torse ? Distance coude/main à l'axe
-  // bassin-poitrine sous ~15,5 px : liseré crème de séparation.
-  const armCrossesTorso = (() => {
+  // Un bras croise-t-il le torse ? Distance coude/main à l'axe
+  // bassin-poitrine sous ~16 px : contour papier de séparation.
+  // En déplacement (course/saut/chute/garde) le contour est
+  // systématique sur les deux bras : il est invisible sur fond
+  // papier et tranche sur torse, aile, nageoire ou plaque.
+  const armCrossesTorso = (arm) => {
     const A = pose.hip, B = pose.chest;
     const abx = B[0] - A[0], aby = B[1] - A[1];
     const len2 = abx * abx + aby * aby || 1;
@@ -9015,8 +9104,12 @@ export function drawStickman(ctx, f, time = 0) {
       const k = clamp(((pt[0] - A[0]) * abx + (pt[1] - A[1]) * aby) / len2, 0, 1);
       return Math.hypot(pt[0] - (A[0] + abx * k), pt[1] - (A[1] + aby * k));
     };
-    return Math.min(distTo(pose.armF[1]), distTo(pose.armF[2])) < 15.5;
-  })();
+    return Math.min(distTo(arm[1]), distTo(arm[2])) < 16;
+  };
+  const moving = state === 'run' || state === 'jump' || state === 'fall'
+    || state === 'idle' || state === 'shield' || state === 'crouch';
+  const sepF = moving || armCrossesTorso(pose.armF);
+  const sepB = moving || armCrossesTorso(pose.armB);
 
   const hip = toWorld(pose.hip);
   const chest = toWorld(pose.chest);
@@ -9279,17 +9372,18 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.globalAlpha = alpha;
   }
 
-  // Ordre : jambe arrière, bras arrière anthracite franc #2e2c29,
-  // torse, masses d'attache (bassin, deltoïde avant), pans du
-  // bandeau, jambe avant, tête, bras avant noir plein à liseré
-  // crème après le coude quand il croise le torse. Bras au profil
-  // effilé 0,28/0,25/0,19/0,21/0,17/0,29 D (drawArm).
+  // Ordre : jambe arrière, torse, masses d'attache, épaulières,
+  // pans du bandeau, bras arrière gris #454545 (après torse et
+  // accessoires : aucun ne le masque, l'aile/nageoire/plaque
+  // dorsale est dessinée avant lui), jambe avant, tête, crête,
+  // bras avant #0d0d0d. Contour papier au croisement sur les deux
+  // bras. Profil effilé 0,28/0,25/0,19/0,21/0,16/0,26 D (drawArm).
+  // Les poses d'attaque ne changent pas : seul l'empilement et le
+  // contraste des bras changent, coordonnées intactes.
   const footOf = (toeKey, heelKey) => (pose[toeKey] && pose[heelKey]
     ? { toe: toWorld(pose[toeKey]), heel: toWorld(pose[heelKey]) } : null);
   drawLimb(ctx, mapPts(pose.legB), farColor, 11.4 * T,
     { speed: limbSpeeds.legB, taper: 0.68, edge, foot: footOf('toeB', 'heelB') });
-  drawLimb(ctx, mapPts(pose.armB), farColor, 9.4 * T,
-    { arm: true, speed: limbSpeeds.armB, edge, fistR: fistR('armB') * 0.92, screenScale });
   drawLimb(ctx, mapPts(pose.spine), torsoColor, 12.8 * T,
     { taper: 1.22, edge });
   // Masses d'attache continues : bassin elliptique (0,62 x 0,42 D)
@@ -9319,6 +9413,9 @@ export function drawStickman(ctx, f, time = 0) {
   // Pans Verlet par-dessus le dos, derrière la tête.
   updateAndDrawBandana(ctx, cache, f, head, facing, cols.color, dt);
   ctx.globalAlpha = alpha;
+  drawLimb(ctx, mapPts(pose.armB), armFarColor, 9.4 * T * 0.94,
+    { arm: true, speed: limbSpeeds.armB, edge, fistR: fistR('armB') * 0.92,
+      separation: sepB, screenScale });
   drawLimb(ctx, mapPts(pose.legF), nearColor, 11.4 * T,
     { speed: limbSpeeds.legF, taper: 0.68, edge, foot: footOf('toeF', 'heelF') });
 
@@ -9351,9 +9448,9 @@ export function drawStickman(ctx, f, time = 0) {
   ctx.arc(head[0] - facing * 12.5, head[1] - 4.5, 1.3, 0, TAU);
   ctx.fill();
 
-  drawLimb(ctx, mapPts(pose.armF), nearColor, 9.4 * T,
+  drawLimb(ctx, mapPts(pose.armF), armNearColor, 9.4 * T,
     { arm: true, speed: limbSpeeds.armF, edge, fistR: fistR('armF'),
-      separation: armCrossesTorso, screenScale });
+      separation: sepF, screenScale });
   // Spark d'impact au contact, devant le corps, orienté sens du coup.
   drawAttackSpark(ctx, pose, toWorld, facing, cols, atkTier, f, animNow, f.element, t);
   ctx.globalAlpha = alpha;

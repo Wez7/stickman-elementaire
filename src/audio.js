@@ -524,7 +524,10 @@ export class SoundEngine {
   // Oscillateur avec enveloppe. opts : type, freq, freqEnd, dur, vol,
   // attack, delay, dest.
   _tone(opts) {
-    const t0 = (opts.at ?? this.ctx.currentTime) + (opts.delay || 0);
+    // Retard clampé : jamais de planification dans le passé (onglet
+    // caché, timer en retard) — au pire, maintenant.
+    const t0 = Math.max(this.ctx.currentTime,
+      (opts.at ?? this.ctx.currentTime) + (opts.delay || 0));
     const dur = opts.dur || 0.2;
     const osc = this.ctx.createOscillator();
     osc.type = opts.type || 'sine';
@@ -547,7 +550,8 @@ export class SoundEngine {
   // Bruit filtré avec enveloppe. opts : filterType, freq, freqEnd, q, dur,
   // vol, attack, delay, dest.
   _noiseBurst(opts) {
-    const t0 = (opts.at ?? this.ctx.currentTime) + (opts.delay || 0);
+    const t0 = Math.max(this.ctx.currentTime,
+      (opts.at ?? this.ctx.currentTime) + (opts.delay || 0));
     const dur = opts.dur || 0.2;
     const src = this._noise();
     const filter = this.ctx.createBiquadFilter();
@@ -875,8 +879,14 @@ export class SoundEngine {
 
   _scheduleMusic() {
     if (!this.musicPlaying || !this.ctx) return;
+    // Retard clampé : après un onglet caché / timer gelé, les pas
+    // manqués sont sautés, pas rattrapés en rafale dans le passé.
+    if (this._nextStepTime < this.ctx.currentTime - 0.05) {
+      this._nextStepTime = this.ctx.currentTime + 0.05;
+    }
     const horizon = this.ctx.currentTime + 0.28;
-    while (this._nextStepTime < horizon) {
+    let guard = 0;
+    while (this._nextStepTime < horizon && guard++ < 64) {
       this._scheduleStep(this._musicStep, this._nextStepTime);
       this._musicStep = (this._musicStep + 1) % 32;
       this._nextStepTime += STEP_DURATION;
