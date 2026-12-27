@@ -1,6 +1,6 @@
 # Attaques des éléments — Stickman élémentaire
 
-Liste complète des 84 attaques du moveset de Wez (`docs/MOVESET_WEZ.md`,
+Liste complète des 84 attaques du moveset de Wez (`docs/MOVESET_CHATGPT_2026-12-27.md`,
 6 éléments × 14 coups), **générée depuis le code**
 (`node tools/gen-attaques.mjs` : `src/elements.js` pour les coups,
 constantes moteur extraites de `src/game.js`, noms vérifiés 84/84 contre
@@ -62,17 +62,17 @@ avec son identité — c'est le 10e coup du moveset de Wez.
 | Élément | Neutre (tap) | Neutre chargé (maintien ≥ 0,35 s) | Fonction |
 |---|---|---|---|
 | **Feu** | Boule ardente | **Souffle du dragon** | Cône de flammes maintenu devant soi : portée et durée croissent avec la charge, quasi immobile, éjection au souffle final. |
-| **Eau** | Goutte lourde | **Trombe spiralée** | Sphère de courant qui aspire les proches puis les expulse ; rayon, aspiration et durée croissent avec la charge. |
-| **Terre** | Rocher lancé | **Fortification** | Enraciné, armure 10 dès la variante prête : encaisse sans recul, onde de choc au relâchement selon la charge. |
-| **Air** | Bulle de pression | **Cyclone aspirant** | Tourbillon stationnaire qui attire au centre puis expulse dans la direction tenue à l'axe ; rayon, aspiration et durée croissent avec la charge. |
-| **Foudre** | Étincelle traqueuse | **Surcharge** | Arc instantané vers l'adversaire marqué et/ou la balise ; dégâts selon la charge, marque consommée au contact. Sans cible : décharge frontale courte. |
-| **Glace** | Éclat de grêle | **Prison cristalline** | Projectile lent qui enferme brièvement dans un cristal si assez chargé (0,35 à 0,75 s max, puis immunité) ; faible charge = slow et jauge seulement. Bouclier, esquive et destruction du cristal sont le contre-jeu. |
+| **Eau** | Lasso de courant | **Nœud de marée** | Sphère de courant qui aspire et noue les proches puis les expulse dans la direction tenue à l'axe ; rayon, aspiration et durée croissent avec la charge. |
+| **Terre** | Garde de schiste | **Poing de faille** | Poing planté dans le sol : onde de choc fissurante au relâchement, rayon et dégâts selon la charge ; armure 10 pendant la charge. |
+| **Air** | Pas fantôme | **Vortex de rappel** | Tourbillon stationnaire qui rappelle l'adversaire au centre puis l'expulse dans la direction tenue à l'axe ; rayon, aspiration et durée croissent avec la charge. |
+| **Foudre** | Verrouillage | **Exécution en chaîne** | Arc instantané vers l'adversaire marqué et/ou la balise ; dégâts selon la charge, marque rafraîchie si l'arc passe par la balise, consommée sinon. Sans cible : décharge frontale courte. |
+| **Glace** | Aiguille de givre | **Prison cristalline** | Projectile lent qui enferme brièvement dans un cristal si assez chargé (0,35 à 0,75 s max, puis immunité) ; faible charge = slow et jauge seulement. Bouclier, esquive et destruction du cristal sont le contre-jeu. |
 
 ### Autres attaques : charge façon Smash plafonnée
 
 Légères directionnelles et aériennes, spéciaux directionnels et jab 1 :
 ratio linéaire entre la fin du démarrage (0) et 1,2 s (1) :
-dégâts ×(1 + 0,6·ratio), éjection ×(1 + 0,45·ratio),
+dégâts ×(1 + 0,6·ratio), éjection ×(1 + 0,85·ratio),
 push ×(1 + 0,4·ratio), jauge de gel ×(1 + 0,5·ratio),
 stun et attraction +30 % au maximum, **récupération +0,18 s à
 pleine charge** : la charge n'est jamais gratuite. Jab 2/3, grab et
@@ -82,162 +82,162 @@ ultime exclus.
 
 | Élément | Identité | Vit. | Poids | Puiss. | Saut | Portée | Course / air | Poids d'éjection | Gravité |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Feu** | Rushdown : course franche au sol, air en retrait, retombe vite ; propulsion par explosions, brûlure, éjections précoces, endlag punissable au whiff. | 4/5 | 3/5 | 5/5 | 3/5 | 5/5 | 375 / 325 px/s | ×1 | ×1,04 |
-| **Eau** | Fluidité et déplacement de l'adversaire : fouet qui attire, courants qui entraînent, surf qui emporte, lasso pendulaire, flaque qui inverse les frictions. Dégâts moyens, angles de déplacement, mouillé partout. | 2/5 | 3/5 | 3/5 | 4/5 | 4/5 | 330 / 375 px/s | ×1,02 | ×0,92 |
-| **Terre** | Résistance et contrôle du terrain : armure sur les coups clés, rochers, failles, piège, plaques. Lent, startup longs, gros dégâts, difficile à interrompre ; récupération géométrique par catapulte, direction verrouillée. | 1/5 | 5/5 | 4/5 | 2/5 | 2/5 | 295 / 255 px/s | ×1,22 | ×1,16 |
-| **Air** | Mobilité et contrôle des vecteurs : rafales qui dévient, aspirations, courants porteurs annulables, rebond sur bulle, déviation de projectiles. Évite le frontal : dégâts faibles-moyens, angles hauts, multi-hits, juggle, kill tardif ; plus léger, éjecté le plus tôt. | 4/5 | 2/5 | 2/5 | 5/5 | 5/5 | 405 / 455 px/s | ×0,88 | ×0,86 |
-| **Foudre** | Vitesse et précision : impulsions, marques électriques, arcs conducteurs et relais par balise. Dangereux quand ses trajectoires sont préparées ; fragile, portée courte, startups les plus courts, micro-stun plafonné, kill par setup. | 5/5 | 2/5 | 3/5 | 4/5 | 2/5 | 480 / 420 px/s | ×0,9 | ×1,1 |
-| **Glace** | Piégeage et surfaces : cristaux, ralentissement, patinage, surfaces gelées et brisures. Prépare le terrain et réduit les déplacements adverses ; lente, lourde, jauge de gel qui fige à 100. | 2/5 | 4/5 | 3/5 | 2/5 | 4/5 | 335 / 305 px/s | ×1,1 | ×1,06 |
+| **Feu** | Boxeur rushdown : Jab – Cross – Crochet, crochets plongeants, propulsion par explosions, brûlure, contre-ignition ; éjections précoces, endlag punissable au whiff. | 4/5 | 3/5 | 5/5 | 3/5 | 5/5 | 375 / 325 px/s | ×1 | ×1,04 |
+| **Eau** | Lutteur redirigeur : paumes qui dévient, fouet d'amarre et lasso qui capturent, surf qui emporte, bulle de flottaison, détournement de courant. Dégâts moyens, angles de déplacement, mouillé partout. | 2/5 | 3/5 | 3/5 | 4/5 | 4/5 | 330 / 375 px/s | ×1,02 | ×0,92 |
+| **Terre** | Colosse constructeur : armure sur les coups clés, garde de schiste, rempart jaillissant, extraction de blocs, catapulte. Lent, startup longs, gros dégâts, difficile à interrompre ; il bâtit le terrain. | 1/5 | 5/5 | 4/5 | 2/5 | 2/5 | 295 / 255 px/s | ×1,22 | ×1,16 |
+| **Air** | Acrobate whiff punish : pas chassés, pas fantôme traversant, feintes et décrochages qui font whiffer, puis punition en juggle. Dégâts faibles-moyens, angles hauts, kill tardif ; plus léger, éjecté le plus tôt. | 4/5 | 2/5 | 2/5 | 5/5 | 5/5 | 405 / 455 px/s | ×0,88 | ×0,86 |
+| **Foudre** | Assassin à marques : verrouillage, exécution en chaîne, balise court-circuit, impulsions. Dangereux quand la marque est posée ; fragile, portée courte, startups les plus courts, micro-stun plafonné, kill par setup. | 5/5 | 2/5 | 3/5 | 4/5 | 2/5 | 480 / 420 px/s | ×0,9 | ×1,1 |
+| **Glace** | Trappeur de zone : surfaces gelées, aiguille plantée, prison cristalline, ralentissement et jauge de gel. Prépare le terrain et réduit les déplacements adverses ; lente, lourde, fige à 100 de jauge. | 2/5 | 4/5 | 3/5 | 2/5 | 4/5 | 335 / 305 px/s | ×1,1 | ×1,06 |
 
 ## Feu
 
-Rushdown : course franche au sol, air en retrait, retombe vite ; propulsion par explosions, brûlure, éjections précoces, endlag punissable au whiff.
+Boxeur rushdown : Jab – Cross – Crochet, crochets plongeants, propulsion par explosions, brûlure, contre-ignition ; éjections précoces, endlag punissable au whiff.
 
 Course 375 px/s, air 325 px/s, saut 845 px/s, double saut 760 px/s, poids d'éjection ×1, gravité ×1,04.
 
 | Entrée | Attaque | Dégâts | Éjection | Angle | Démarrage / actif / récup. | Portée / vitesse | Effets |
 |---|---|---:|---:|---:|---|---|---|
-| Neutre (sol, 3 coups) | **Enchaînement incandescent** | 3 + 3 + 7 = 13 % | 180 / 200 / 380 | 30° / 32° / 38° | 0,06/0,07/0,16 · 0,05/0,07/0,17 · 0,09/0,09/0,38 s | 62 px | propulsion avant 230 px/s ; propulsion avant 255 px/s ; brûlure 1,5 %/s pendant 1,2 s ; propulsion avant 330 px/s |
-| Avant (sol) | **Poing de fournaise** | 10 % | 390 | 34° | 0,11 / 0,1 / 0,36 s | 64 px | brûlure 1 %/s pendant 1 s ; propulsion avant 360 px/s |
-| Haut (sol) | **Uppercut embrasé** | 9 % | 370 | 72° | 0,09 / 0,11 / 0,34 s | 146 px de haut | brûlure 1 %/s pendant 0,8 s |
-| Bas (sol) | **Balayage de braises** | 8 % | 350 | 42° | 0,1 / 0,1 / 0,34 s | 60 px | brûlure 1 %/s pendant 0,8 s ; propulsion avant 170 px/s ; objet créé : 4 %, éjection 270 à 35°, durée 0,12 s, max 1, brûlure 1,5 %/s 1 s |
+| Neutre (sol, 3 coups) | **Jab** | 3 + 3 + 7 = 13 % | 180 / 200 / 380 | 30° / 32° / 38° | 0,06/0,07/0,16 · 0,05/0,07/0,17 · 0,09/0,09/0,38 s | 62 px | propulsion avant 230 px/s ; propulsion avant 275 px/s ; brûlure 1,5 %/s pendant 1,2 s ; propulsion avant 330 px/s |
+| Avant (sol) | **Crochet plongeant** | 10 % | 390 | 34° | 0,12 / 0,1 / 0,38 s | 66 px | brûlure 1 %/s pendant 1 s ; propulsion avant 380 px/s |
+| Haut (sol) | **Uppercut du phénix** | 9,5 % | 375 | 76° | 0,09 / 0,11 / 0,34 s | 152 px de haut | brûlure 1 %/s pendant 0,8 s |
+| Bas (sol) | **Balayage à pivot** | 7,5 % | 350 | 42° | 0,1 / 0,1 / 0,36 s | 52 px | brûlure 1 %/s pendant 0,8 s ; propulsion avant 120 px/s ; objet créé : 4 %, éjection 270 à 35°, durée 0,12 s, max 1, brûlure 1,5 %/s 1 s |
 | Aérien avant | **Genou comète** | 7 % | 330 | 32° | 0,07 / 0,11 / 0,3 s | 64 px | brûlure 1 %/s pendant 0,8 s ; propulsion avant 330 px/s |
-| Aérien arrière | **Talonnade rétropropulsée** | 9 % | 385 | 36° | 0,09 / 0,1 / 0,34 s | 64 px derrière | brûlure 1,5 %/s pendant 1 s ; recul propre au contact 390 px/s |
-| Aérien haut | **Croissant de braises** | 4,5×2 = 9 % | 185 → 365 (dernier coup) | 74° → 76° | 0,08 / 0,22 / 0,32 s | 150 px de haut | brûlure 1 %/s pendant 0,8 s ; 2 coups (intervalle 0,09 s) |
-| Aérien bas | **Plongeon météore** | 10 % | 410 | -58° | 0,11 / 0,14 / 0,4 s | 12 px sous les pieds | brûlure 1 %/s pendant 1 s ; plongeon 780 px/s ; rebond au contact 640 px/s ; à l'atterrissage : 5 %, éjection 315 à 48°, déclenchement 0,01 s, durée 0,35 s, max 1, brûlure 1,5 %/s 1 s |
+| Aérien arrière | **Talon rétropropulsé** | 9 % | 385 | 36° | 0,09 / 0,1 / 0,34 s | 64 px derrière | brûlure 1,5 %/s pendant 1 s ; recul propre au contact 390 px/s |
+| Aérien haut | **Double coude ascendant** | 4,5×2 = 9 % | 185 → 365 (dernier coup) | 74° → 76° | 0,08 / 0,22 / 0,32 s | 156 px de haut | brûlure 1 %/s pendant 0,8 s ; 2 coups (intervalle 0,09 s) |
+| Aérien bas | **Météore** | 10 % | 410 | -58° | 0,11 / 0,14 / 0,4 s | 12 px sous les pieds | brûlure 1 %/s pendant 1 s ; plongeon 780 px/s ; rebond au contact 640 px/s ; à l'atterrissage : 5 %, éjection 315 à 48°, déclenchement 0,01 s, durée 0,35 s, max 1, brûlure 1,5 %/s 1 s |
 | Spécial neutre | **Boule ardente** (Projectile) | 9 % | 285 | 28° | 0,12 / 0,1 / 0,25 s (recharge 0,8 s) | vitesse 740 px/s ; rayon 15 px ; vie 0,8 s | brûlure 2 %/s pendant 1,2 s |
 | Spécial neutre chargé (≥ 0,35 s) | **Souffle du dragon** (Cône) | 1,8 % | 95 → 435 (dernier coup) | 22° → 40° | 0,08 / 0,45 / 0,42 s (recharge 1,6 s) | portée 165→315 px | brûlure 2 %/s pendant 1,4 s ; tic toutes les 0,12 s ; coup final 6 %, éjection 435 à 40° ; enraciné pendant l'attaque ; portée 165→315 px et durée 0,45→0,92 s selon la charge |
 | Spécial avant | **Bélier pyrotechnique** (Dash) | 12 % | 430 | 32° | 0,1 / 0,34 / 0,38 s (recharge 1,5 s) | vitesse 920 px/s ; distance 305 px | brûlure 2 %/s pendant 1,2 s ; traverse la cible ; explosion finale 8 %, éjection 465 à 42°, rayon 90 px, recul propre 210 |
 | Spécial haut (récupération) | **Réacteur inversé** (Récupération) | 9 % | 385 | 18° | 0,1 / 0,5 / 0,3 s (recharge 1,2 s) | rayon 84 px ; montée 860 px/s ; dérive max 530 px/s | brûlure 2 %/s pendant 1,2 s ; 1× par phase aérienne ; souffle brûlant en dessous |
-| Spécial bas | **Mèche incendiaire** (Objet posé) | 13 % | 455 | 48° | 0,14 / 0,25 / 0,32 s (recharge 2,2 s) | posé à 48 px devant | brûlure 2 %/s pendant 1,5 s ; au sol uniquement ; objet posé : 13 %, éjection 455 à 48°, déclenchement 2,6 s, durée 3,4 s, 8 PV destructible, max 1, déclenché par une attaque de feu du propriétaire, brûlure 2 %/s 1,5 s |
+| Spécial bas | **Contre-ignition** (counter) | 13 % | 470 | 42° | 0,08 / 0,28 / 0,42 s (recharge 1,6 s) | — | brûlure 2 %/s pendant 1,5 s |
 | Ultime | **Phénix** | 12 % | 430 | 38° | 0,38 / 1,15 / — s | comète dirigée sur la position adverse au départ, trajet borné à 580 px à 1020 px/s, explosion finale 14 %, éjection 575 à 45°, rayon 134 px | brûlure 2 %/s pendant 1,8 s |
 
 Grab (hors moveset) : **Saisie brûlante**, 6 %, éjection 440 à 42°, démarrage 0,22 s, récupération 0,48 s, portée +58 px ; brûlure 1,5 %/s pendant 1 s. Traverse le bouclier et l'armure.
 
 ## Eau
 
-Fluidité et déplacement de l'adversaire : fouet qui attire, courants qui entraînent, surf qui emporte, lasso pendulaire, flaque qui inverse les frictions. Dégâts moyens, angles de déplacement, mouillé partout.
+Lutteur redirigeur : paumes qui dévient, fouet d'amarre et lasso qui capturent, surf qui emporte, bulle de flottaison, détournement de courant. Dégâts moyens, angles de déplacement, mouillé partout.
 
 Course 330 px/s, air 375 px/s, saut 830 px/s, double saut 790 px/s, poids d'éjection ×1,02, gravité ×0,92.
 
 | Entrée | Attaque | Dégâts | Éjection | Angle | Démarrage / actif / récup. | Portée / vitesse | Effets |
 |---|---|---:|---:|---:|---|---|---|
-| Neutre (sol, 3 coups) | **Paumes fluides** | 2,5 + 3 + 5,5 = 11 % | 150 / 175 / 300 | 18° / 16° / 24° | 0,06/0,08/0,15 · 0,06/0,08/0,16 · 0,1/0,1/0,3 s | 70 px | push +30 px/s ; propulsion avant 200 px/s ; push +95 px/s ; propulsion avant 220 px/s ; push +195 px/s ; mouillé 2 s ; propulsion avant 270 px/s |
-| Avant (sol) | **Fouet liquide** | 7 % | 355 | 27° | 0,14 / 0,12 / 0,32 s | 112 px | attire 360 px/s (décroissance 4,5) ; mouillé 2,2 s |
+| Neutre (sol, 2 coups) | **Paumes de redirection** | 2,5 + 4,5 = 7 % | 150 / 275 | 18° / 22° | 0,06/0,08/0,15 · 0,09/0,1/0,28 s | 70 px | push +30 px/s ; propulsion avant 200 px/s ; push +190 px/s ; mouillé 2 s ; propulsion avant 260 px/s |
+| Avant (sol) | **Fouet d'amarre** | 6,5 % | 355 | 27° | 0,14 / 0,12 / 0,32 s | 116 px | attire 420 px/s (décroissance 5) ; mouillé 2,2 s |
 | Haut (sol) | **Boucle ascendante** | 7,5 % | 330 | 74° | 0,11 / 0,13 / 0,27 s | 152 px de haut | push +30 px/s ; mouillé 1,6 s |
-| Bas (sol) | **Contre-courant** | 4 % | 220 | 14° | 0,13 / 0,11 / 0,3 s | 58 px | push +140 px/s ; mouillé 1,6 s ; propulsion avant 150 px/s ; objet créé : 2,2 %, éjection 175 à 10°, push +165, durée 0,46 s, max 1, mouillé 1,6 s |
-| Aérien avant | **Lame de marée** | 7,5 % | 340 | 24° | 0,09 / 0,13 / 0,28 s | 84 px | push +155 px/s ; mouillé 1,8 s ; propulsion avant 240 px/s |
-| Aérien arrière | **Reflux** | 7 % | 350 | 30° | 0,09 / 0,11 / 0,3 s | 70 px derrière | push +175 px/s ; mouillé 1,8 s ; recul propre au contact 300 px/s |
-| Aérien haut | **Éventail de gouttes** | 2,4×3 = 7,2 % | 170 → 330 (dernier coup) | 76° → 78° | 0,09 / 0,26 / 0,26 s | 160 px de haut | push +20 px/s ; mouillé 1,4 s ; 3 coups (intervalle 0,07 s) |
+| Bas (sol) | **Crochet de cheville** | 5 % | 240 | 18° | 0,11 / 0,11 / 0,28 s | 74 px | attire 380 px/s (décroissance 4) ; mouillé 1,8 s ; propulsion avant 170 px/s |
+| Aérien avant | **Ruban de marée** | 7,5 % | 340 | 24° | 0,09 / 0,13 / 0,28 s | 84 px | push +155 px/s ; mouillé 1,8 s ; propulsion avant 240 px/s |
+| Aérien arrière | **Reflux pivotant** | 7 % | 350 | 30° | 0,09 / 0,11 / 0,3 s | 70 px derrière | push +175 px/s ; mouillé 1,8 s ; recul propre au contact 300 px/s |
+| Aérien haut | **Éventail de jets** | 2,4×3 = 7,2 % | 170 → 330 (dernier coup) | 76° → 78° | 0,09 / 0,26 / 0,26 s | 160 px de haut | push +20 px/s ; mouillé 1,4 s ; 3 coups (intervalle 0,07 s) |
 | Aérien bas | **Marteau liquide** | 9 % | 400 | -52° | 0,12 / 0,14 / 0,38 s | 12 px sous les pieds | push +60 px/s ; mouillé 2 s ; plongeon 720 px/s ; à l'atterrissage : 4,5 %, éjection 335 à 38°, déclenchement 0,01 s, durée 0,35 s, max 1, mouillé 2 s |
-| Spécial neutre | **Goutte lourde** (Projectile) | 8 % | 305 | 24° | 0,14 / 0,1 / 0,25 s (recharge 0,95 s) | vitesse 570 px/s ; rayon 20 px ; vie 1,15 s ; lancé à 15° ; gravité 640 px/s² | push +95 px/s ; mouillé 3 s |
-| Spécial neutre chargé (≥ 0,35 s) | **Trombe spiralée** (Objet posé) | 10 % | 440 | 48° | 0,1 / 0,35 / 0,4 s (recharge 1,8 s) | posé à 92 px devant | mouillé 2,5 s ; échelle avec la charge : radius 64→104, triggerRadius 92→142, pullForce 2100→3200, fuse 0,55→1,05, damage 8→13, knockback 400→480 ; objet posé : 10 %, éjection 440 à 48°, aspiration 2600, déclenchement 0,85 s, durée 1,2 s, 14 PV destructible, max 1, mouillé 2,5 s |
+| Spécial neutre | **Lasso de courant** (Grappin) | 5 % | 210 | 20° | 0,09 / 0,4 / 0,3 s (recharge 1,1 s) | +524 px | portée d'accroche 520 px, treuil 300 px/s |
+| Spécial neutre chargé (≥ 0,35 s) | **Nœud de marée** (Objet posé) | 10 % | 440 | 48° | 0,1 / 0,35 / 0,4 s (recharge 1,8 s) | posé à 92 px devant | mouillé 2,5 s ; échelle avec la charge : radius 64→104, triggerRadius 92→142, pullForce 2100→3200, fuse 0,55→1,05, damage 8→13, knockback 400→480 ; objet posé : 10 %, éjection 440 à 48°, aspiration 2600, déclenchement 0,85 s, durée 1,2 s, 14 PV destructible, max 1, mouillé 2,5 s, expulsion selon l'axe tenu |
 | Spécial avant | **Surf** (Dash) | 8,5 % | 320 | 16° | 0,12 / 0,46 / 0,36 s (recharge 1,5 s) | vitesse 790 px/s ; distance 350 px | push +285 px/s ; mouillé 2 s ; emporte au contact (carryPush 950) ; traverse la cible |
-| Spécial haut (récupération) | **Lasso de courant** (Grappin) | 0 % | 0 | 45° | 0,09 / 0,4 / 0,28 s (recharge 0,65 s) | +524 px | repli si rien à accrocher : impulsion 600/780 px/s ; portée d'accroche 520 px, treuil 300 px/s |
-| Spécial bas | **Marelle liquide** (Surface) | 0 % | 0 | 30° | 0,16 / 0,3 / 0,34 s (recharge 2,4 s) | — | au sol uniquement ; surface posée : largeur 360 px ; durée 5,5 s ; adversaire (friction ×0,26, accél. ×0,58, plafond ×0,96) ; propriétaire (friction ×1,7, accél. ×1,9, plafond ×1,24) ; mouille l'adversaire |
+| Spécial haut (récupération) | **Bulle de flottaison** (Récupération) | 0 % | 0 | 90° | 0,1 / 1,35 / 0,3 s (recharge 1,3 s) | montée 810 px/s ; dérive max 490 px/s | 1× par phase aérienne ; impulsion diagonale choisie à l'axe ; objet créé : durée 1 s, 8 PV destructible, plateforme temporaire, max 1 |
+| Spécial bas | **Détournement de courant** (Déviation) | 4 % | 300 | 24° | 0,1 / 0,3 / 0,36 s (recharge 1,8 s) | — | push +160 px/s ; mouillé 2 s ; au sol uniquement ; déviation 0,3 s, renvoie les projectiles ×1,05, repousse au contact 4 % ; surface créée : largeur 320 px ; durée 4,5 s ; adversaire (friction ×0,26, accél. ×0,58, plafond ×0,96) ; propriétaire (friction ×1,7, accél. ×1,9, plafond ×1,24) ; mouille l'adversaire |
 | Ultime | **Raz-de-marée** | 11 % | 335 | 18° | 0,45 / 1,9 / — s | vague 170×300 px à 480 px/s, direction choisie au startup ; projection finale 13 %, éjection 450 à 50° | push +75 px/s ; mouillé 3 s ; coup final 13 %, éjection 450 à 50° ; emporte (pushForce 265) |
 
 Grab (hors moveset) : **Saisie de courant**, 5 %, éjection 410 à 28°, démarrage 0,22 s, récupération 0,46 s, portée +66 px ; push +175 px/s ; mouillé 2 s. Traverse le bouclier et l'armure.
 
 ## Terre
 
-Résistance et contrôle du terrain : armure sur les coups clés, rochers, failles, piège, plaques. Lent, startup longs, gros dégâts, difficile à interrompre ; récupération géométrique par catapulte, direction verrouillée.
+Colosse constructeur : armure sur les coups clés, garde de schiste, rempart jaillissant, extraction de blocs, catapulte. Lent, startup longs, gros dégâts, difficile à interrompre ; il bâtit le terrain.
 
 Course 295 px/s, air 255 px/s, saut 835 px/s, double saut 785 px/s, poids d'éjection ×1,22, gravité ×1,16.
 
 | Entrée | Attaque | Dégâts | Éjection | Angle | Démarrage / actif / récup. | Portée / vitesse | Effets |
 |---|---|---:|---:|---:|---|---|---|
-| Neutre (sol, 3 coups) | **Poings de granit** | 4 + 4,5 + 8,5 = 17 % | 205 / 235 / 405 | 34° / 36° / 44° | 0,06/0,08/0,2 · 0,1/0,08/0,22 · 0,15/0,11/0,44 s | 66 px | propulsion avant 150 px/s ; **armure 3** ; propulsion avant 170 px/s ; **armure 4** ; propulsion avant 240 px/s |
-| Avant (sol) | **Épaule de schiste** | 12 % | 395 | 40° | 0,19 / 0,12 / 0,4 s | 68 px | **armure 6** ; propulsion avant 330 px/s |
-| Haut (sol) | **Éclats ascendants** | 5×2 = 10 % | 210 → 395 (dernier coup) | 76° → 80° | 0,15 / 0,24 / 0,38 s | 156 px de haut | **armure 4** ; 2 coups (intervalle 0,09 s) |
-| Bas (sol) | **Faille sismique** | 5 % | 270 | 56° | 0,16 / 0,11 / 0,38 s | 68 px | **armure 6** ; propulsion avant 110 px/s ; objet créé : 8 %, éjection 375 à 58°, durée 0,52 s, max 1 |
+| Neutre (sol, 1 coup) | **Coup de masse** | 11 = 11 % | 430 | 44° | 0,14/0,11/0,42 s | 68 px | **armure 6** ; propulsion avant 230 px/s |
+| Avant (sol) | **Épaule de carrière** | 12 % | 395 | 40° | 0,19 / 0,12 / 0,4 s | 68 px | **armure 7** ; propulsion avant 330 px/s |
+| Haut (sol) | **Extraction oblique** | 9 % | 335 | 68° | 0,16 / 0,12 / 0,4 s | 150 px de haut | **armure 5** ; objet créé : durée 3 s, 12 PV destructible, plateforme temporaire, max 1 |
+| Bas (sol) | **Talon sismique** | 5 % | 270 | 56° | 0,16 / 0,11 / 0,38 s | 68 px | **armure 6** ; propulsion avant 110 px/s ; objet créé : 8 %, éjection 375 à 58°, durée 0,52 s, max 1 |
 | Aérien avant | **Marteau de roc** | 9,5 % | 400 | 32° | 0,16 / 0,12 / 0,38 s | 72 px | propulsion avant 170 px/s |
-| Aérien arrière | **Coude de pierre** | 9 % | 390 | 38° | 0,14 / 0,11 / 0,36 s | 66 px derrière | **armure 4** |
-| Aérien haut | **Gravats orbitaux** | 3×3 = 9 % | 160 → 385 (dernier coup) | 80° → 84° | 0,13 / 0,32 / 0,36 s | 158 px de haut | **armure 3** ; 3 coups (intervalle 0,07 s) |
-| Aérien bas | **Chute de météorite** | 10 % | 425 | -58° | 0,16 / 0,14 / 0,46 s | 12 px sous les pieds | plongeon 880 px/s ; à l'atterrissage : 4,5 %, éjection 355 à 55°, déclenchement 0,01 s, durée 0,35 s, max 1 ; surface à l'impact : largeur 270 px ; durée 4,5 s ; adversaire (friction ×2, accél. ×0,5, plafond ×0,55) ; propriétaire (friction ×1,1, accél. ×0,9, plafond ×0,92) |
-| Spécial neutre | **Rocher lancé** (Projectile) | 12 % | 395 | 38° | 0,22 / 0,1 / 0,36 s (recharge 1,15 s) | vitesse 600 px/s ; rayon 25 px ; vie 1,5 s ; lancé à 30° ; gravité 1450 px/s² | au sol sans toucher : durée 5 s, 16 PV destructible, plateforme temporaire, max 1 |
-| Spécial neutre chargé (≥ 0,35 s) | **Fortification** (Objet posé) | 11 % | 470 | 52° | 0,12 / 0,38 / 0,46 s (recharge 1,9 s) | — | **armure 10** ; enraciné pendant l'attaque ; échelle avec la charge : triggerW 190→310, triggerH 100→130, damage 8,5→14, knockback 425→545 ; objet posé : 11 %, éjection 470 à 52°, déclenchement 0,02 s, durée 0,5 s, max 1 |
+| Aérien arrière | **Coude de rempart** | 9,5 % | 390 | 38° | 0,14 / 0,11 / 0,36 s | 68 px derrière | **armure 6** |
+| Aérien haut | **Dalle ascendante** | 8 % | 385 | 84° | 0,14 / 0,12 / 0,36 s | 164 px de haut | **armure 4** |
+| Aérien bas | **Chute d'enclume** | 10 % | 425 | -58° | 0,16 / 0,14 / 0,46 s | 12 px sous les pieds | plongeon 920 px/s ; à l'atterrissage : 4,5 %, éjection 355 à 55°, déclenchement 0,01 s, durée 0,35 s, max 1 ; surface à l'impact : largeur 270 px ; durée 4,5 s ; adversaire (friction ×2, accél. ×0,5, plafond ×0,55) ; propriétaire (friction ×1,1, accél. ×0,9, plafond ×0,92) |
+| Spécial neutre | **Garde de schiste** (counter) | 11 % | 470 | 52° | 0,12 / 0,45 / 0,4 s (recharge 1,7 s) | — | **armure 12** ; enraciné pendant l'attaque |
+| Spécial neutre chargé (≥ 0,35 s) | **Poing de faille** (Objet posé) | 11 % | 470 | 52° | 0,12 / 0,38 / 0,46 s (recharge 1,9 s) | — | **armure 10** ; enraciné pendant l'attaque ; échelle avec la charge : triggerW 190→310, triggerH 100→130, damage 8,5→14, knockback 425→545 ; objet posé : 11 %, éjection 470 à 52°, déclenchement 0,02 s, durée 0,5 s, max 1 |
 | Spécial avant | **Rouleau de granit** (Dash) | 13 % | 460 | 34° | 0,17 / 0,42 / 0,42 s (recharge 1,6 s) | vitesse 830 px/s ; distance 340 px | **armure 8** ; traverse la cible |
 | Spécial haut (récupération) | **Catapulte tectonique** (Récupération) | 7 % | 360 | 62° | 0,18 / 0,4 / 0,4 s (recharge 1,35 s) | rayon 62 px ; montée 900 px/s ; dérive max 560 px/s | **armure 5** ; 1× par phase aérienne ; impulsion diagonale choisie à l'axe ; objet créé : durée 1,6 s, 14 PV destructible, plateforme temporaire, max 1 |
-| Spécial bas | **Piège de faille** (Objet posé) | 11 % | 455 | 72° | 0,24 / 0,3 / 0,38 s (recharge 2,3 s) | posé à 86 px devant | au sol uniquement ; objet posé : 11 %, éjection 455 à 72°, durée 6 s, 10 PV destructible, max 2 |
+| Spécial bas | **Rempart jaillissant** (Objet posé) | 8 % | 380 | 65° | 0,22 / 0,3 / 0,4 s (recharge 2,6 s) | posé à 92 px devant | au sol uniquement ; objet posé : 8 %, éjection 380 à 65°, durée 4,5 s, 22 PV destructible, plateforme temporaire, max 1 |
 | Ultime | **Rupture tectonique** | 18 % par plaque | 545 | 84° | 0,5 / 1,7 / — s | 5 plaques espacées de 140 px, 124×150 px, une toutes les 0,17 s, plateformes 0,55 s | — |
 
 Grab (hors moveset) : **Saisie de roc**, 8 %, éjection 460 à 48°, démarrage 0,22 s, récupération 0,55 s, portée +68 px ; **armure 6**. Traverse le bouclier et l'armure.
 
 ## Air
 
-Mobilité et contrôle des vecteurs : rafales qui dévient, aspirations, courants porteurs annulables, rebond sur bulle, déviation de projectiles. Évite le frontal : dégâts faibles-moyens, angles hauts, multi-hits, juggle, kill tardif ; plus léger, éjecté le plus tôt.
+Acrobate whiff punish : pas chassés, pas fantôme traversant, feintes et décrochages qui font whiffer, puis punition en juggle. Dégâts faibles-moyens, angles hauts, kill tardif ; plus léger, éjecté le plus tôt.
 
 Course 405 px/s, air 455 px/s, saut 860 px/s, double saut 820 px/s, poids d'éjection ×0,88, gravité ×0,86.
 
 | Entrée | Attaque | Dégâts | Éjection | Angle | Démarrage / actif / récup. | Portée / vitesse | Effets |
 |---|---|---:|---:|---:|---|---|---|
-| Neutre (sol, 3 coups) | **Paume de pression** | 2 + 2 + 4 = 8 % | 150 / 175 / 305 | 38° / 40° / 46° | 0,06/0,08/0,13 · 0,05/0,08/0,14 · 0,08/0,09/0,26 s | 70 px | push +55 px/s ; propulsion avant 220 px/s ; push +95 px/s ; propulsion avant 240 px/s ; push +185 px/s ; propulsion avant 290 px/s |
-| Avant (sol) | **Rafale concentrée** | 2,2×3 = 6,6 % | 145 → 336 (dernier coup) | 44° → 53° | 0,08 / 0,24 / 0,26 s | 104 px | push +40 px/s ; propulsion avant 300 px/s ; 3 coups (intervalle 0,06 s) |
-| Haut (sol) | **Spirale ascendante** | 2×3 = 6 % | 135 → 340 (dernier coup) | 80° → 82° | 0,08 / 0,26 / 0,24 s | 152 px de haut | push +25 px/s ; 3 coups (intervalle 0,06 s) |
-| Bas (sol) | **Talon dépressurisé** | 3 % | 185 | 52° | 0,09 / 0,1 / 0,27 s | 64 px | push +40 px/s ; propulsion avant 150 px/s ; objet créé : 3,5 %, éjection 305 à 58°, aspiration 2280, déclenchement 0,3 s, durée 0,62 s, 5 PV destructible, max 1 |
-| Aérien avant | **Lame de vent** | 5,5 % | 320 | 44° | 0,07 / 0,11 / 0,25 s | 74 px | push +120 px/s ; propulsion avant 260 px/s ; objet créé : 3 %, éjection 285 à 46°, push +90, durée 0,24 s, max 1 |
-| Aérien arrière | **Vent contraire** | 6 % | 335 | 42° | 0,08 / 0,11 / 0,27 s | 72 px derrière | push +140 px/s ; propulsion avant 195 px/s ; recul propre au contact 340 px/s |
-| Aérien haut | **Rotor aérien** | 1,6×4 = 6,4 % | 125 → 330 (dernier coup) | 82° → 84° | 0,07 / 0,34 / 0,22 s | 160 px de haut | push +15 px/s ; 4 coups (intervalle 0,06 s) |
-| Aérien bas | **Plongeon sous vide** | 7,5 % | 390 | -55° | 0,1 / 0,14 / 0,36 s | 12 px sous les pieds | push +55 px/s ; plongeon 820 px/s ; à l'atterrissage : 4 %, éjection 340 à 42°, déclenchement 0,01 s, durée 0,35 s, max 1 |
-| Spécial neutre | **Bulle de pression** (Objet posé) | 7 % | 390 | 46° | 0,12 / 0,28 / 0,3 s (recharge 1 s) | posé à 86 px devant | objet posé : 7 %, éjection 390 à 46°, aspiration 1780, push +90, déclenchement 0,58 s, durée 0,78 s, 7 PV destructible, max 1 |
-| Spécial neutre chargé (≥ 0,35 s) | **Cyclone aspirant** (Objet posé) | 10 % | 455 | 48° | 0,1 / 0,38 / 0,42 s (recharge 1,8 s) | posé à 98 px devant | échelle avec la charge : radius 58→92, triggerRadius 88→138, pullForce 2400→3500, fuse 0,55→1,05, damage 8→12, knockback 410→505 ; objet posé : 10 %, éjection 455 à 48°, aspiration 2950, déclenchement 0,85 s, durée 1,25 s, 14 PV destructible, max 1, expulsion selon l'axe tenu |
+| Neutre (sol, 2 coups) | **Pas chassés** | 2,2 + 4,2 = 6,4 % | 155 / 315 | 38° / 46° | 0,06/0,08/0,11 · 0,08/0,09/0,22 s | 70 px | push +60 px/s ; propulsion avant 270 px/s ; push +180 px/s ; propulsion avant 340 px/s |
+| Avant (sol) | **Fouetté glissé** | 7,2 % | 342 | 48° | 0,09 / 0,11 / 0,24 s | 96 px | push +60 px/s ; propulsion avant 430 px/s |
+| Haut (sol) | **Flip-kick** | 7,5 % | 345 | 78° | 0,08 / 0,11 / 0,24 s | 158 px de haut | push +25 px/s ; rebond au contact 420 px/s |
+| Bas (sol) | **Feinte rasante** | 3,5 % | 230 | 34° | 0,08 / 0,1 / 0,18 s | 80 px | push +120 px/s ; propulsion avant 400 px/s |
+| Aérien avant | **Vol plané** | 5,5 % | 320 | 40° | 0,07 / 0,16 / 0,25 s | 86 px | push +140 px/s ; propulsion avant 320 px/s |
+| Aérien arrière | **Ciseaux arrière** | 3×2 = 6 % | 180 → 350 (dernier coup) | 42° → 44° | 0,08 / 0,2 / 0,27 s | 76 px derrière | push +120 px/s ; propulsion avant 170 px/s ; recul propre au contact 320 px/s ; 2 coups (intervalle 0,08 s) |
+| Aérien haut | **Rotor de chevilles** | 1,6×4 = 6,4 % | 125 → 330 (dernier coup) | 82° → 84° | 0,07 / 0,34 / 0,22 s | 160 px de haut | push +15 px/s ; 4 coups (intervalle 0,06 s) |
+| Aérien bas | **Poche de vide** | 6,5 % | 370 | -52° | 0,1 / 0,14 / 0,34 s | 12 px sous les pieds | push +40 px/s ; plongeon 780 px/s ; à l'atterrissage : 4 %, éjection 335 à 56°, aspiration 2400, déclenchement 0,38 s, durée 0,7 s, 5 PV destructible, max 1 |
+| Spécial neutre | **Pas fantôme** (Dash) | 0 % | 0 | 0° | 0,05 / 0,21 / 0,26 s (recharge 1,1 s) | vitesse 905 px/s ; distance 190 px | traverse la cible ; annulable après 0,05 s (saut/attaque/esquive) ; invulnérable 0,18 s |
+| Spécial neutre chargé (≥ 0,35 s) | **Vortex de rappel** (Objet posé) | 10 % | 455 | 48° | 0,1 / 0,38 / 0,42 s (recharge 1,8 s) | posé à 98 px devant | échelle avec la charge : radius 58→92, triggerRadius 88→138, pullForce 2400→3500, fuse 0,55→1,05, damage 8→12, knockback 410→505 ; objet posé : 10 %, éjection 455 à 48°, aspiration 2950, déclenchement 0,85 s, durée 1,25 s, 14 PV destructible, max 1, expulsion selon l'axe tenu |
 | Spécial avant | **Courant porteur** (Dash) | 7 % | 320 | 38° | 0,09 / 0,42 / 0,34 s (recharge 1,35 s) | vitesse 860 px/s ; distance 365 px | push +180 px/s ; emporte au contact (carryPush 520) ; traverse la cible ; annulable après 0,06 s (saut/attaque/esquive) |
 | Spécial haut (récupération) | **Sphère rebondissante** (Récupération) | 0 % | 0 | 90° | 0,08 / 0,42 / 0,3 s (recharge 1,25 s) | montée 885 px/s ; dérive max 565 px/s | 1× par phase aérienne ; impulsion diagonale choisie à l'axe ; vertical si axe neutre ; objet créé : durée 0,55 s, 6 PV destructible, plateforme temporaire, max 1 |
-| Spécial bas | **Déviation circulaire** (Déviation) | 3 % | 360 | 48° | 0,07 / 0,18 / 0,42 s (recharge 1,1 s) | — | déviation 0,18 s, renvoie les projectiles ×1,1, repousse au contact 3 % |
+| Spécial bas | **Décrochage sous le vent** (stall) | 3,5 % | 305 | 56° | 0,06 / 0,22 / 0,34 s (recharge 1,3 s) | — | invulnérable 0,12 s ; objet créé : 3,5 %, éjection 305 à 56°, aspiration 2200, déclenchement 0,32 s, durée 0,6 s, 5 PV destructible, max 1 |
 | Ultime | **Ouragan** | 1,8 % par tic | 95 | 52° | 0,42 / 2 / — s | cyclone rayon 180 px, hauteur 330 px, dérive 205 px/s orientable (±130), aspiration 1950, soulèvement 2080 ; projection finale 11 %, éjection 560 à 52° | tic toutes les 0,25 s ; coup final 11 %, éjection 560 à 52° |
 
 Grab (hors moveset) : **Saisie de brise**, 4,5 %, éjection 400 à 62°, démarrage 0,22 s, récupération 0,44 s, portée +62 px ; push +80 px/s. Traverse le bouclier et l'armure.
 
 ## Foudre
 
-Vitesse et précision : impulsions, marques électriques, arcs conducteurs et relais par balise. Dangereux quand ses trajectoires sont préparées ; fragile, portée courte, startups les plus courts, micro-stun plafonné, kill par setup.
+Assassin à marques : verrouillage, exécution en chaîne, balise court-circuit, impulsions. Dangereux quand la marque est posée ; fragile, portée courte, startups les plus courts, micro-stun plafonné, kill par setup.
 
 Course 480 px/s, air 420 px/s, saut 875 px/s, double saut 800 px/s, poids d'éjection ×0,9, gravité ×1,1.
 
 | Entrée | Attaque | Dégâts | Éjection | Angle | Démarrage / actif / récup. | Portée / vitesse | Effets |
 |---|---|---:|---:|---:|---|---|---|
-| Neutre (sol, 3 coups) | **Piqûre statique** | 2,2 + 2,2 + 4,6 = 9 % | 150 / 170 / 320 | 28° / 30° / 36° | 0,06/0,06/0,1 · 0,04/0,06/0,11 · 0,06/0,08/0,22 s | 56 px | propulsion avant 280 px/s ; propulsion avant 300 px/s ; stun 0,14 s ; marque 3,5 s ; propulsion avant 370 px/s |
-| Avant (sol) | **Frappe d'arc** | 7 % | 375 | 34° | 0,07 / 0,08 / 0,2 s | 76 px | stun 0,13 s ; propulsion avant 380 px/s |
-| Haut (sol) | **Crochet Tesla** | 6,5 % | 350 | 76° | 0,06 / 0,1 / 0,18 s | 146 px de haut | stun 0,12 s |
-| Bas (sol) | **Balayage conducteur** | 5,5 % | 300 | 48° | 0,07 / 0,09 / 0,18 s | 70 px | stun 0,12 s ; propulsion avant 200 px/s ; objet créé : 2,5 %, éjection 250 à 40°, durée 0,3 s, max 1, marque 2,5 s |
-| Aérien avant | **Lance d'éclair** | 6 % | 330 | 36° | 0,05 / 0,09 / 0,16 s | 66 px | stun 0,12 s ; propulsion avant 430 px/s |
-| Aérien arrière | **Retour d'arc** | 6,5 % | 350 | 40° | 0,06 / 0,09 / 0,2 s | 62 px derrière | stun 0,14 s ; propulsion avant 300 px/s |
-| Aérien haut | **Fourche électrique** | 2×3 = 6 % | 150 → 345 (dernier coup) | 80° → 82° | 0,06 / 0,24 / 0,18 s | 154 px de haut | stun 0,08 s ; marque 2,5 s ; 3 coups (intervalle 0,06 s) |
+| Neutre (sol, 1 coup) | **Piqûre statique** | 4,5 = 4,5 % | 300 | 34° | 0,06/0,07/0,2 s | 58 px | stun 0,12 s ; marque 3,5 s ; propulsion avant 340 px/s |
+| Avant (sol) | **Genou-ligne** | 7,2 % | 368 | 34° | 0,07 / 0,08 / 0,22 s | 70 px | stun 0,13 s ; marque 1,8 s ; propulsion avant 460 px/s |
+| Haut (sol) | **Uppercut flash** | 7 % | 350 | 80° | 0,06 / 0,1 / 0,2 s | 148 px de haut | stun 0,12 s ; rebond au contact 380 px/s |
+| Bas (sol) | **Balayage de cheville** | 5,5 % | 300 | 48° | 0,07 / 0,09 / 0,18 s | 70 px | stun 0,12 s ; propulsion avant 200 px/s ; objet créé : 2,5 %, éjection 250 à 40°, durée 0,3 s, max 1, marque 2,5 s |
+| Aérien avant | **Lance d'éclair** | 6 % | 330 | 36° | 0,05 / 0,09 / 0,16 s | 66 px | stun 0,12 s ; marque 2 s ; propulsion avant 430 px/s |
+| Aérien arrière | **Talon d'afterimage** | 6,5 % | 350 | 40° | 0,06 / 0,09 / 0,2 s | 62 px derrière | stun 0,14 s ; propulsion avant 260 px/s ; recul propre au contact 460 px/s |
+| Aérien haut | **Fourche du ciel** | 2×3 = 6 % | 150 → 345 (dernier coup) | 80° → 82° | 0,06 / 0,24 / 0,18 s | 154 px de haut | stun 0,08 s ; marque 2,5 s ; 3 coups (intervalle 0,06 s) |
 | Aérien bas | **Plongeon électrique** | 7,5 % | 385 | -58° | 0,08 / 0,11 / 0,28 s | 10 px sous les pieds | stun 0,14 s ; plongeon 840 px/s ; objet créé : 2,5 %, éjection 240 à 45°, durée 0,45 s, max 1, marque 2,5 s |
-| Spécial neutre | **Étincelle traqueuse** (Projectile) | 5,5 % | 240 | 35° | 0,09 / 0,08 / 0,26 s (recharge 0,95 s) | vitesse 640 px/s ; rayon 13 px ; vie 0,95 s | stun 0,14 s ; marque 4 s ; poursuite limitée (virage 1,7 rad/s, 0,6 s) |
-| Spécial neutre chargé (≥ 0,35 s) | **Surcharge** (Décharge ciblée) | 9 % | 360 | 42° | 0,16 / 0,22 / 0,4 s (recharge 1,7 s) | +684 px | stun 0,22 s ; stun max 0,35 s à pleine charge ; à pleine charge : 16 %, éjection 470, portée 680 px (marqué/balise) |
-| Spécial avant | **Double impulsion** (Double dash) | 6 % | 340 | 38° | 0,07 / 0,16 / 0,34 s (recharge 1,35 s) | vitesse 980 px/s ; distance 175 px ; 2e impulsion 175 px à 980 px/s | stun 0,14 s ; traverse la cible |
+| Spécial neutre | **Verrouillage** (verrouillage) | 4,5 % | 240 | 35° | 0,14 / 0,08 / 0,34 s (recharge 0,95 s) | +434 px | stun 0,14 s ; marque 4,5 s |
+| Spécial neutre chargé (≥ 0,35 s) | **Exécution en chaîne** (Décharge ciblée) | 9 % | 360 | 42° | 0,16 / 0,22 / 0,4 s (recharge 1,7 s) | +684 px | stun 0,22 s ; stun max 0,35 s à pleine charge ; à pleine charge : 16 %, éjection 470, portée 680 px (marqué/balise) |
+| Spécial avant | **Double impulsion** (Double dash) | 6 % | 340 | 38° | 0,07 / 0,16 / 0,34 s (recharge 1,35 s) | vitesse 980 px/s ; distance 175 px ; 2e impulsion 175 px à 980 px/s | stun 0,14 s ; marque 1,5 s ; traverse la cible |
 | Spécial haut (récupération) | **Arc de retour** (Téléportation) | 0 % | 0 | 90° | 0,09 / 0,14 / 0,4 s (recharge 1,55 s) | distance 550 px | 1× par phase aérienne ; direction choisie à l'axe, correction unique ; invulnérable 0,12 s |
-| Spécial bas | **Paratonnerre** (Objet posé) | 0 % | 0 | 45° | 0,14 / 0,24 / 0,32 s (recharge 2 s) | posé à 40 px devant | au sol uniquement ; objet posé : durée 9 s, 10 PV destructible, max 1 |
+| Spécial bas | **Court-circuit** (Objet posé) | 4 % | 300 | 50° | 0,14 / 0,24 / 0,32 s (recharge 2 s) | posé à 40 px devant | au sol uniquement ; objet posé : 4 %, éjection 300 à 50°, durée 9 s, 10 PV destructible, max 1, marque 2,5 s |
 | Ultime | **Réseau d'orage** | 22 % | 520 | 48° | 0,45 / 0,85 / — s | marque posée au spawn, télégraphie 0,38 s, portée 780 px, 27 % et éjection 575 si balise présente | stun 0,35 s ; marque 5 s |
 
 Grab (hors moveset) : **Saisie éclair**, 5 %, éjection 410 à 42°, démarrage 0,22 s, récupération 0,4 s, portée +50 px ; stun 0,16 s ; marque 2,5 s. Traverse le bouclier et l'armure.
 
 ## Glace
 
-Piégeage et surfaces : cristaux, ralentissement, patinage, surfaces gelées et brisures. Prépare le terrain et réduit les déplacements adverses ; lente, lourde, jauge de gel qui fige à 100.
+Trappeur de zone : surfaces gelées, aiguille plantée, prison cristalline, ralentissement et jauge de gel. Prépare le terrain et réduit les déplacements adverses ; lente, lourde, fige à 100 de jauge.
 
 Course 335 px/s, air 305 px/s, saut 800 px/s, double saut 750 px/s, poids d'éjection ×1,1, gravité ×1,06.
 
 | Entrée | Attaque | Dégâts | Éjection | Angle | Démarrage / actif / récup. | Portée / vitesse | Effets |
 |---|---|---:|---:|---:|---|---|---|
-| Neutre (sol, 3 coups) | **Gants de givre** | 3 + 3 + 6 = 12 % | 155 / 175 / 340 | 28° / 30° / 40° | 0,06/0,07/0,16 · 0,07/0,07/0,17 · 0,11/0,1/0,34 s | 68 px | slow ×0,72 pendant 0,6 s ; +7 jauge de gel ; propulsion avant 190 px/s ; slow ×0,72 pendant 0,6 s ; +7 jauge de gel ; propulsion avant 210 px/s ; slow ×0,6 pendant 1 s ; +14 jauge de gel ; propulsion avant 280 px/s |
-| Avant (sol) | **Pointe de cristal** | 8,5 % | 365 | 36° | 0,15 / 0,1 / 0,34 s | 102 px | slow ×0,65 pendant 1 s ; +18 jauge de gel ; propulsion avant 170 px/s |
-| Haut (sol) | **Arc de stalactites** | 2,3×3 = 6,9 % | 150 → 348 (dernier coup) | 78° → 80° | 0,13 / 0,28 / 0,3 s | 156 px de haut | slow ×0,7 pendant 0,8 s ; +6 jauge de gel ; 3 coups (intervalle 0,07 s) |
-| Bas (sol) | **Balayage givrant** | 7 % | 330 | 52° | 0,13 / 0,11 / 0,32 s | 74 px | slow ×0,6 pendant 1,1 s ; +16 jauge de gel ; propulsion avant 150 px/s ; surface créée : largeur 160 px ; durée 1,7 s ; adversaire (friction ×0,18, accél. ×0,45, plafond ×0,85) ; propriétaire (friction ×0,6, accél. ×0,95, plafond ×1,05) |
+| Neutre (sol, 1 coup) | **Pique de givre** | 6 = 6 % | 335 | 40° | 0,1/0,09/0,32 s | 72 px | slow ×0,6 pendant 1 s ; +15 jauge de gel ; propulsion avant 270 px/s |
+| Avant (sol) | **Lance cristalline** | 8 % | 360 | 36° | 0,15 / 0,1 / 0,34 s | 108 px | slow ×0,65 pendant 1 s ; +18 jauge de gel ; propulsion avant 170 px/s |
+| Haut (sol) | **Éclats en éventail** | 2,3×3 = 6,9 % | 150 → 348 (dernier coup) | 78° → 80° | 0,13 / 0,28 / 0,3 s | 156 px de haut | slow ×0,7 pendant 0,8 s ; +6 jauge de gel ; 3 coups (intervalle 0,07 s) |
+| Bas (sol) | **Crochet de givre** | 6 % | 305 | 46° | 0,13 / 0,11 / 0,32 s | 74 px | slow ×0,6 pendant 1,1 s ; +16 jauge de gel ; attire 200 px/s (décroissance 2,5) ; propulsion avant 150 px/s ; surface créée : largeur 160 px ; durée 1,7 s ; adversaire (friction ×0,18, accél. ×0,45, plafond ×0,85) ; propriétaire (friction ×0,6, accél. ×0,95, plafond ×1,05) |
 | Aérien avant | **Éclat frontal** | 6,5 % | 315 | 36° | 0,1 / 0,12 / 0,28 s | 78 px | slow ×0,65 pendant 0,9 s ; +14 jauge de gel ; propulsion avant 240 px/s ; objet créé : 2,5 %, éjection 270 à 42°, durée 0,26 s, max 1, slow ×0,6 0,9 s, +8 jauge de gel |
-| Aérien arrière | **Cape de givre** | 7,5 % | 352 | 40° | 0,11 / 0,12 / 0,3 s | 78 px derrière | slow ×0,65 pendant 0,9 s ; +14 jauge de gel ; propulsion avant 130 px/s |
+| Aérien arrière | **Bouclier brisé** | 7,5 % | 352 | 40° | 0,11 / 0,12 / 0,3 s | 78 px derrière | slow ×0,65 pendant 0,9 s ; +14 jauge de gel ; **armure 5** ; propulsion avant 130 px/s ; objet créé : 2,5 %, éjection 270 à 42°, durée 0,26 s, max 1, slow ×0,6 0,9 s, +8 jauge de gel |
 | Aérien haut | **Couronne d'icicles** | 3×2 = 6 % | 160 → 342 (dernier coup) | 82° → 84° | 0,11 / 0,2 / 0,28 s | 164 px de haut | slow ×0,7 pendant 0,8 s ; +7 jauge de gel ; 2 coups (intervalle 0,08 s) |
 | Aérien bas | **Chute de stalactite** | 9 % | 385 | -58° | 0,14 / 0,14 / 0,36 s | 12 px sous les pieds | slow ×0,6 pendant 1 s ; +16 jauge de gel ; plongeon 860 px/s ; à l'atterrissage : 4 %, éjection 320 à 58°, durée 0,55 s, 6 PV destructible, max 1, slow ×0,55 1,1 s, +14 jauge de gel ; surface à l'impact : largeur 150 px ; durée 1,5 s ; adversaire (friction ×0,18, accél. ×0,45, plafond ×0,85) ; propriétaire (friction ×0,6, accél. ×0,95, plafond ×1,05) |
-| Spécial neutre | **Éclat de grêle** (Projectile) | 6,5 % | 265 | 34° | 0,14 / 0,08 / 0,32 s (recharge 0,85 s) | vitesse 640 px/s ; rayon 12 px ; vie 1,45 s ; lancé à 14° ; gravité 950 px/s² | slow ×0,55 pendant 1,5 s ; +24 jauge de gel ; rebondit 1× au sol ; fragments à l'impact : 2,5 %, éjection 240 à 48°, durée 0,55 s, max 2, slow ×0,5 1,2 s, +12 jauge de gel |
+| Spécial neutre | **Aiguille de givre** (Projectile) | 5,5 % | 265 | 34° | 0,12 / 0,08 / 0,3 s (recharge 0,85 s) | vitesse 820 px/s ; rayon 9 px ; vie 1,1 s ; lancé à 6° ; gravité 420 px/s² | slow ×0,55 pendant 1,5 s ; +26 jauge de gel ; au sol sans toucher : 3,5 %, éjection 280 à 55°, durée 2,5 s, 6 PV destructible, max 2, slow ×0,55 1,2 s, +14 jauge de gel |
 | Spécial neutre chargé (≥ 0,35 s) | **Prison cristalline** (Projectile) | 7 % | 210 | 42° | 0,16 / 0,1 / 0,4 s (recharge 2 s) | vitesse 400 px/s ; rayon 17 px ; vie 1,25 s ; lancé à 4° ; gravité 160 px/s² | slow ×0,5 pendant 1,6 s ; +30 jauge de gel ; prison si charge suffisante : gel 0,35-0,75 s (plafond moteur 0,75 s, immunité 3,5 s ensuite) ; échelle avec la charge : damage 6→9, radius 15→21, speed 430→360, knockback 190→240, freezeGauge 34→20 |
 | Spécial avant | **Patin de banquise** (Dash) | 8,5 % | 338 | 30° | 0,11 / 0,4 / 0,34 s (recharge 1,5 s) | vitesse 790 px/s ; distance 305 px | slow ×0,6 pendant 1,2 s ; +20 jauge de gel ; annulable après 0,05 s par une attaque ; correction de trajectoire en glissade ; traînée de surface : largeur 180 px ; durée 2,4 s ; adversaire (friction ×0,16, accél. ×0,42, plafond ×0,85) ; propriétaire (friction ×0,5, accél. ×1, plafond ×1,08) |
 | Spécial haut (récupération) | **Rebond de cristal** (Récupération) | 5 % | 305 | 55° | 0,12 / 0,42 / 0,34 s (recharge 1,4 s) | rayon 54 px ; montée 875 px/s ; dérive max 550 px/s | slow ×0,65 pendant 0,9 s ; +12 jauge de gel ; 1× par phase aérienne ; impulsion diagonale choisie à l'axe ; objet créé : durée 1,05 s, 8 PV destructible, plateforme temporaire, max 1 |
-| Spécial bas | **Plaque gelée** (Surface) | 0 % | 0 | 30° | 0,18 / 0,3 / 0,38 s (recharge 2,6 s) | — | au sol uniquement ; surface posée : largeur 370 px ; durée 5,5 s ; adversaire (friction ×0,12, accél. ×0,38, plafond ×0,8) ; propriétaire (friction ×0,55, accél. ×1, plafond ×1,08) |
+| Spécial bas | **Plaque gelée** (Surface) | 0 % | 0 | 30° | 0,18 / 0,3 / 0,38 s (recharge 2,6 s) | — | au sol uniquement ; surface posée : largeur 370 px ; durée 5,5 s ; adversaire (friction ×0,12, accél. ×0,38, plafond ×0,75) ; propriétaire (friction ×0,55, accél. ×1, plafond ×1,08) |
 | Ultime | **Glacier** | 8 % | 320 | 28° | 0,48 / 1,7 / — s | vague 155×125 px à 335 px/s, direction choisie au startup ; cristaux surgissants 4 %, éjection 430 à 72°, toutes les 0,34 s, surfaces gelées derrière la vague ; projection finale 11 %, éjection 520 à 46° | slow ×0,45 pendant 2,2 s ; +24 jauge de gel ; push +60 px/s ; coup final 11 %, éjection 520 à 46° ; emporte (pushForce 240) |
 
-Grab (hors moveset) : **Saisie de givre**, 6 %, éjection 410 à 45°, démarrage 0,22 s, récupération 0,5 s, portée +62 px ; slow ×0,6 pendant 1 s ; +20 jauge de gel. Traverse le bouclier et l'armure.
+Grab (hors moveset) : **Saisie de givre**, 6 %, éjection 410 à 45°, démarrage 0,22 s, récupération 0,5 s, portée +62 px ; slow ×0,6 pendant 1 s ; +22 jauge de gel. Traverse le bouclier et l'armure.
 
 ## Seuils KO mesurés (légère avant et haut, moteur)
 
