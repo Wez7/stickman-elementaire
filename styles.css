@@ -1,20 +1,20 @@
 /* =====================================================================
-   NOIR PLEIN — SOUSTRACTION (généralisation validée)
-   Deux couleurs seulement : papier #efe6d4, encre #131210 (et ses
-   transparences sur papier). Aucune forme diffuse, aucun halo, aucun
-   cercle, aucun dégradé, aucune ombre, aucun décor : la typographie
-   porte la hiérarchie, un seul motif identitaire la signe — le trait
-   plein, barre d'encre épaisse (sous le titre, en tête des cartes et
-   des panneaux, en soulignement des états). Coins carrés partout.
-   J1 = plein, J2 = contour / double cadre : la distinction des joueurs
-   est géométrique, plus chromatique. IDs, classes et navigation du
-   moteur inchangés ; ce fichier convertit tous les écrans (menu,
-   attribution, sélection, entraînement, tournoi, réglages,
-   statistiques, contrôles, manettes, pause, résultat) et le HUD.
+   SYSTÈME SÉLECTION VALIDÉ — papier #efe6d4, encre #131210 (et ses
+   transparences sur papier), bordures franches, aplats, typographie
+   forte, zéro décoration diffuse, zéro dégradé, zéro rayon, zéro
+   ombre floue. Coins carrés partout. Le menu principal est une
+   affiche de duel : décor généré en fond (posé par game.js), panneau
+   papier plein à gauche, combattants moteur à droite, accents plats
+   vermillon et sarcelle repris du décor. Les autres écrans gardent
+   le noir plein : trait plein en tête des cartes et panneaux,
+   J1 = plein, J2 = contour / double cadre. IDs, classes et
+   navigation du moteur inchangés.
    ===================================================================== */
 :root{
   --paper:#efe6d4;
   --ink:#131210;
+  --accent:#c93419;
+  --accent-2:#1f7a6d;
   --ink-70:rgba(19,18,16,.70);
   --ink-55:rgba(19,18,16,.55);
   --ink-35:rgba(19,18,16,.35);
@@ -112,30 +112,97 @@ button.primary:hover{background:var(--paper);color:var(--ink)}
 .screen.pad-nav-active select.pad-focus,
 .screen.pad-nav-active input.pad-focus{background:var(--ink-10)}
 
-/* --- Menu principal : typographie seule.
-   Les boutons perdent leur cadre : des lignes de texte, « Jouer »
-   plus grand et précédé du trait plein. Survol/focus = le noir plein
-   derrière le mot. Les cinq boutons injectés par le moteur suivent. */
-#screen-menu nav{gap:2px;width:min(560px,94vw);min-width:0;
-  text-align:center}
+/* =====================================================================
+   MENU PRINCIPAL — affiche de duel, grille asymétrique.
+   Fond : décor généré (enso à droite, nuages vermillon et sarcelle,
+   papier), posé en background-image par game.js depuis
+   src/assets-decor.js, aucun base64 dupliqué ici. Colonne gauche
+   42 % : panneau papier plein, bordure franche droite, titre et
+   boutons alignés gauche. Droite : canvas des deux combattants
+   moteur par-dessus le décor. Bas : bande des six éléments.
+   Bouton principal plein noir grand ; secondaires texte nu, barre
+   accent au focus. Aucun déplacement au survol/focus (la navigation
+   spatiale manette lit getBoundingClientRect), la barre vit dans le
+   padding réservé.
+   ===================================================================== */
+#screen-menu{display:grid;grid-template-columns:42% 58%;
+  grid-template-rows:minmax(0,1fr) auto;gap:0;padding:0;
+  text-align:left;align-items:stretch;justify-content:stretch;
+  overflow:hidden;background-color:var(--paper);
+  background-size:cover;background-position:72% 50%;
+  background-repeat:no-repeat}
+.menu-panel{grid-column:1;grid-row:1;min-height:0;overflow-y:auto;
+  display:flex;flex-direction:column;justify-content:center;
+  gap:18px;background:var(--paper);border-right:4px solid var(--ink);
+  padding:clamp(24px,4.5vh,52px) clamp(26px,3.2vw,56px)}
+#screen-menu .eyebrow{text-align:left}
+#screen-menu .eyebrow::before{width:36px;height:4px;margin:0 14px 0 0;
+  background:var(--accent)}
+#screen-menu .eyebrow::after{display:none}
+#screen-menu h1{font-size:clamp(38px,4.6vw,74px);text-align:left}
+#screen-menu h1::after{width:112px;height:9px;margin:18px 0 0;
+  background:var(--accent)}
+#screen-menu .tagline{text-align:left}
+#screen-menu .hint{max-width:none;border-top:2px solid var(--ink-18);
+  padding-top:14px}
+#screen-menu nav{gap:2px;width:100%;max-width:540px;min-width:0;
+  text-align:left}
+/* Secondaires : texte nu, barre accent réservée à gauche. */
 #screen-menu nav button{border:none;background:transparent;
-  font-size:19px;font-weight:700;letter-spacing:.14em;
-  text-transform:uppercase;padding:10px 18px}
-#screen-menu nav button:hover,
-#screen-menu.pad-nav-active nav button.pad-focus{
-  background:var(--ink);color:var(--paper)}
-#screen-menu #btn-play{font-size:clamp(24px,3.4vw,34px);font-weight:800;
-  letter-spacing:.08em;padding:14px 18px}
-#screen-menu #btn-play::before{content:"";display:block;width:64px;
-  height:7px;margin:0 auto 12px;background:var(--ink)}
-#screen-menu #btn-play:hover::before,
-#screen-menu.pad-nav-active #btn-play.pad-focus::before{
-  background:var(--paper)}
-#screen-menu nav button.primary{background:transparent;color:var(--ink)}
-#screen-menu nav button.primary:hover{background:var(--ink);
-  color:var(--paper)}
-#screen-menu.pad-nav-active nav button.primary.pad-focus{
-  background:var(--ink);color:var(--paper);box-shadow:none}
+  font-size:17px;font-weight:700;letter-spacing:.12em;
+  text-transform:uppercase;text-align:left;padding:10px 14px 10px 42px}
+#screen-menu nav button::before{content:"";position:absolute;left:0;
+  top:50%;transform:translateY(-50%);width:4px;height:22px;
+  background:var(--ink-35);transition:width .1s ease,background .1s ease}
+#screen-menu nav button:hover{background:var(--ink-10);color:var(--ink)}
+#screen-menu nav button:hover::before,
+#screen-menu nav button:focus-visible::before{width:26px;
+  background:var(--accent)}
+#screen-menu nav button:focus-visible{outline:3px solid var(--ink);
+  outline-offset:-3px;text-decoration:none}
+/* Principal : plein noir grand, barre accent pleine hauteur, flèche. */
+#screen-menu #btn-play{display:flex;align-items:center;
+  justify-content:space-between;gap:16px;background:var(--ink);
+  color:var(--paper);border:2px solid var(--ink);
+  font-size:clamp(24px,2.6vw,32px);font-weight:800;letter-spacing:.06em;
+  padding:18px 22px 18px 34px;margin-bottom:14px}
+#screen-menu #btn-play::before{top:0;bottom:0;transform:none;width:10px;
+  height:auto;background:var(--accent)}
+#screen-menu #btn-play::after{content:"\2192";font-weight:800}
+#screen-menu #btn-play:hover{background:var(--paper);color:var(--ink)}
+#screen-menu #btn-play:hover::before{width:10px;background:var(--accent)}
+#screen-menu #btn-play:focus-visible{outline:3px solid var(--ink);
+  outline-offset:3px}
+/* Focus manette : inversion pleine, barre accent, prioritaire. */
+#screen-menu.pad-nav-active nav button.pad-focus{background:var(--ink);
+  color:var(--paper);outline:none}
+#screen-menu.pad-nav-active nav button.pad-focus::before{width:26px;
+  background:var(--accent)}
+#screen-menu.pad-nav-active #btn-play.pad-focus{background:var(--paper);
+  color:var(--ink);box-shadow:inset 0 0 0 3px var(--ink)}
+#screen-menu.pad-nav-active #btn-play.pad-focus::before{width:10px}
+/* Duel : canvas plein cadre par-dessus le décor, aucun cadre propre. */
+.menu-duel-wrap{grid-column:2;grid-row:1;position:relative;
+  min-width:0;min-height:0}
+#menu-duel{position:absolute;inset:0;width:100%;height:100%;
+  display:block;outline:none}
+/* Bande inférieure : six éléments, cellules bordées, carré accent. */
+#screen-menu .menu-elements{grid-column:1/-1;grid-row:2;display:grid;
+  grid-template-columns:repeat(6,minmax(0,1fr));background:var(--paper);
+  border-top:4px solid var(--ink);font-size:13px;letter-spacing:.18em;
+  color:var(--ink)}
+.menu-element{display:flex;align-items:center;gap:10px;
+  padding:13px 16px;border-left:2px solid var(--ink);
+  white-space:nowrap;overflow:hidden}
+.menu-element:first-child{border-left:none}
+.menu-element::before{content:"";flex:0 0 auto;width:12px;height:12px;
+  background:var(--el,var(--ink))}
+.el-feu{--el:#c93419}
+.el-eau{--el:#274156}
+.el-terre{--el:#8c5a2b}
+.el-air{--el:#1f7a6d}
+.el-foudre{--el:#b8860b}
+.el-glace{--el:#3d7ea6}
 
 /* --- Panneaux génériques : cadre d'encre, trait plein en tête --- */
 .controls-grid{display:grid;grid-template-columns:repeat(3,minmax(210px,1fr));
@@ -518,8 +585,10 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
 
 /* =====================================================================
    RESPONSIVE ET COMPACITÉ VERTICALE
-   Menu : 8 lignes de texte (3 statiques + 5 injectées) ; grille
-   2 colonnes dès 940 px de hauteur, « Jouer en 1v1 » pleine largeur.
+   Menu affiche : panneau 42 % et duel à droite ; sous 720 px de
+   largeur, panneau plein, duel masqué, boutons en une colonne,
+   bande éléments en 3 × 2. Hauteur ≤ 940 px : boutons secondaires
+   en grille 2 colonnes, « Jouer en 1v1 » pleine largeur.
    Sélection : les barres restent visibles et alignées à toutes les
    tailles ; ce sont l'aperçu, les tags puis le pied qui cèdent.
    ===================================================================== */
@@ -531,13 +600,24 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
   .hud-player.right{padding:8px 20px 10px 12px}
   .hud-percent{font-size:34px}
   #hud-timer{font-size:23px;padding:4px 16px}
-  .element-strip{font-size:10.5px;letter-spacing:.16em}
+  #screen-menu{grid-template-columns:46% 54%}
+  #screen-menu .menu-elements{font-size:11px;letter-spacing:.1em}
+  .menu-element{gap:7px;padding:11px 10px}
+  .menu-element::before{width:9px;height:9px}
 }
 @media (max-width:760px){
   #screen-gamepads .panel-grid{grid-template-columns:minmax(0,1fr)}
   .panel-screen{padding:24px 12px 32px}
 }
 @media (max-width:720px){
+  #screen-menu{grid-template-columns:minmax(0,1fr)}
+  .menu-panel{border-right:none}
+  .menu-duel-wrap{display:none}
+  #screen-menu .menu-panel nav{display:flex;flex-direction:column;
+    max-width:none}
+  #screen-menu .menu-elements{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .menu-element:nth-child(4){border-left:none}
+  .menu-element:nth-child(n+4){border-top:2px solid var(--ink)}
   .settings-row{flex-wrap:wrap}
   .settings-value{min-width:56px}
   .stats-cell{min-width:50px;font-size:12.5px;padding:7px 4px}
@@ -556,15 +636,17 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
 @media (max-height:940px){
   .screen{gap:12px;padding:16px 20px}
   .panel-screen{padding:40px 20px 40px}
-  #screen-menu h1{font-size:min(74px,11vh)}
-  #screen-menu h1::after{height:8px;margin-top:16px}
+  .menu-panel{gap:14px}
+  #screen-menu h1{font-size:min(62px,4.6vw,11vh)}
+  #screen-menu h1::after{height:8px;margin-top:14px}
   #screen-menu .eyebrow{font-size:11px}
   #screen-menu .tagline{font-size:19px}
-  #screen-menu nav{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;
-    width:min(640px,94vw);min-width:0}
+  #screen-menu nav{display:grid;grid-template-columns:1fr 1fr;gap:2px 14px;
+    width:100%;max-width:none;min-width:0}
   #screen-menu #btn-play{grid-column:1/-1}
-  #screen-menu nav button{font-size:16px;padding:8px 14px}
-  #screen-menu #btn-play{font-size:26px;padding:10px 14px}
+  #screen-menu nav button{font-size:15.5px;padding:8px 10px 8px 38px}
+  #screen-menu #btn-play{font-size:25px;padding:14px 18px 14px 30px;
+    margin-bottom:10px}
   #screen-menu .hint{font-size:13px}
   .card-preview{height:80px}
 }
@@ -574,14 +656,16 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
   .screen h2{font-size:32px}
   .panel-title{font-size:28px}
   .panel-actions button{min-width:140px}
-  #screen-menu h1{font-size:min(54px,10.5vh)}
-  #screen-menu h1::after{width:96px;height:7px;margin-top:12px}
+  .menu-panel{gap:11px;padding-top:20px;padding-bottom:20px}
+  #screen-menu h1{font-size:min(52px,4.6vw,10.5vh)}
+  #screen-menu h1::after{width:88px;height:7px;margin-top:11px}
   #screen-menu .tagline{font-size:16px}
-  #screen-menu .element-strip{display:none}
-  #screen-menu nav button{font-size:15px;padding:7px 12px}
-  #screen-menu #btn-play{font-size:22px;padding:8px 12px}
-  #screen-menu #btn-play::before{height:6px;margin-bottom:8px}
-  #screen-menu .hint{font-size:12.5px}
+  #screen-menu .menu-elements{font-size:11px}
+  .menu-element{padding:9px 12px}
+  #screen-menu nav button{font-size:14.5px;padding:7px 8px 7px 36px}
+  #screen-menu #btn-play{font-size:22px;padding:12px 16px 12px 28px;
+    margin-bottom:8px}
+  #screen-menu .hint{font-size:12.5px;padding-top:10px}
   .join-card{min-height:104px;padding:12px 16px;gap:8px}
   .join-grid{gap:12px}
   #screen-join nav{gap:8px}
@@ -602,12 +686,15 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
   .hud-percent{font-size:40px}
 }
 @media (max-height:560px){
-  #screen-menu h1{font-size:min(42px,10vh)}
+  .menu-panel{gap:9px;padding-top:16px;padding-bottom:16px}
+  #screen-menu h1{font-size:min(42px,4.6vw,10vh)}
   #screen-menu .tagline{font-size:14px}
   #screen-menu .hint{display:none}
   .eyebrow{display:none}
-  #screen-menu nav button{font-size:14px;padding:6px 10px}
-  #screen-menu #btn-play{font-size:19px}
+  .menu-element{padding:7px 10px}
+  #screen-menu nav button{font-size:13.5px;padding:5px 8px 5px 34px}
+  #screen-menu #btn-play{font-size:19px;padding:10px 14px 10px 26px;
+    margin-bottom:6px}
   .join-card{min-height:84px}
   .screen h2{font-size:26px}
   .card-preview{height:44px}
@@ -619,5 +706,6 @@ input.panel-key:focus-visible{outline:3px solid var(--ink);
   .panel-key.listening{animation:none !important}
   .screen:not(.hidden),#announce.announce-pop,
   .panel-interaction{animation:none !important}
-  button,.card,.hud-percent,.hud-ult-fill{transition:none !important}
+  button,#screen-menu nav button::before,.card,.hud-percent,
+  .hud-ult-fill{transition:none !important}
 }
