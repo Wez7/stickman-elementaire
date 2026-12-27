@@ -195,6 +195,87 @@ const CHARGE = {
   recoveryExtra: 0.18,    // recovery +0,18 s à pleine charge, proportionnel
   cancelLag: 0.10,        // s de vulnérabilité après annulation bouclier
 };
+// Esquives (branche B, ordre Wez 2026-12-27 : « roulades/esquives
+// doivent se déplacer plus »). Avant : impulsion unique vx=560 puis
+// friction sol 2200 — mesuré en simulation discrète 60 Hz du code :
+// roulade sol 66,7 px, arrêt dès ~0,25 s puis 0,11 s figé sur place
+// (durée 0,36 s), air 205,3 px horizontaux non directionnels.
+// Après : profil de vitesse explicite décroissant, piloté chaque pas
+// (la friction ne mange plus la roulade). Sol : 800 -> 240 px/s sur
+// 0,40 s, distance du profil 186,9 px (simulation), 190,3 px
+// mesurés moteur réel à la frame de fin, 200,4 px après glissade
+// résiduelle à axe neutre, soit ×3,0 au total. À titre de
+// repère, courir 0,40 s à pleine vitesse couvre 136 px (Terre) à
+// 221 px (Foudre) : la roulade dépasse la course des lourds, reste
+// sous celle de Foudre, et son pic (800) dépasse tous les plafonds.
+// I-frames inchangées : 0,067-0,25 s (dodgeIframe), donc tête
+// vulnérable 0,067 s et queue vulnérable 0,15 s au sol (0,11 s en
+// l'air) — la distance se paie en engagement. Cooldown 0,75 -> 0,85 s
+// depuis le départ : cycle minimal 0,85 s, i-frames 0,183 s soit
+// 21,5 % d'invulnérabilité maximale en spam, et 0,45 s sans re-
+// roulade après la fin au sol. Air distincte : directionnelle (axe
+// libre, haut amorti ×0,55, bas ×0,8, neutre = facing comme avant),
+// 700 -> 260 px/s sur 0,36 s = 162,4 px de profil, 167,3 px mesurés
+// moteur réel à la frame de fin (moins que les
+// 205 px d'avant : pas un outil de récupération gratuit), gravité
+// suspendue pendant le profil puis vy plafonnée à -60 à la sortie
+// (aucune hauteur stockée), une seule par phase aérienne
+// (airDodgeLeft, inchangé), atterrissage pendant l'esquive aérienne
+// = landing lag 0,16 s (pas de wavedash gratuit). État rendu :
+// f.dodgeTime (s écoulées, 0 = inactive), f.dodgeKind
+// 'ground'|'air', f.dodgeDirX/f.dodgeDirY (vecteur unitaire),
+// f.dodgeTotal (durée totale), f.state='dodge'.
+const DODGE = {
+  groundDuration: 0.40, airDuration: 0.36, cooldown: 0.85,
+  groundPeak: 800, groundEnd: 240, groundPow: 1.6,
+  airPeak: 700, airEnd: 260, airPow: 1.5,
+  airUpScale: 0.55, airDownScale: 0.8, airExitVyCap: -60,
+  airLandLag: 0.16,
+};
+const dodgeTotalOf = (kind) => kind === 'air' ? DODGE.airDuration : DODGE.groundDuration;
+function dodgeSpeedAt(kind, t) {
+  const total = dodgeTotalOf(kind);
+  const u = Math.max(0, Math.min(1, t / total));
+  const peak = kind === 'air' ? DODGE.airPeak : DODGE.groundPeak;
+  const end = kind === 'air' ? DODGE.airEnd : DODGE.groundEnd;
+  const pow = kind === 'air' ? DODGE.airPow : DODGE.groundPow;
+  return end + (peak - end) * Math.pow(1 - u, pow);
+}
+// Accrochage au bord (ledge grab, branche B, ordre Wez : « attraper
+// bord arène principale remonter comme Smash »). Bords de la seule
+// plateforme principale (PLATFORMS[0], x -420..420, y 0) : jamais les
+// plateformes fines ni les plateformes créées/murs. État rendu :
+// f.ledge = null ou { side (-1 gauche, +1 droite), x, y (point du
+// bord, y=0), hangX, hangY (position suspendue des pieds), time (s
+// depuis l'accroche), invuln (invulnérabilité accordée à l'accroche),
+// invulnLeft (restante, plafonnée à invuln) }, f.state='ledge',
+// f.facing vers l'arène. Règles exactes dans tryLedgeGrab/updateLedge.
+const LEDGE = {
+  hangOut: 24,       // px hors du bord, position suspendue
+  hangY: 52,         // pieds sous le dessus (hurtbox -40..+52)
+  grabOutMin: -10,   // zone d'accroche, mesurée vers l'extérieur
+  grabOutMax: 62,    //   depuis le bord (négatif = légèrement dedans)
+  grabTop: 6,        // pieds au plus haut (sous le dessus : pas
+                     //   d'accroche en courant hors scène)
+  grabTopRecovery: -36, // spécial haut en cours : accroche plus haute
+  grabBottom: 96,    // pieds au plus bas (tête à +4, mains au bord)
+  lock: 0.14,        // s sans option après l'accroche (grab lag)
+  maxHang: 3.0,      // s avant lâcher forcé (anti-stall)
+  regrabLock: 0.38,  // s sans ré-accroche après lâcher volontaire
+  trumpLock: 0.35,   // idem après ledge trump subi
+  hitLock: 0.30,     // idem après décrochage par coup
+  trumpMinTime: 0.10, // occupant inexpugnable les 0,10 premières s
+  // Invulnérabilité d'accroche selon le nombre d'accroches sans
+  // toucher le sol entre-temps (anti regrab-stall façon Smash) :
+  // 1re 0,45 s, puis décroissance, 5e et suivantes : aucune.
+  invulnTable: [0.45, 0.25, 0.13, 0.06, 0],
+  getupLag: 0.30, getupInvuln: 0.18,   // remontée normale
+  jumpInvuln: 0.16,                    // saut depuis le bord
+  attackInvuln: 0.22,                  // attaque de remontée
+  rollInvuln: 0.10,                    // roulade de remontée (couvre
+                                       //   la tête vulnérable 0,067)
+  axis: 0.55,        // seuil d'axe des options (haut/bas/avant/arrière)
+};
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -841,7 +922,10 @@ function makeFighter(playerIndex, elementKey) {
     // interactions (surcharge, conduction). Aucune immobilisation propre.
     wet: 0, wetBy: null, wetTotal: 0, marked: 0, markedBy: null, markedTotal: 0,
     _statusEvent: null, grapple: null, _axisX: 0, _axisY: 0, _landObjectPending: null,
-    dodgeTime: 0, dodgeCooldown: 0, attack: null, cooldowns: { attack: 0, special: 0 },
+    dodgeTime: 0, dodgeCooldown: 0, dodgeKind: 'ground', dodgeDirX: 1, dodgeDirY: 0,
+    dodgeTotal: DODGE.groundDuration,
+    ledge: null, _ledgeGrabs: 0, _ledgeLock: 0,
+    attack: null, cooldowns: { attack: 0, special: 0 },
     // Ressenti : buffer d'entrées, combo jab, signaux pour le rendu.
     inputBuffer: {}, bufferSeq: 0, nextComboStep: 0, comboWindow: 0, comboQueued: false,
     attackProgress: 0, attackPhase: null, charge: 0, chargeState: null, attackTiming: null, landing: 0, landingTime: 0, landingStrength: 0,
@@ -2406,6 +2490,10 @@ function applyHit(attacker, target, hit) {
   // spawnée comprise ; une entité déjà spawnée persiste). Un coup reçu
   // pendant un attrapage libère le saisi.
   if (target.attack) clearAttack(target);
+  // Coup non bloqué : décroche du bord et annule l'esquive en cours
+  // (sinon le profil de vitesse écraserait l'éjection au pas suivant).
+  if (target.ledge) detachLedge(target, LEDGE.hitLock);
+  target.dodgeTime = 0;
   if (target.grabbedBy !== null && attacker.playerIndex !== target.grabbedBy) {
     target.grabbedBy = null;
   }
@@ -2570,6 +2658,8 @@ function resolveGrab(entry) {
   if (dodgeIframe(foe)) return 'dodged';
   // Le grab bat le bouclier et ignore l'armure ; il perd contre une hitbox
   // active (tranché dans resolvePendingHits avant d'arriver ici).
+  if (foe.ledge) detachLedge(foe, LEDGE.hitLock);
+  foe.dodgeTime = 0;
   at.grabbedFoe = foe; at.holdT = 0.18; at.hitDone = true;
   clearSpawn(foe); // saisi pendant l'apparition : corps plein aussitôt
   foe.grabbedBy = f.playerIndex;
@@ -3487,6 +3577,197 @@ function standingPlatform(f) {
   return allPlatforms().find(p => Math.abs(f.y - p.y) < 2
     && f.x >= p.x - 8 && f.x <= p.x + p.w + 8) || null;
 }
+// Démarrage d'esquive (sol ou air, voir DODGE) : direction figée,
+// profil de vitesse appliqué chaque pas dans le bloc mouvement.
+function startDodge(f, kind, dirX, dirY) {
+  if (f.grapple) releaseGrapple(f); // esquive = lâcher la corde
+  f.dodgeKind = kind;
+  f.dodgeDirX = dirX; f.dodgeDirY = dirY;
+  f.dodgeTotal = dodgeTotalOf(kind);
+  f.dodgeTime = 0.0001; f.dodgeCooldown = DODGE.cooldown;
+  f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
+  f.dashTime = 0; f.skidTime = 0;
+  if (kind === 'air') {
+    f.airDodgeLeft--;
+    f.jumpHold = false; f._tapJumpHold = false; f.fastFalling = false;
+  }
+  const speed = dodgeSpeedAt(kind, 0);
+  f.vx = dirX * speed; if (kind === 'air') f.vy = dirY * speed;
+  f.state = 'dodge'; f.stateTime = 0;
+  playAt('dodge', f);
+}
+// Décrochage du bord sans option de remontée (coup, grab, trump,
+// lâcher, timeout) : l'appelant pose vitesses et état ensuite.
+function detachLedge(f, lock) {
+  f.ledge = null;
+  f._ledgeLock = Math.max(f._ledgeLock || 0, lock || 0);
+}
+// Accroche automatique façon Smash, bords de la principale seulement.
+// Conditions (toutes requises) : en l'air, vivant, non saisi, pas déjà
+// suspendu, pas en hitstun/stun/gel, pas d'ultime en cours, pas de
+// grappin, pas d'attaque — sauf spécial haut (récupération) en cours,
+// qui accroche et s'annule ; esquive aérienne acceptée (elle s'annule).
+// Bas non maintenu (axe Y <= 0,55) et axe non poussé franchement vers
+// l'extérieur (> 0,65 bloque : on choisit de ne pas accrocher).
+// Zone : de 10 px dedans à 62 px dehors du bord, pieds entre +6 et
+// +96 sous le dessus (+6 évite l'accroche en sortant de scène au sol ;
+// spécial haut : jusqu'à -36). Vitesse : chute ou montée lente
+// (vy >= -140) hors récupération, jamais de chute > 980 ni d'éjection
+// vers l'extérieur > 520 px/s (le hitstun bloque déjà l'éjection).
+// Orientation : facing vers l'arène, ou axe vers l'arène > 0,35, ou
+// vitesse vers l'arène > 120 px/s. Un seul suspendu par bord : si
+// l'adversaire occupe le bord depuis >= 0,10 s, ledge trump — il est
+// éjecté vers l'extérieur/haut (280/-330), invulnérabilité plafonnée
+// à 0,10 s, ré-accroche bloquée 0,35 s, ressources non rechargées ;
+// avant 0,10 s d'occupation, l'accroche est refusée (pas de trump
+// d'ordre de mise à jour dans la même frame). À l'accroche : snap
+// suspendu, vitesses nulles, facing vers l'arène, double saut /
+// esquive aérienne / récupération rechargés, buffers effacés,
+// invulnérabilité décroissante par accroche sans sol (LEDGE).
+function tryLedgeGrab(f, inp) {
+  if (f.dead || f.onGround || f.ledge || f.grabbedBy !== null) return false;
+  if (f.hitstun > 0 || f.stun > 0 || f.frozen > 0) return false;
+  if (f.ulting > 0 || f._ultPending || f._pendingThrow || f.grapple) return false;
+  if ((f._ledgeLock || 0) > 0) return false;
+  const recovery = f.attack?.kind === 'special' && f.attack.dirKey === 'up';
+  if (f.attack && !recovery) return false;
+  if (inp.axisY > LEDGE.axis) return false; // bas maintenu : on passe
+  if (f.vy > 980) return false;
+  if (!recovery && f.vy < -140) return false;
+  const main = PLATFORMS[0];
+  for (const side of [-1, 1]) {
+    const edgeX = side < 0 ? main.x : main.x + main.w;
+    const out = (f.x - edgeX) * side;
+    if (out < LEDGE.grabOutMin || out > LEDGE.grabOutMax) continue;
+    const top = recovery ? LEDGE.grabTopRecovery : LEDGE.grabTop;
+    if (f.y < main.y + top || f.y > main.y + LEDGE.grabBottom) continue;
+    if (f.vx * side > 520) continue; // éjecté vers l'extérieur
+    if (inp.axisX * side > 0.65) continue; // poussé vers l'extérieur
+    const toward = f.facing === -side || inp.axisX * -side > 0.35
+      || f.vx * -side > 120;
+    if (!toward) continue;
+    const foe = game.fighters[1 - f.playerIndex];
+    if (foe && !foe.dead && foe.ledge && foe.ledge.side === side) {
+      if (foe.ledge.time < LEDGE.trumpMinTime) return false;
+      detachLedge(foe, LEDGE.trumpLock);
+      foe.vx = side * 280; foe.vy = -330; foe.onGround = false;
+      foe.invuln = Math.min(foe.invuln, 0.10);
+      foe.state = 'fall'; foe.stateTime = 0;
+      particles.burst(edgeX, main.y - 20, foe.color, 12, 240);
+      playAt('dodge', foe);
+    }
+    clearAttack(f);
+    f.dodgeTime = 0;
+    f._ledgeGrabs = (f._ledgeGrabs || 0) + 1;
+    const granted = LEDGE.invulnTable[
+      Math.min(f._ledgeGrabs - 1, LEDGE.invulnTable.length - 1)];
+    f.invuln = Math.max(f.invuln, granted);
+    f.x = edgeX + side * LEDGE.hangOut;
+    f.y = main.y + LEDGE.hangY;
+    f.vx = 0; f.vy = 0; f.onGround = false; f.facing = -side;
+    f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1;
+    f.fastFalling = false; f.jumpHold = false; f._tapJumpHold = false;
+    f.shielding = false; f.crouching = false; f.crouchAmount = 0;
+    f.landingLag = 0; f.landingLagTotal = 0; f.dashTime = 0; f.skidTime = 0;
+    f.inputBuffer = {}; f.jumpBuffer = 0; f._jumpTap = false;
+    f.ledge = { side, x: edgeX, y: main.y,
+      hangX: f.x, hangY: f.y, time: 0,
+      invuln: granted, invulnLeft: granted };
+    f.state = 'ledge'; f.stateTime = 0;
+    syncTapLatch(f, inp);
+    particles.spawn(edgeX, main.y - 4, {
+      count: 5, color: '#a8b6cc', shape: 'smoke',
+      angle: side > 0 ? -0.4 : Math.PI + 0.4, spread: 0.6,
+      speed: 80, life: 0.3, size: 4, gravity: -40, drag: 2.2,
+    });
+    playAt('land', f);
+    return true;
+  }
+  return false;
+}
+// Suspension au bord : position stable épinglée, options après le
+// grab lag de 0,14 s. Priorité : lâcher (bas ou arrière, axe > 0,55)
+// > saut (bouton saut pressé/bufferisé, pas le tap jump stick) >
+// attaque (pressée/bufferisée : remontée + légère avant, non
+// chargeable) > roulade (esquive ou bouclier pressé, ou esquive
+// bufferisée : remontée + roulade vers l'arène) > remontée normale
+// (haut ou avant, axe > 0,55 — au clavier, haut = bouton saut, donc
+// saut de bord ; la remontée normale se fait à l'avant). Timeout
+// 3,0 s = lâcher forcé. Chaque sortie efface buffers et verrouille
+// le tap jump sur l'axe courant (pas de double saut parasite).
+function updateLedge(f, inp, dt, busy) {
+  const ledge = f.ledge;
+  const side = ledge.side;
+  ledge.time += dt;
+  ledge.invulnLeft = Math.max(0, Math.min(f.invuln, ledge.invuln));
+  f.x = ledge.hangX; f.y = ledge.hangY;
+  f.vx = 0; f.vy = 0; f.onGround = false; f.facing = -side;
+  f.shielding = false; f.crouching = false;
+  f.crouchAmount = Math.max(0, (f.crouchAmount || 0) - dt / CROUCH.exitTime);
+  const hb = hurtbox(f); f.hurtW = hb.w; f.hurtH = hb.h;
+  f.state = 'ledge';
+  if (f.hitstun > 0 || f.stun > 0 || f.frozen > 0) {
+    detachLedge(f, LEDGE.hitLock); // filet : applyHit décroche déjà
+    f.state = 'hurt'; f.stateTime = 0;
+    return;
+  }
+  const exit = () => {
+    f.ledge = null;
+    f.inputBuffer = {}; f.jumpBuffer = 0; f._jumpTap = false;
+    syncTapLatch(f, inp);
+  };
+  const drop = (lock, vx, vy) => {
+    exit();
+    f._ledgeLock = Math.max(f._ledgeLock || 0, lock);
+    f.invuln = Math.min(f.invuln, 0.08);
+    f.vx = vx; f.vy = vy; f.onGround = false;
+    f.state = 'fall'; f.stateTime = 0;
+  };
+  if (ledge.time >= LEDGE.maxHang) { drop(0.5, side * 60, 60); return; }
+  if (busy || ledge.time < LEDGE.lock) return;
+  const pressed = inp.pressed || {};
+  if (inp.axisY > LEDGE.axis || inp.axisX * side > LEDGE.axis) {
+    drop(LEDGE.regrabLock, side * 90, 40); return;
+  }
+  if (pressed.jump || (f.jumpBuffer > 0 && !f._jumpTap)) {
+    exit();
+    f.invuln = Math.max(f.invuln, LEDGE.jumpInvuln);
+    f.vx = -side * 260;
+    f.vy = -ELEMENTS[f.element].physics.jumpVel * 0.95;
+    f.onGround = false; f.fastFalling = false;
+    f.state = 'jump'; f.stateTime = 0;
+    playAt('jump', f);
+    return;
+  }
+  if (pressed.attack || f.inputBuffer.attack) {
+    exit();
+    f.x = ledge.x - side * 44; f.y = ledge.y;
+    f.vx = 0; f.vy = 0; f.onGround = true; f.facing = -side;
+    f.invuln = Math.max(f.invuln, LEDGE.attackInvuln);
+    f.cooldowns.attack = 0;
+    startCommonAttack(f, { axisX: -side, axisY: 0, held: inp.held, pressed: {} });
+    if (f.attack) f.attack.chargeable = false;
+    return;
+  }
+  if (pressed.dodge || pressed.shield || f.inputBuffer.dodge) {
+    exit();
+    f.x = ledge.x - side * 44; f.y = ledge.y;
+    f.vx = 0; f.vy = 0; f.onGround = true; f.facing = -side;
+    f.invuln = Math.max(f.invuln, LEDGE.rollInvuln);
+    startDodge(f, 'ground', -side, 0);
+    return;
+  }
+  if (inp.axisY < -LEDGE.axis || inp.axisX * -side > LEDGE.axis) {
+    exit();
+    f.x = ledge.x - side * 44; f.y = ledge.y;
+    f.vx = 0; f.vy = 0; f.onGround = true; f.facing = -side;
+    f.invuln = Math.max(f.invuln, LEDGE.getupInvuln);
+    f.landingLag = LEDGE.getupLag; f.landingLagTotal = LEDGE.getupLag;
+    f.state = 'idle'; f.stateTime = 0;
+    playAt('land', f);
+    return;
+  }
+}
 // Descente à travers une plateforme fine (jamais la principale : les
 // appelants filtrent p.main). Momentum horizontal conservé, chute
 // normale : l'appui bas qui déclenche ne vaut pas chute rapide, il faut
@@ -3574,7 +3855,7 @@ function updateFighter(f, inp, dt) {
   f._prevAxisY = inp.axisY;
   const prevAxisX = f._prevAxisX ?? 0;
   f._prevAxisX = inp.axisX;
-  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', '_dropJumpGrace', 'ulting', 'diTime', 'wet', 'marked', 'hitFlash']) {
+  for (const k of ['hitstun', 'stun', 'frozen', 'freezeImmune', 'slow', 'burn', 'invuln', 'shieldStun', 'dodgeCooldown', 'coyote', 'jumpBuffer', 'dropThrough', '_dropJumpGrace', 'ulting', 'diTime', 'wet', 'marked', 'hitFlash', '_ledgeLock']) {
     if (f[k] > 0) f[k] = Math.max(0, f[k] - dt);
   }
   if (f.wet <= 0) { f.wet = 0; f.wetBy = null; }
@@ -3616,6 +3897,7 @@ function updateFighter(f, inp, dt) {
       f._landObjectPending = null;
       f.freezeGauge = 0; f.freezeGaugeDelay = 0; f._ultCapId = null; f._ultCapTotal = 0;
       f.stun = 0; f.hitstun = 0; f.shieldStun = 0; f.shielding = false; f.dodgeTime = 0;
+      f.ledge = null; f._ledgeGrabs = 0; f._ledgeLock = 0;
       f.ulting = 0; f.cooldowns = { attack: 0, special: 0 }; f.landing = 0; f.landingTime = 0;
       f.landingLag = 0; f.landingLagTotal = 0; f.skidTime = 0; f.dashTime = 0; f.dashDir = 0;
       f.crouching = false; f.crouchAmount = 0;
@@ -3675,6 +3957,10 @@ function updateFighter(f, inp, dt) {
   }
   const busy = f.hitstun > 0 || f.stun > 0 || f.frozen > 0 || f.shieldStun > 0;
   const slowMul = f.slow > 0 ? f.slowFactor : 1;
+  // Suspendu au bord : position épinglée et options de remontée
+  // (voir updateLedge). Les timers ci-dessus (invuln, statuts) et les
+  // buffers ont déjà tourné ce pas ; rien d'autre ne s'applique.
+  if (f.ledge) { updateLedge(f, inp, dt, busy); return; }
 
   // Annulation de charge (branche G) : bouclier (au sol) ou esquive
   // pressés pendant le maintien annulent sans frappe. L'esquive part
@@ -3923,10 +4209,19 @@ function updateFighter(f, inp, dt) {
     if (at.t >= total) clearAttack(f);
   } else f.hitbox = null;
 
-  // Esquive
+  // Esquive : durée selon le type (sol 0,40 s, air 0,36 s). Un état
+  // busy (hitstun/stun/gel) l'annule net ; à la sortie aérienne, la
+  // montée résiduelle est plafonnée (pas de hauteur stockée).
   if (f.dodgeTime > 0) {
-    f.dodgeTime += dt;
-    if (f.dodgeTime >= 0.36) f.dodgeTime = 0;
+    if (busy) f.dodgeTime = 0;
+    else {
+      f.dodgeTime += dt;
+      if (f.dodgeTime >= dodgeTotalOf(f.dodgeKind)) {
+        f.dodgeTime = 0;
+        if (f.dodgeKind === 'air' && !f.onGround)
+          f.vy = Math.max(f.vy, DODGE.airExitVyCap);
+      }
+    }
   }
   // Landing lag annulable dans sa seconde moitié par esquive ou bouclier :
   // la première moitié reste punissable, la sortie défensive est réactive.
@@ -4007,13 +4302,24 @@ function updateFighter(f, inp, dt) {
         if (startGrab(f, binp)) { delete f.inputBuffer.grab; acted = true; }
       } else if (action === 'dodge' && f.dodgeCooldown <= 0 && (f.onGround || f.airDodgeLeft > 0)) {
         delete f.inputBuffer.dodge;
-        if (f.grapple) releaseGrapple(f); // esquive = lâcher la corde
-        f.dodgeTime = 0.0001; f.dodgeCooldown = 0.75;
-        f.nextComboStep = 0; f.comboWindow = 0; f.comboQueued = false;
-        if (!f.onGround) f.airDodgeLeft--;
-        const dir = Math.abs(binp.axisX) > 0.3 ? Math.sign(binp.axisX) : f.facing;
-        f.vx = dir * 560; if (!f.onGround) f.vy = Math.min(f.vy, 60);
-        f.state = 'dodge'; f.stateTime = 0; playAt('dodge', f);
+        if (f.onGround) {
+          // Roulade : direction d'axe ou facing, facing inchangé.
+          const dir = Math.abs(binp.axisX) > 0.3 ? Math.sign(binp.axisX) : f.facing;
+          startDodge(f, 'ground', dir, 0);
+        } else {
+          // Esquive aérienne directionnelle : axe libre, haut amorti,
+          // neutre = facing (convention historique).
+          let dx = binp.axisX, dy = binp.axisY;
+          if (Math.hypot(dx, dy) > 0.35) {
+            const mag = Math.hypot(dx, dy) || 1;
+            dx /= mag; dy /= mag;
+            // Échelle verticale APRÈS normalisation (sinon un haut pur
+            // renormalisé vaudrait pleine vitesse : montée mesurée
+            // 157,7 px avant correctif, ~89 px après).
+            dy *= dy < 0 ? DODGE.airUpScale : DODGE.airDownScale;
+          } else { dx = f.facing; dy = 0; }
+          startDodge(f, 'air', dx, dy);
+        }
         acted = true;
       }
       if (acted) break;
@@ -4109,7 +4415,14 @@ function updateFighter(f, inp, dt) {
       });
     }
   }
-  if (!busy && f.frozen <= 0 && !f.shielding && f.dodgeTime === 0 && f.landingLag <= 0
+  if (f.dodgeTime > 0 && !busy) {
+    // Profil d'esquive : vitesse imposée chaque pas, ni friction ni
+    // axe (direction figée au départ). En l'air, vy suit aussi le
+    // profil ; la gravité est suspendue ce pas (voir plus bas).
+    const speed = dodgeSpeedAt(f.dodgeKind, f.dodgeTime);
+    f.vx = f.dodgeDirX * speed;
+    if (f.dodgeKind === 'air' && !f.onGround) f.vy = f.dodgeDirY * speed;
+  } else if (!busy && f.frozen <= 0 && !f.shielding && f.dodgeTime === 0 && f.landingLag <= 0
       && !f._ultPending && !f.attack?.charging
       && !f.attack?.def?.rooted
       && !(f.attack?.thrustVy != null && f.attack.t <= f.attack.thrustUntil)
@@ -4217,7 +4530,7 @@ function updateFighter(f, inp, dt) {
         if (f._dropLatchRelease >= 0.045) { f._dropFastFallLatch = false; f._dropLatchRelease = 0; }
       } else f._dropLatchRelease = 0;
     }
-    if (!f.fastFalling && !f._dropFastFallLatch
+    if (!f.fastFalling && !f._dropFastFallLatch && f.dodgeTime === 0
         && inp.axisY > MOVE.fastFallAxis && f.vy > -40 && f.hitstun <= 0) {
       f.fastFalling = true;
       f.vy = Math.max(f.vy, MOVE.fastFallKick);
@@ -4228,12 +4541,16 @@ function updateFighter(f, inp, dt) {
     const floating = !fastFall && floatDef?.floatGravityMul
       && f.attack.t <= (floatDef.startup ?? 0.1) + (floatDef.floatTime ?? 0)
       && f.vy > -100;
-    f.vy += GRAVITY * el.physics.gravityScale * dt
-      * (fastFall ? MOVE.fastFallGravityMul
-        : floating ? floatDef.floatGravityMul : 1);
-    f.vy = Math.min(f.vy, floating
-      ? (floatDef.floatFallCap ?? 160)
-      : MAX_FALL * (fastFall ? MOVE.fastFallCapMul : 1));
+    // Esquive aérienne : gravité suspendue, vy = profil (branche
+    // mouvement) ; le plafond de sortie évite la hauteur stockée.
+    if (!(f.dodgeTime > 0 && f.dodgeKind === 'air')) {
+      f.vy += GRAVITY * el.physics.gravityScale * dt
+        * (fastFall ? MOVE.fastFallGravityMul
+          : floating ? floatDef.floatGravityMul : 1);
+      f.vy = Math.min(f.vy, floating
+        ? (floatDef.floatFallCap ?? 160)
+        : MAX_FALL * (fastFall ? MOVE.fastFallCapMul : 1));
+    }
   } else {
     f.jumpHold = false; f._tapJumpHold = false; f.fastFalling = false; f._dropFastFallLatch = false;
   }
@@ -4290,7 +4607,13 @@ function updateFighter(f, inp, dt) {
     // dure > chute douce. Annulable en seconde moitié (esquive/bouclier).
     // En hitstun ou esquive, ces états gouvernent déjà, pas de double peine.
     let lag = 0;
-    if (f.hitstun <= 0 && f.dodgeTime === 0) {
+    if (f.dodgeTime > 0 && f.dodgeKind === 'air' && f.hitstun <= 0) {
+      // Touchdown pendant l'esquive aérienne : elle se termine au sol
+      // avec un landing lag franc (pas de wavedash gratuit). Une
+      // roulade sol qui retombe, elle, continue sans lag.
+      f.dodgeTime = 0;
+      lag = DODGE.airLandLag;
+    } else if (f.hitstun <= 0 && f.dodgeTime === 0) {
       if (f.attack?.airborne) {
         lag = f.attack.key === 'airDown' ? 0.20
           : f.attack.key === 'airUp' || f.attack.key === 'airBack' ? 0.12
@@ -4321,9 +4644,13 @@ function updateFighter(f, inp, dt) {
   if (f.onGround) {
     const supported = allPlatforms().some(p => Math.abs(f.y - p.y) < 2 && f.x >= p.x - 8 && f.x <= p.x + p.w + 8 && !dropImmune(f, p));
     if (!supported) { f.onGround = false; f.coyote = 0.1; }
-    else { f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; if (f.hitstun > 0 && Math.abs(f.vx) < 240) f.hitstun = 0; }
+    else { f.jumpsLeft = 1; f.airDodgeLeft = 1; f.recoveryLeft = 1; f._ledgeGrabs = 0; if (f.hitstun > 0 && Math.abs(f.vx) < 240) f.hitstun = 0; }
   }
   if (wasGround && !f.onGround && f.vy >= 0) f.coyote = Math.max(f.coyote, 0.1);
+  // Accroche au bord de la principale (voir tryLedgeGrab) : après
+  // intégration et support, avant état d'animation et éjection — la
+  // position suspendue est dans les limites, le pas se termine là.
+  if (tryLedgeGrab(f, inp)) return;
   // Second recalcul après physique : atterrissage bas maintenu sur la
   // principale = accroupi dès cette frame (landing lag écoulé), sortie
   // de plateforme en rampant = relevé immédiat. crouchAmount, lui,
@@ -4350,7 +4677,8 @@ function updateFighter(f, inp, dt) {
   }
   // État d'animation
   if (!f.attack && f.dodgeTime === 0 && !f.shielding) {
-    if (f.frozen > 0 || f.stun > 0) f.state = 'hurt';
+    if (f.ledge) f.state = 'ledge';
+    else if (f.frozen > 0 || f.stun > 0) f.state = 'hurt';
     else if (f.hitstun > 0) f.state = 'hurt';
     else if (f.ulting > 0) f.state = 'ult';
     else if (!f.onGround) f.state = f.vy < -40 ? 'jump' : 'fall';
@@ -4374,6 +4702,7 @@ function updateFighter(f, inp, dt) {
     input.rumble(0, 260, 0.8, 0.5); input.rumble(1, 260, 0.8, 0.5);
     announce('K.O. !', 800);
     f.dead = true; f.respawn = 1.1; clearAttack(f); clearSpawn(f); f.ulting = 0; f._ultPending = null; f.shielding = false;
+    f.ledge = null; f._ledgeGrabs = 0; f._ledgeLock = 0; f.dodgeTime = 0;
     f.wet = 0; f.wetBy = null; f.marked = 0; f.markedBy = null; f.grapple = null;
     f._landObjectPending = null;
     if (foe.grapple?.targetFoe) foe.grapple = null;
@@ -4501,6 +4830,7 @@ function startSuddenDeath() {
     f.facing = i === 0 ? 1 : -1; f.invuln = spawnDuration(f); f.hitstun = 0; f.stun = 0; f.frozen = 0;
     f.burn = 0; f.slow = 0; f.attack = null; f.inputBuffer = {}; f.crouching = false; f.crouchAmount = 0;
     f.wet = 0; f.wetBy = null; f.marked = 0; f.markedBy = null; f.grapple = null;
+    f.ledge = null; f._ledgeGrabs = 0; f._ledgeLock = 0; f.dodgeTime = 0; f.dodgeCooldown = 0;
     f.dropThrough = 0; f._dropPlatform = null; f._dropFastFallLatch = false; f._dropJumpGrace = 0;
     startSpawn(f, 'respawn'); // positions de départ, invuln = durée d'animation
   });
@@ -6170,6 +6500,7 @@ function resetTraining() {
   const [a, b] = game.fighters;
   for (const g of game.fighters) {
     g.wet = 0; g.wetBy = null; g.marked = 0; g.markedBy = null; g.grapple = null;
+    g.ledge = null; g._ledgeGrabs = 0; g._ledgeLock = 0; g.dodgeTime = 0; g.dodgeCooldown = 0;
     clearSpawn(g); // reset explicite : pas d'apparition rejouée
   }
   Object.assign(a, { x: -190, y: -2, vx: 0, vy: 0, percent: 0, dead: false, attack: null, hitstun: 0, grabbedBy: null,

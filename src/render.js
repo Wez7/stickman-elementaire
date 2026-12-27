@@ -3,9 +3,9 @@
 // limites docs/DOCUMENTATION_DA.md). Coordonnées monde : origine au
 // centre de l'arène, y vers le bas (voir docs/CONTRACT.md).
 // Corps : formes pleines fuselées continues #131210, jambe arrière
-// #2e2c29, bras avant #0d0d0d / bras arrière #454545 au profil
-// effilé (0,28→0,26 D, poignet 0,16, ~69 % de la jambe) à contour
-// papier 1,6 px au croisement du torse, masses deltoïde/bassin, pied semelle
+// #2e2c29, bras BÂTONS deux segments épaule-coude-main (avant
+// #0d0d0d, arrière gris #454545 validé par Wez), extrémités rondes
+// simples, aucun contour blanc, masse bassin, pied semelle
 // orientée, œil crème, bandeau frontal à nœud et pans
 // rubans Verlet, gabarit/accessoire/gestuelle par élément. Zéro
 // texture interne, zéro reflet, zéro pointillé en production.
@@ -5163,76 +5163,44 @@ function computePose(f, time) {
   return pose;
 }
 
-// Fantôme plein fuselé (smear, esquive, traînée) : même forme que le
-// membre, jamais un trait fin qui trahit la couche code.
-function drawGhostLimb(ctx, pts, color, width) {
+// Bras bâton (ordre Wez 2026-12-27, après verdict « goofy » sur la
+// masse fuselée à contour papier) : DEUX segments droits
+// épaule->coude->main, épaisseur quasi constante (avant-bras 0,9x),
+// extrémités rondes simples, coude = angle net des deux segments.
+// Aucun contour blanc, aucun pincement, aucune main ovale, aucune
+// compensation zoom : la géométrie d'hier (f92896a, traits ronds
+// 5,2/4,8 px) adaptée au papier noir plein. Seules les coordonnées
+// de pose (inchangées) portent le mouvement. opts.edge = flash
+// victime uniquement : liseré d'encre sous le bâton crème, 1-2 frames.
+const HEAD_D = 28;
+function drawArm(ctx, pts, coreColor, width, opts = {}) {
+  const [root, elbow, hand] = pts;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const seg = (a, b, w, color) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.stroke();
+  };
+  if (opts.edge) {
+    seg(root, elbow, width + 2.6, opts.edge);
+    seg(elbow, hand, width * 0.9 + 2.6, opts.edge);
+  }
+  seg(root, elbow, width, coreColor);
+  seg(elbow, hand, width * 0.9, coreColor);
+  ctx.restore();
+}
+// Fantôme (smear, esquive, traînée) : jambe fuselée pleine, bras en
+// bâton comme le membre réel (jamais une masse fuselée fantôme).
+function drawGhostLimb(ctx, pts, color, width, arm = false) {
+  if (arm && pts.length === 3) { drawArm(ctx, pts, color, width); return; }
   const n = pts.length;
   const widths = pts.map((_, i) => width * lerp(1, 0.7, n > 1 ? i / (n - 1) : 0));
   solidLimb(ctx, pts, widths, color);
-}
-// Membre noir plein : UNE forme fuselée continue, largeur pleine
-// `width` à la racine, effilement `taper` (0,69 jambes / 0,72 bras :
-// 28-31 % comme le prototype), pincement d'articulation intégré.
-// opts : taper, speed (amincissement léger en frappe, jamais fin),
-// fist + fistR (poing rond), foot {toe, heel} (pied identifiable
-// talon->pointe dans la continuité du tibia), edge (cerclage flash).
-// Profil d'épaisseur du bras en fractions du diamètre de tête
-// (D = 28 px) : épaule 0,28, biceps 0,25, coude pincé 0,19,
-// avant-bras 0,21, poignet 0,16, main ovale 0,26 (fourchette
-// 0,22-0,28 D, allongée dans l'axe de l'avant-bras par capK 0,34).
-// Racine à ~69 % de la largeur de jambe (11,4 px) : effilé, jamais
-// le moignon épais court lu sur la capture Air. Multiplié par le
-// gabarit d'élément (thick) et par le facteur poing de l'élément.
-const HEAD_D = 28;
-const ARM_PROFILE = [0.28, 0.25, 0.19, 0.21, 0.16, 0.26];
-function drawArm(ctx, pts, coreColor, width, opts = {}) {
-  const [root, elbow, hand] = pts;
-  const thick = width / 9.4; // width arrive à 9,4*thick (appel historique)
-  const speedThin = clamp(1 - (opts.speed || 0) * 0.004, 0.88, 1);
-  // Épaisseur écran minimale compensée au dézoom : sous ~0,53 de
-  // zoom l'épaule passerait sous 4 px écran ; on épaissit le profil
-  // (plafond 1,9x pour ne pas gonfler le bras au zoom blast 0,25).
-  const screenScale = num(opts.screenScale, 1);
-  const zoomComp = screenScale > 0 && screenScale < 0.53
-    ? clamp(4 / (ARM_PROFILE[0] * HEAD_D * thick * screenScale), 1, 1.9)
-    : 1;
-  const fistD = (opts.fistR ? opts.fistR * 2 : ARM_PROFILE[5] * HEAD_D * thick);
-  const dirX = hand[0] - elbow[0], dirY = hand[1] - elbow[1];
-  const dirL = Math.hypot(dirX, dirY) || 1;
-  const fistC = [hand[0] + (dirX / dirL) * fistD * 0.30,
-    hand[1] + (dirY / dirL) * fistD * 0.30];
-  const P = [
-    root,
-    [lerp(root[0], elbow[0], 0.48), lerp(root[1], elbow[1], 0.48)],
-    elbow,
-    [lerp(elbow[0], hand[0], 0.42), lerp(elbow[1], hand[1], 0.42)],
-    [lerp(elbow[0], hand[0], 0.84), lerp(elbow[1], hand[1], 0.84)],
-    fistC,
-  ];
-  const W = ARM_PROFILE.map((frac, i) => {
-    if (i === 5) return fistD * Math.min(zoomComp, 1.35);
-    const thin = (i === 1 || i === 3) ? speedThin : 1;
-    return frac * HEAD_D * thick * thin * zoomComp;
-  });
-  // Contour papier de séparation : le bras qui croise le torse (ou
-  // un accessoire dorsal) est d'abord dessiné en papier élargi de
-  // 3,2 px (1,6 px par bord), puis en encre par-dessus. Il part du
-  // biceps, pas de l'épaule : la racine reste soudée au deltoïde,
-  // le coude, l'avant-bras et la main se détachent du torse. Sur
-  // fond papier le contour est invisible, sur torse/aile il tranche.
-  if (opts.separation && !opts.edge) {
-    solidPath(ctx, P.slice(1), W.slice(1).map((w) => w + 3.2), 0.30);
-    ctx.fillStyle = PAPER_HI;
-    ctx.fill();
-  }
-  solidPath(ctx, P, W, 0.34);
-  ctx.fillStyle = coreColor;
-  ctx.fill();
-  if (opts.edge) {
-    ctx.strokeStyle = opts.edge;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-  }
 }
 function drawLimb(ctx, pts, coreColor, width, opts = {}) {
   if (opts.arm && pts.length === 3) {
@@ -6070,6 +6038,33 @@ function refinePoseV3(pose, f, cache, dt) {
       pose.armF = ikLimb(pose.armF, [-0.45, 1], null, 0.97, prevF);
       pose.armB = ikLimb(pose.armB, [-0.45, 1], null, 0.97, prevB);
     }
+  }
+  // Ledge hang : f.ledge truthy ou f.state === 'ledge', f.ledge.side
+  // signe monde du bord (+1 bord à droite, moteur : hang à 24 px hors
+  // bord, pieds 52 px sous le dessus). Les mains sont AU bord, pas en
+  // l'air : en local (dir = vers l'arène), le point du bord vaut
+  // (+24, -52) depuis la position suspendue — main avant exactement
+  // dessus, main arrière décalée sur la face latérale (+20, -50).
+  // Corps suspendu compact sous les mains (tête -68, soit 10 px sous
+  // le haut de hurtbox -92 : la tête ne flotte plus au-dessus du
+  // dessus), coudes pliés ~90° intérieur, jambes pendantes pliées,
+  // balancement lent. Appliqué en dernier : ni la démarche ni l'IK
+  // ne l'écrasent, le blend d'état interpole depuis la chute.
+  if (f.ledge || state === 'ledge') {
+    const side = num(f.ledge?.side ?? f.ledgeSide, -facing) < 0 ? -1 : 1;
+    const dir = -side * facing; // bord vers l'arène, en local (+x = regard)
+    const sway = Math.sin(num(f.ledge?.time ?? f.stateTime, 0) * 2.2) * 1.6;
+    pose.hip = [-dir * 2 + sway * 0.4, -36];
+    pose.chest = [dir * 1 + sway * 0.2, -54];
+    pose.head = [dir * 3, -68];
+    pose.armF = [[dir * 3, -56], [dir * 16, -64], [dir * 24, -52]];
+    pose.armB = [[dir * 1, -54], [dir * 12, -62], [dir * 20, -50]];
+    pose.legF = [[0, -36], [7, -20], [4, -4]];
+    pose.legB = [[-2, -36], [-6, -21], [-10, -8]];
+    pose.toeF = [10, -3]; pose.heelF = [1, -5];
+    pose.toeB = [-4, -7]; pose.heelB = [-13, -9];
+    pose.lean = dir * 0.05;
+    pose.bob = 0;
   }
   return pose;
 }
@@ -8963,9 +8958,9 @@ export function drawStickman(ctx, f, time = 0) {
       const ghostColor = rgba(cols.color, 0.85);
       const shift = (pts) => mapPts(pts).map(([px, py]) => [px + off, py + i * 1.5]);
       drawGhostLimb(ctx, shift(pose.legB), ghostColor, 10.5);
-      drawGhostLimb(ctx, shift(pose.armB), ghostColor, 7.0);
+      drawGhostLimb(ctx, shift(pose.armB), ghostColor, 6.1, true);
       drawGhostLimb(ctx, shift(pose.legF), ghostColor, 11);
-      drawGhostLimb(ctx, shift(pose.armF), ghostColor, 7.4);
+      drawGhostLimb(ctx, shift(pose.armF), ghostColor, 6.8, true);
       const gh = shift([pose.head])[0];
       ctx.fillStyle = ghostColor;
       ctx.beginPath();
@@ -9076,41 +9071,8 @@ export function drawStickman(ctx, f, time = 0) {
   const edge = flash ? INK : null;
   const body = bodyOf(f.element);
   const T = body.thick;
-  // Main intégrée ovale : diamètre ~0,26 D modulé par le gabarit
-  // d'élément (body.fist relatif à 6,8), meneur grossi à l'impact
-  // tenu (1,22, sans dépasser l'emprise du coup).
-  const fistBoost = animNow.phase === 'active'
-    && (state === 'attack' || state === 'special' || state === 'grab') ? 1.22 : 1;
-  const fistR = (key) => 0.13 * HEAD_D * (body.fist / 6.8)
-    * (pose.leadLimb === key ? fistBoost : 1);
-  // Échelle écran courante (zoom caméra ou échelle menu/aperçu) pour
-  // compenser l'épaisseur minimale des bras au dézoom. Lecture
-  // défensive : les faux contextes de test n'ont pas de transformée.
-  let screenScale = 1;
-  try {
-    const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
-    if (m && typeof m.a === 'number') screenScale = Math.hypot(m.a, m.b) || 1;
-  } catch { screenScale = 1; }
-  // Un bras croise-t-il le torse ? Distance coude/main à l'axe
-  // bassin-poitrine sous ~16 px : contour papier de séparation.
-  // En déplacement (course/saut/chute/garde) le contour est
-  // systématique sur les deux bras : il est invisible sur fond
-  // papier et tranche sur torse, aile, nageoire ou plaque.
-  const armCrossesTorso = (arm) => {
-    const A = pose.hip, B = pose.chest;
-    const abx = B[0] - A[0], aby = B[1] - A[1];
-    const len2 = abx * abx + aby * aby || 1;
-    const distTo = (pt) => {
-      const k = clamp(((pt[0] - A[0]) * abx + (pt[1] - A[1]) * aby) / len2, 0, 1);
-      return Math.hypot(pt[0] - (A[0] + abx * k), pt[1] - (A[1] + aby * k));
-    };
-    return Math.min(distTo(arm[1]), distTo(arm[2])) < 16;
-  };
-  const moving = state === 'run' || state === 'jump' || state === 'fall'
-    || state === 'idle' || state === 'shield' || state === 'crouch';
-  const sepF = moving || armCrossesTorso(pose.armF);
-  const sepB = moving || armCrossesTorso(pose.armB);
-
+  // Bras bâtons : aucune main ovale, aucune séparation papier,
+  // aucune compensation zoom (voir drawArm).
   const hip = toWorld(pose.hip);
   const chest = toWorld(pose.chest);
   const head = toWorld(pose.head);
@@ -9143,9 +9105,9 @@ export function drawStickman(ctx, f, time = 0) {
           ? [0, 0.36, 0.24, 0.14][i] : [0, 0.30, 0.20, 0.12][i];
         const gc = rgba(f.element === 'foudre' ? cols.color2 : cols.color, 0.95);
         drawGhostLimb(ctx, shift(pose.legB), gc, 10);
-        drawGhostLimb(ctx, shift(pose.armB), gc, 6.6);
+        drawGhostLimb(ctx, shift(pose.armB), gc, 6.1, true);
         drawGhostLimb(ctx, shift(pose.legF), gc, 10.4);
-        drawGhostLimb(ctx, shift(pose.armF), gc, 7);
+        drawGhostLimb(ctx, shift(pose.armF), gc, 6.8, true);
         const gh = shift([pose.head])[0];
         ctx.fillStyle = gc;
         ctx.beginPath();
@@ -9170,9 +9132,9 @@ export function drawStickman(ctx, f, time = 0) {
         ctx.globalAlpha = alpha * (i === 2 ? 0.13 : 0.22);
         const gc = rgba(cols.color, 0.9);
         drawGhostLimb(ctx, shift(pose.legB), gc, 10);
-        drawGhostLimb(ctx, shift(pose.armB), gc, 6.6);
+        drawGhostLimb(ctx, shift(pose.armB), gc, 6.1, true);
         drawGhostLimb(ctx, shift(pose.legF), gc, 10.4);
-        drawGhostLimb(ctx, shift(pose.armF), gc, 7);
+        drawGhostLimb(ctx, shift(pose.armF), gc, 6.8, true);
         const gh = shift([pose.head])[0];
         ctx.fillStyle = gc;
         ctx.beginPath();
@@ -9358,7 +9320,8 @@ export function drawStickman(ctx, f, time = 0) {
         ctx.globalAlpha = alpha * (i === limb.ghosts ? 0.20 : 0.32) * (li ? 0.55 : 1)
           * (f.element === 'eau' ? 0.55 : 1);
         drawGhostLimb(ctx, mapPts(ghost), rgba(cols.color, 0.9),
-          (limb.key.startsWith('leg') ? 11.4 : 7.4) * T * (li ? 0.9 : 1));
+          (limb.key.startsWith('leg') ? 11.4 : 6.0) * T * (li ? 0.9 : 1),
+          limb.key.startsWith('arm'));
       }
     });
     ctx.restore();
@@ -9372,36 +9335,26 @@ export function drawStickman(ctx, f, time = 0) {
     ctx.globalAlpha = alpha;
   }
 
-  // Ordre : jambe arrière, torse, masses d'attache, épaulières,
-  // pans du bandeau, bras arrière gris #454545 (après torse et
-  // accessoires : aucun ne le masque, l'aile/nageoire/plaque
-  // dorsale est dessinée avant lui), jambe avant, tête, crête,
-  // bras avant #0d0d0d. Contour papier au croisement sur les deux
-  // bras. Profil effilé 0,28/0,25/0,19/0,21/0,16/0,26 D (drawArm).
-  // Les poses d'attaque ne changent pas : seul l'empilement et le
-  // contraste des bras changent, coordonnées intactes.
+  // Ordre : jambe arrière, torse, bassin, épaulières, pans du
+  // bandeau, bras arrière gris #454545 (après torse et accessoires :
+  // aucun ne le masque, l'aile/nageoire/plaque dorsale est dessinée
+  // avant lui), jambe avant, tête, crête, bras avant #0d0d0d en
+  // dernier. Bâtons deux segments (drawArm), aucun contour blanc :
+  // le gris arrière différencie les deux bras, coordonnées de pose
+  // intactes dans tous les états.
   const footOf = (toeKey, heelKey) => (pose[toeKey] && pose[heelKey]
     ? { toe: toWorld(pose[toeKey]), heel: toWorld(pose[heelKey]) } : null);
   drawLimb(ctx, mapPts(pose.legB), farColor, 11.4 * T,
     { speed: limbSpeeds.legB, taper: 0.68, edge, foot: footOf('toeB', 'heelB') });
   drawLimb(ctx, mapPts(pose.spine), torsoColor, 12.8 * T,
     { taper: 1.22, edge });
-  // Masses d'attache continues : bassin elliptique (0,62 x 0,42 D)
-  // soudant les racines de jambes au torse, deltoïde avant
-  // (0,38 x 0,46 D) orienté dans l'axe du haut du bras, soudant
-  // l'épaule au torse. Même aplat que le corps, aucun halo.
+  // Bassin elliptique soudant les racines de jambes au torse.
+  // Pas de masse deltoïde : l'épaule est le bout rond du bâton.
   {
     const pelvisA = Math.atan2(chest[1] - hip[1], chest[0] - hip[0]) + Math.PI / 2;
     ctx.fillStyle = torsoColor;
     ctx.beginPath();
     ctx.ellipse(hip[0], hip[1], 8.8 * T, 6.0 * T, pelvisA, 0, TAU);
-    ctx.fill();
-    const rootW = mapPts([pose.armF[0]])[0];
-    const elbowW = mapPts([pose.armF[1]])[0];
-    const dA = Math.atan2(elbowW[1] - rootW[1], elbowW[0] - rootW[0]);
-    ctx.beginPath();
-    ctx.ellipse(rootW[0] + Math.cos(dA) * 2, rootW[1] + Math.sin(dA) * 2,
-      6.6 * T, 5.4 * T, dA, 0, TAU);
     ctx.fill();
     if (edge) {
       ctx.strokeStyle = edge;
@@ -9413,9 +9366,13 @@ export function drawStickman(ctx, f, time = 0) {
   // Pans Verlet par-dessus le dos, derrière la tête.
   updateAndDrawBandana(ctx, cache, f, head, facing, cols.color, dt);
   ctx.globalAlpha = alpha;
-  drawLimb(ctx, mapPts(pose.armB), armFarColor, 9.4 * T * 0.94,
-    { arm: true, speed: limbSpeeds.armB, edge, fistR: fistR('armB') * 0.92,
-      separation: sepB, screenScale });
+  // Épaisseur bâton relevée (avis Gemini 26-28 % de D=28, soit
+  // 7,3-7,8 px ; avant 5,3-7,0 avant / 4,9-6,5 arrière selon
+  // gabarit) : plancher pour les gabarits fins (Air), plafond
+  // gabarit pour Terre — avant 6,8-8,0 px (24-29 % D), arrière
+  // 6,1-7,3 px. Aucun contour blanc (ordre Wez).
+  drawLimb(ctx, mapPts(pose.armB), armFarColor, Math.max(6.3 * T, 6.1),
+    { arm: true, edge });
   drawLimb(ctx, mapPts(pose.legF), nearColor, 11.4 * T,
     { speed: limbSpeeds.legF, taper: 0.68, edge, foot: footOf('toeF', 'heelF') });
 
@@ -9448,9 +9405,8 @@ export function drawStickman(ctx, f, time = 0) {
   ctx.arc(head[0] - facing * 12.5, head[1] - 4.5, 1.3, 0, TAU);
   ctx.fill();
 
-  drawLimb(ctx, mapPts(pose.armF), armNearColor, 9.4 * T,
-    { arm: true, speed: limbSpeeds.armF, edge, fistR: fistR('armF'),
-      separation: sepF, screenScale });
+  drawLimb(ctx, mapPts(pose.armF), armNearColor, Math.max(6.9 * T, 6.8),
+    { arm: true, edge });
   // Spark d'impact au contact, devant le corps, orienté sens du coup.
   drawAttackSpark(ctx, pose, toWorld, facing, cols, atkTier, f, animNow, f.element, t);
   ctx.globalAlpha = alpha;
