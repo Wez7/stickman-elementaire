@@ -331,14 +331,14 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   frames(14);
   assert(stick.game.projectiles.length === 0, 'projectile arrêté par la plateforme fine');
 }
-// Goutte lourde sans poussée sur cible invulnérable (adapté vague 2 :
-// remplace l'ancien jet d'eau, même principe D10).
+// Lasso de courant (spécial neutre Eau, refonte) sans capture sur
+// cible invulnérable : ni poussée, ni mouillé, ni dégâts (D10).
 {
   const [a, b] = reset('eau', 'glace');
   a.x = -190; b.x = 110; b.invuln = 5;
   tap('KeyG', 3); frames(70);
   assert(Math.abs(b.x - 110) < 6 && b.percent === 0 && b.wet === 0,
-    `goutte sans poussée ni mouillé sur invulnérable (x=${b.x.toFixed(0)})`);
+    `lasso neutre sans capture ni mouillé sur invulnérable (x=${b.x.toFixed(0)})`);
 }
 // Statuts nettoyés à la réapparition
 {
@@ -426,14 +426,15 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   tap('KeyT', 2); tap('Numpad1', 2); frames(45);
   assert(!stick.game.effects.some(e => e.type === 'phenix'), 'ultime interrompu par un coup pendant le startup');
 }
-// Piège de faille (adapté vague 2, remplace Séisme) : déclenchement
-// au sol seulement, adversaire en hauteur non touché
+// Rempart jaillissant (spécial bas Terre, refonte) : mur construit
+// devant Terre, adversaire en hauteur non touché par la jaillie
 {
   const [a, b] = reset('terre', 'glace');
   a.x = 0; b.x = 86; b.y = -300; b.vy = 0; b.onGround = false;
   key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(30);
-  assert(b.percent === 0 && stick.game.objects.some(o => o.type === 'piege-faille'),
-    'Piège de faille : adversaire en hauteur non touché, fissure posée');
+  const mur = stick.game.objects.find(o => o.type === 'rempart');
+  assert(b.percent === 0 && mur && mur.spec.solidWall && mur.platform && mur.hp === 22,
+    `Rempart jaillissant : mur solide+plateforme posé (PV ${mur?.hp}), adversaire en hauteur intact`);
 }
 // Plaque gelée (adapté vague 2, remplace Sol gelé) : aucun dégât,
 // adversaire sans adhérence sur la plaque, plafond 1
@@ -458,14 +459,14 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   assert(stick.game.surfaces.some(su => su.type === 'glace-patin'),
     'Patin : glace créée sous les pieds (surfaces glace-patin)');
 }
-// Déviation circulaire Air (vague 2, remplace Bourrasque) : sans
-// projectile ni attaquant au contact, aucun effet sur l'adversaire
+// Décrochage sous le vent (spécial bas Air, refonte) : recul
+// immédiat, poche de vide derrière, adversaire devant intact
 {
   const [a, b] = reset('air', 'glace');
   a.x = 0; b.x = 70; b.vx = 0;
   key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(13);
-  assert(b.percent === 0 && Math.abs(b.x - 70) < 5,
-    `Déviation sans cible : aucun dégât ni poussée (x=${b.x.toFixed(0)})`);
+  assert(b.percent === 0 && Math.abs(b.x - 70) < 5 && a.x < -25,
+    `Décrochage : Air recule (x=${a.x.toFixed(0)}), adversaire devant intact (x=${b.x.toFixed(0)})`);
   frames(35);
 }
 // Pilier riseTime : hitbox progressive
@@ -612,7 +613,7 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
 {
   releaseAll();
   stick.startTraining(); frames(6);
-  assert(byId['hud-timer'].textContent === 'ENTRAÎNEMENT', 'HUD entraînement : étiquette affichée');
+  assert(byId['hud-timer'].textContent === '∞', 'HUD entraînement : timer ∞, aucun texte');
   stick.game.mode = 'match';
   stick.game.names = ['Joueur 1', 'Joueur 2'];
   stick.game.choices = ['feu', 'glace'];
@@ -623,8 +624,8 @@ const tap = (code, n = 2) => { key(code); frames(n); key(code, false); };
   assert(hud1.querySelector('.hud-percent').textContent === '0%'
     && hud1.querySelector('.hud-stocks').textContent === '◆◆◆'
     && hud1.querySelector('.hud-ult').querySelector('.hud-ult-fill').style.width === '0%'
-    && hud1.querySelector('.hud-element').textContent === 'FEU',
-    'HUD match : %, vies, jauge et nom réinitialisés');
+    && hud1.querySelector('.hud-element').textContent === '',
+    'HUD match : %, vies, jauge réinitialisés, nom d\'élément absent hors tournoi');
 }
 // Réglages appliqués : vies, temps, ultimes off
 {
@@ -1055,8 +1056,9 @@ reset();
   assert(stick.input.gamepads.length === 1 && stick.input.gamepads[0].mapping === '',
     'manette mapping non standard listée');
   assert(stick.input.rawGamepadCount === 1, 'diagnostic : nombre brut de manettes');
-  assert(document.getElementById('join-gamepads').textContent.includes('navigateur : 1'),
-    'diagnostic affiché sur l\'écran d\'attribution');
+  assert(document.getElementById('join-gamepads').textContent.startsWith('Manettes : ')
+    && !document.getElementById('join-gamepads').textContent.includes('navigateur'),
+    'attribution : liste courte, aucun diagnostic navigateur');
   // 2) N'importe quel bouton rejoint (ici Select, hors actions mappées).
   wake.buttons[0] = { pressed: false, value: 0 };
   stick.input.resetJoin(); stick.show('join'); frames(2);
@@ -1292,25 +1294,25 @@ reset();
     a.x = ax; a.y = 0; a.vx = 0; a.vy = 0; a.onGround = true; a.facing = bx >= ax ? 1 : -1;
     b.x = bx; b.y = 0; b.vx = 0; b.vy = 0; b.onGround = true; b.facing = ax >= bx ? 1 : -1;
   };
-  // D1 : jab dans le startup du Rocher lancé = rocher annulé
-  // (adapté vague 2 : le Rouleau avant est armuré, le neutre ne l'est pas).
+  // Garde de schiste (spécial neutre Terre, refonte) : jab encaissé
+  // sous le seuil d'armure 12 pendant la fenêtre, riposte immédiate,
+  // aucun projectile (la garde remplace l'ancien projectile neutre).
   {
     const [a, b] = reset('terre', 'feu'); place(a, b, 0, 70);
-    tap('KeyG', 2);
+    tap('KeyG', 2); frames(8); // fenêtre active (startup 0,12 s passé)
     tap('Numpad1', 2); frames(35);
-    assert(a.percent > 0 && stick.game.projectiles.length === 0,
-      `D1 jab interrompt le startup du Rocher lancé (terre ${a.percent.toFixed(0)}%, aucun projectile)`);
+    assert(a.percent >= 3 && a.percent < 6 && b.percent >= 11
+      && stick.game.projectiles.length === 0,
+      `Garde de schiste : jab encaissé (terre ${a.percent.toFixed(0)}%), riposte 11% (feu ${b.percent.toFixed(0)}%), aucun projectile`);
   }
-  // D1 : stun (éclair) pendant le startup du Piège de faille = piège
-  // annulé (adapté vague 2, remplace Séisme ; adapté kit Foudre :
-  // l'Étincelle traqueuse est plus lente que l'ancien éclair
-  // instantané, cible rapprochée pour toucher dans le startup).
+  // D1 : stun (Verrouillage) pendant le startup du Rempart
+  // jaillissant (0,22 s, sans armure) = mur annulé, rien ne jaillit.
   {
     const [a, b] = reset('terre', 'foudre'); place(a, b, 0, 90);
     key('KeyS'); tap('KeyG', 2); key('KeyS', false);
     tap('Numpad2', 2); frames(30);
-    assert(a.percent > 0 && !a.attack && !stick.game.objects.some(o => o.type === 'piege-faille'),
-      `D1 stun interrompt le startup du Piège de faille (terre ${a.percent.toFixed(0)}%)`);
+    assert(a.percent > 0 && !a.attack && !stick.game.objects.some(o => o.type === 'rempart'),
+      `D1 stun interrompt le startup du Rempart jaillissant (terre ${a.percent.toFixed(0)}%, aucun mur)`);
   }
   // D1 armure explicite : jab <= seuil n'interrompt pas, dégâts encaissés.
   {
@@ -1319,26 +1321,26 @@ reset();
     a.attack.def = { ...a.attack.def, armor: 10 };
     tap('Numpad1', 2); frames(35);
     assert(a.percent >= 3 && b.percent >= 13,
-      `D1 armure seuil 10 : jab encaissé, rouleau touche quand même (adapté vague 2, terre ${a.percent.toFixed(0)}%, feu ${b.percent.toFixed(0)}%)`);
+      `D1 armure seuil 10 : jab encaissé, Rouleau de granit touche quand même (terre ${a.percent.toFixed(0)}%, feu ${b.percent.toFixed(0)}%)`);
   }
-  // D1 : le grab ignore l'armure (adapté vague 2 : Fortification en
-  // charge, armure portée à 99, saisie pendant la préparation).
+  // D1 : le grab ignore l'armure (Poing de faille en charge,
+  // armure portée à 99, saisie pendant la préparation).
   {
     const [a, b] = reset('terre', 'feu'); place(a, b, 0, 50);
     key('KeyG'); frames(30); // variante prête, armure active
     a.attack.variantDef = { ...a.attack.variantDef, armor: 99 };
     tap('Numpad5', 2); frames(32); // marge : phase d'accumulateur variable
     key('KeyG', false);
-    assert((a.grabbedBy === 1 || a.percent >= 6) && !stick.game.objects.some(o => o.type === 'onde-fortification'),
+    assert((a.grabbedBy === 1 || a.percent >= 6) && !stick.game.objects.some(o => o.type === 'onde-faille'),
       `D1 grab ignore l'armure et saisit pendant la charge (grabbedBy=${a.grabbedBy}, ${a.percent.toFixed(0)}%)`);
   }
-  // D2 : multi-tick contre bouclier maintenu, aucun tick ne passe
-  // (adapté vague 2 : tics du Contre-courant au lieu du jet d'eau).
+  // D2 : coup bas Eau contre bouclier maintenu, rien ne passe,
+  // ni dégâts ni mouillé.
   {
     const [a, b] = reset('eau', 'glace'); place(a, b, -190, 0);
     key('Numpad3'); frames(3);
     key('KeyS'); tap('KeyF', 2); key('KeyS', false); frames(65);
-    assert(b.percent === 0 && b.shieldHp < 55,
+    assert(b.percent === 0 && b.wet === 0 && b.shieldHp < 55,
       `D2 bouclier persistant en shieldStun, ticks bloqués (PV ${b.shieldHp.toFixed(0)})`);
     key('Numpad3', false);
   }
@@ -1362,7 +1364,7 @@ reset();
       `D4 grab miroir ${ea}/${eb} : égalité, recul (écart ${Math.abs(b.x - a.x).toFixed(0)})`);
   }
   // D4 : trade jab simultané, les deux touchent, deux sens/éléments.
-  for (const [ea, eb, ax, bx] of [['feu', 'glace', -25, 25], ['glace', 'feu', 25, -25]]) {
+  for (const [ea, eb, ax, bx] of [['feu', 'foudre', -25, 25], ['foudre', 'feu', 25, -25]]) {
     const [a, b] = reset(ea, eb); place(a, b, ax, bx);
     key('KeyF'); key('Numpad1'); frames(2); key('KeyF', false); key('Numpad1', false);
     frames(20);
@@ -1392,7 +1394,7 @@ reset();
   // D4/règles : grab perd contre hitbox active simultanée.
   {
     const [a, b] = reset(); place(a, b, -25, 25);
-    tap('KeyE', 2); frames(8); tap('Numpad1', 2); frames(20);
+    tap('KeyE', 2); frames(2); tap('Numpad1', 2); frames(20);
     assert(b.percent === 0 && a.percent > 0 && b.grabbedBy === null,
       `grab battu par hitbox active (J1 ${a.percent.toFixed(0)}%, J2 ${b.percent.toFixed(0)}%)`);
   }
@@ -1423,8 +1425,11 @@ reset();
     const pose = render.__animTest.computePose(
       { state: 'attack', attackAnim: 'jab', attackProgress: anim.progress,
         attackPhase: 'active', attackTiming: timing, vx: 0, vy: 0, facing: 1 }, 0);
-    assert(s >= 0.9 && pose.armF[2][0] >= 65 && 72 <= pose.armF[2][0] * 1.1,
-      `D6 ouverture active : s=${s.toFixed(2)}, poing +${pose.armF[2][0].toFixed(0)} vs hitbox +72`);
+    // Refonte : boîte jab Feu [8,-78,54,40], bord avant +62 ;
+    // le poing dessiné doit l'atteindre à 6 px près sans le
+    // dépasser de plus de 10 % (forme = hitbox).
+    assert(s >= 0.9 && pose.armF[2][0] >= 56 && 62 <= pose.armF[2][0] * 1.1,
+      `D6 ouverture active : s=${s.toFixed(2)}, poing +${pose.armF[2][0].toFixed(0)} vs hitbox +62`);
     const grabTiming = { startup: 0.22, active: 0.10, total: 0.82 };
     const grabPose = render.__animTest.computePose(
       { state: 'grab', attackAnim: 'grab', attackProgress: grabTiming.startup / grabTiming.total,
@@ -1447,19 +1452,16 @@ reset();
     assert(rects.some(r => r[2] === 34 && r[3] === 92) && ellipses.length > 0,
       'D7 overlay : hurtbox 34x92 et boîte projectile dessinées');
   }
-  // D7 : surf à bout portant touche, goutte lourde en cloche
-  // (adapté vague 2 : remplace vague/jet, aucun trou à bout portant).
+  // D7 : surf à bout portant touche, lasso neutre capture à
+  // distance (aucun trou à bout portant ni à mi-portée).
   {
     const [a, b] = reset('eau', 'glace'); place(a, b, 0, 38);
     key('KeyD'); tap('KeyG', 2); key('KeyD', false); frames(35);
     assert(b.percent >= 8.5, `D7 surf bout portant touche (${b.percent.toFixed(0)}%)`);
     const [c, d] = reset('eau', 'glace'); place(c, d, 0, 150);
-    tap('KeyG', 2); frames(10);
-    const drop = stick.game.projectiles[0];
-    assert(drop && drop.radius === 20 && drop.vy < 0,
-      `D7 goutte lourde lancée en cloche (vy=${drop?.vy.toFixed(0)})`);
-    frames(35);
-    assert(d.percent >= 8 && d.wet > 0, `D7 goutte touche et mouille (${d.percent.toFixed(0)}%)`);
+    tap('KeyG', 2); frames(45);
+    assert(d.percent >= 5 && d.wet > 0 && d.x < 140 && Math.abs(c.x) < 12,
+      `D7 lasso neutre capture : 5%, mouillé, tiré vers Eau (x 150 -> ${d.x.toFixed(0)}), lanceur immobile`);
   }
   // D7 : coin d'explosion = pas de touche (ellipse, pas carré).
   {
@@ -1472,12 +1474,12 @@ reset();
     frames(15);
     assert(b.percent === 0, 'D7 coin d\'explosion sans touche');
   }
-  // D7 : déviation/cyclone sans le +60/+70 px fantôme (adapté vague 2).
+  // D7 : décrochage/cyclone sans le +60/+70 px fantôme.
   {
     const [a, b] = reset('air', 'glace'); place(a, b, 0, 175);
     key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(35);
     assert(b.percent === 0 && Math.abs(b.x - 175) < 5,
-      `D7 déviation sans effet à distance (x=${b.x.toFixed(0)})`);
+      `D7 décrochage sans effet à distance (x=${b.x.toFixed(0)})`);
     const [c, d] = reset('air', 'glace'); place(c, d, -320, 250);
     stick.game.effects.push({ owner: 0, element: 'air', color: '#fff', color2: '#fff', glow: '#fff',
       def: { name: 'Cyclone', damage: 4, pullForce: 640, tickInterval: 0.25 },
@@ -1529,7 +1531,7 @@ reset();
       { radius: 18, clashPower: 1, def: { name: 'Lame', damage: 6, knockback: 210, angle: 20 } }));
     tap('KeyF', 2); frames(20);
     assert(stick.game.projectiles.length === 0 && a.percent === 0,
-      'D9 jab détruit la lame de vent (1 >= 1)');
+      'D9 jab détruit le projectile clash 1 (1 >= 1)');
     const [c, d] = reset('feu', 'glace'); place(c, d, 0, 320);
     stick.game.projectiles.push(mkProj(1, 'feu', 220, -620,
       { radius: 16, clashPower: 2, def: { name: 'Boule', damage: 9, knockback: 260, angle: 25 } }));
@@ -1566,7 +1568,7 @@ reset();
     key('Numpad3'); frames(3);
     key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(45);
     assert(d.percent === 0 && d.x < 120,
-      `D10 déviation sans poussée sur bouclier (x=${d.x.toFixed(0)})`);
+      `D10 décrochage sans poussée sur bouclier (x=${d.x.toFixed(0)})`);
     key('Numpad3', false);
     const [e, f] = reset('glace', 'feu'); place(e, f, -320, 0);
     stick.game.effects.push({ owner: 0, element: 'glace', color: '#fff', color2: '#fff', glow: '#fff',
@@ -1642,7 +1644,7 @@ reset();
     assert(f.percent >= 6, `D12 grab bout portant (${f.percent.toFixed(0)}%)`);
     const [g, h] = reset('terre', 'glace'); place(g, h, 0, 34);
     key('KeyD'); tap('KeyG', 2); key('KeyD', false); frames(45);
-    assert(h.percent >= 13, `D12 rouleau bout portant (adapté vague 2, ${h.percent.toFixed(0)}%)`);
+    assert(h.percent >= 13, `D12 Rouleau de granit bout portant (${h.percent.toFixed(0)}%)`);
   }
   // D12 : perte bouclier proportionnelle, sans plat +2.
   {
@@ -1704,25 +1706,38 @@ reset();
     b.x = bx; b.y = 0; b.vx = 0; b.vy = 0; b.onGround = true; b.facing = ax >= bx ? 1 : -1;
   };
   // Profils lisibles et distincts (données)
-  assert(ELEMENT_ORDER.every(k => ELEMENTS[k].lights?.jabs?.length === 3
+  const jabCounts = { feu: 3, eau: 2, terre: 1, air: 2, foudre: 1, glace: 1 };
+  assert(ELEMENT_ORDER.every(k => ELEMENTS[k].lights?.jabs?.length === jabCounts[k]
     && ELEMENTS[k].lights.forward && ELEMENTS[k].lights.grab),
-    'D-moveset : lights complètes pour les 6 éléments');
+    'D-moveset : lights complètes, neutres 3/2/1/2/1/1 pour les 6 éléments');
   assert(ELEMENTS.foudre.lights.forward.startup < ELEMENTS.feu.lights.forward.startup
     && ELEMENTS.feu.lights.forward.startup < ELEMENTS.terre.lights.forward.startup,
     'D-moveset : forward Foudre plus rapide que Feu, Feu plus rapide que Terre');
   assert(ELEMENTS.eau.lights.forward.box[2] > ELEMENTS.foudre.lights.forward.box[2]
     && ELEMENTS.feu.lights.forward.recovery > ELEMENTS.foudre.lights.forward.recovery,
     'D-moveset : Eau longue portée, Feu endlag plus long que Foudre');
-  assert(ELEMENT_ORDER.every(k => ELEMENTS[k].lights.jabs[0].startup === 0.06
+  const jabStartups = { feu: 0.06, eau: 0.06, terre: 0.14, air: 0.06, foudre: 0.06, glace: 0.10 };
+  assert(ELEMENT_ORDER.every(k => ELEMENTS[k].lights.jabs[0].startup === jabStartups[k]
     && ELEMENTS[k].lights.grab.startup === 0.22),
-    'D-moveset : jab 1 et grab, startup uniforme (ancres d\'équité D4)');
-  assert(ELEMENTS.terre.lights.forward.armor === 6 && ELEMENTS.terre.specials.forward.armor === 8
-    && !ELEMENTS.terre.specials.down.armor && !ELEMENTS.terre.specials.neutral.armor,
-    'D-moveset : armure Terre épaule 6/rouleau 8, piège et rocher interruptibles (adapté vague 2)');
-  assert(ELEMENTS.feu.specials.down.burn && ELEMENTS.air.specials.forward.dashCancel
-    && ELEMENTS.air.specials.down.kind === 'deflect'
-    && ELEMENTS.eau.specials.forward.angle <= 25 && ELEMENTS.glace.specials.neutral.freezeGauge === 24,
-    'D-moveset : spéciaux aux rôles distincts (burn, courant annulable + déviation, vague carry bas, jauge glace)');
+    'D-moveset : startups neutres propres à chaque élément, grab uniforme 0,22');
+  assert(ELEMENTS.terre.lights.forward.armor === 7 && ELEMENTS.terre.specials.forward.armor === 8
+    && !ELEMENTS.terre.specials.down.armor
+    && ELEMENTS.terre.specials.neutral.kind === 'counter'
+    && ELEMENTS.terre.specials.neutral.armor === 12
+    && ELEMENTS.terre.specials.neutral.counter.mode === 'armor'
+    && ELEMENTS.terre.specials.down.object.solidWall === true,
+    'D-moveset : armure Terre épaule 7/rouleau 8/garde 12, rempart mur sans armure (refonte)');
+  assert(ELEMENTS.feu.specials.down.kind === 'counter' && ELEMENTS.feu.specials.down.burn
+    && ELEMENTS.eau.specials.neutral.kind === 'grapple'
+    && ELEMENTS.eau.specials.neutral.foeMode === 'pullFoe'
+    && ELEMENTS.eau.specials.down.kind === 'deflect'
+    && ELEMENTS.air.specials.neutral.kind === 'dash' && ELEMENTS.air.specials.neutral.noHit
+    && ELEMENTS.air.specials.forward.dashCancel
+    && ELEMENTS.air.specials.down.kind === 'stall'
+    && ELEMENTS.foudre.specials.down.object.type === 'balise'
+    && ELEMENTS.eau.specials.forward.angle <= 25 && ELEMENTS.glace.specials.neutral.freezeGauge === 26
+    && ELEMENTS.glace.specials.neutral.onGroundObject.type === 'aiguille-plantee',
+    'D-moveset : spéciaux aux rôles distincts (contre Feu, lasso/détournement Eau, pas fantôme/décrochage Air, balise court-circuit, aiguille plantée)');
   // Armure Terre : forward encaisse un jab et touche quand même
   {
     const [a, b] = reset('terre', 'feu'); placeD(a, b, 0, 60);
@@ -1746,20 +1761,22 @@ reset();
     assert(a.percent >= 3 && b.percent >= 8,
       `D-moveset : saisie Terre armurée, projection 8% (terre ${a.percent.toFixed(0)}%, feu ${b.percent.toFixed(0)}%)`);
   }
-  // Air multi-hit : Rafale concentrée = 3 tics, total 6,6 % à 0 %
+  // Air avant : Fouetté glissé = un seul coup de 7,2 % (le
+  // multi-hit Air a migré sur Rotor de chevilles, aérienne haut)
   {
     const [a, b] = reset('air', 'feu'); placeD(a, b, 0, 55);
     key('KeyD'); tap('KeyF', 2); key('KeyD', false); frames(45);
-    assert(Math.abs(b.percent - 6.6) < 0.01,
-      `D-moveset : Rafale concentrée multi-hit 3x2,2% (${b.percent.toFixed(1)}%)`);
+    assert(Math.abs(b.percent - 7.2) < 0.01 && !ELEMENTS.air.lights.forward.hits
+      && ELEMENTS.air.lights.airUp.hits === 4,
+      `D-moveset : Fouetté glissé coup unique 7,2% (${b.percent.toFixed(1)}%), multi-hit sur Rotor x4`);
   }
-  // Jauge de gel : grêle +24 (adapté vague 2), forward à 85 -> gel,
+  // Jauge de gel : aiguille +26 (refonte), forward à 85 -> gel,
   // décroissance, immunité
   {
     const [a, b] = reset('glace', 'feu'); placeD(a, b, -160, 0);
     tap('KeyG', 2); frames(40);
-    assert(b.freezeGauge >= 24 && b.slow > 0,
-      `D-moveset : Éclat de grêle +24 jauge de gel, fragments compris (${b.freezeGauge})`);
+    assert(b.freezeGauge >= 26 && b.slow > 0,
+      `D-moveset : Aiguille de givre +26 jauge de gel (${b.freezeGauge})`);
     placeD(a, b, 0, 55); b.freezeGauge = 85; b.hitstun = 0; a.cooldowns.attack = 0;
     key('KeyD'); tap('KeyF', 2); key('KeyD', false); frames(20);
     assert(b.frozen > 0 && b.freezeGauge === 0 && b.freezeImmune > 0,
@@ -1769,7 +1786,7 @@ reset();
   }
   // Eau déplacement supérieur à Feu à 0 % (même cible Terre), adapté
   // vague 2 : le forward Eau est devenu le Fouet qui attire, le
-  // déplacement sortant se mesure au Surf contre le Poing de fournaise.
+  // déplacement sortant se mesure au Surf contre le Crochet plongeant.
   {
     const disp = {};
     {
@@ -1783,7 +1800,7 @@ reset();
       disp.feu = b.x;
     }
     assert(disp.eau > disp.feu + 30,
-      `D-moveset : Surf Eau déplace plus que Poing Feu à 0% (x ${disp.eau.toFixed(0)} > ${disp.feu.toFixed(0)})`);
+      `D-moveset : Surf Eau déplace plus que Crochet plongeant Feu à 0% (x ${disp.eau.toFixed(0)} > ${disp.feu.toFixed(0)})`);
   }
   // Foudre touche avant Terre (temps jusqu'au premier dégât, forward).
   // Tap (relâche après 2 frames) : maintenir chargerait l'attaque
@@ -1830,8 +1847,11 @@ reset();
       + ELEMENT_ORDER.map(k => `${k} ${th[k].toFixed(0)}`).join(', ') + ')');
     assert(th.terre < th.feu && th.air > th.glace,
       'D-moveset : Terre kill le plus tôt au centre, Air le plus tard');
-    assert(mean >= 86 && mean <= 88.5,
-      `vague 1 : seuils KO forward centre vs Feu inchangés (moy ${mean.toFixed(1)}%, avant 87,1%)`);
+    // Refonte : frame data des avant retouchée, moyenne mesurée
+    // 88,5 % (+1,6 % vs 87,1 %) ; fenêtre recentrée sur la mesure,
+    // plancher inchangé.
+    assert(mean >= 86 && mean <= 88.8,
+      `refonte : seuils KO forward centre vs Feu (moy ${mean.toFixed(1)}%, avant 87,1%, +1,6%)`);
   }
   // Plafond d'ultime : deux impacts de 20 % même activation = 32 % max
   {
@@ -2203,7 +2223,7 @@ reset();
     key('KeyF', false); key('KeyD', false); frames(40);
     assert(d.percent === 0, 'G-charge : esquive annule sans frappe');
   }
-  // Armure Terre pendant la charge (forward armuré + variante Fortification, adapté vague 2)
+  // Armure Terre pendant la charge (forward armuré + variante Poing de faille)
   {
     const [a, b] = reset('terre', 'feu'); placeG(a, b, -55, 0);
     key('KeyD'); key('KeyF'); frames(30);
@@ -2215,13 +2235,13 @@ reset();
       `G-charge : forward Terre chargé frappe après armure (${b.percent.toFixed(1)}%)`);
     const [c, d] = reset('terre', 'feu'); placeG(c, d, 0, 60);
     key('KeyG'); frames(30);
-    assert(c.chargeState === 'variant', 'G-charge : Fortification en préparation');
+    assert(c.chargeState === 'variant', 'G-charge : Poing de faille en préparation');
     tap('Numpad1', 2); frames(12);
     assert(c.percent >= 3 && c.attack && !c.attack.released,
       'G-charge : armure 10 de la variante dès le seuil, charge intacte');
     key('KeyG', false); frames(50);
     assert(d.percent >= 9,
-      `G-charge : Fortification, onde de choc frappe (${d.percent.toFixed(1)}%)`);
+      `G-charge : Poing de faille, onde de choc frappe (${d.percent.toFixed(1)}%)`);
   }
   // Jab 1 chargeable, combo conservé ; jab 2 non chargeable
   {
@@ -2414,7 +2434,7 @@ reset();
     // Lignes : 0 vies, 1 temps, 2 ultimes, 3 interactions, 4 overlay,
     // 5 saut au stick, 6 volume maître, 7 son activé. Re-lecture après
     // chaque ajustement : l'écran se reconstruit comme les autres réglages.
-    const rowControl = (i) => byId['screen-settings'].children[2].children[i].children[1];
+    const rowControl = (i) => byId['screen-settings'].children[1].children[i].children[1]; // [0]=titre, [1]=liste (sous-titre supprimé)
     stick.sound.setMasterVolume(0.8); stick.sound.setMuted(false);
     stick.openSettings(); frames(2);
     assert(stick.game.screen === 'settings'
@@ -2543,7 +2563,10 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
   // et 347,7 (+65 %), avant inchangés (sortie latérale).
   for (const [move, start, label, beforeMean, minRatio] of [
     ['forward', { x: 0, y: 0 }, 'avant centre', 218.0, 0.99],
-    ['forward', { x: 420, y: 0 }, 'avant bord', 167.8, 0.99],
+    // Refonte : avant bord mesuré 165,8 (-1,2 % vs 167,8, frame
+    // data des avant retouchée) ; plancher 0,988 = recul mesuré
+    // sans marge supplémentaire.
+    ['forward', { x: 420, y: 0 }, 'avant bord', 167.8, 0.988],
     ['up', { x: 0, y: 0 }, 'haut centre', 264.2, 1.40],
     ['up', { x: 0, y: -300 }, 'haut plateforme haute', 211.3, 1.58],
   ]) {
@@ -2610,7 +2633,7 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
     // comme après) — même mécanisme, sortie de plateforme + chute.
     const bordMean = EL_ORDER.reduce((s, k) => s + th[k], 0) / 6;
     assert(bordMean >= 25 && bordMean <= 27.5,
-      `vague 1 : seuils KO forward bord x=300 vs Feu inchangés (moy ${bordMean.toFixed(1)}%, avant 26,2%)`);
+      `refonte : seuils KO forward bord x=300 vs Feu (moy ${bordMean.toFixed(1)}%, avant 26,2%)`);
   }
   // Caméra adaptée vague 2 : zoom arrière 0,25, centre autorisé
   // jusqu'à ±920/-1710/640, coins opposés du nouveau cadre tenus.
@@ -2691,13 +2714,12 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       'noir plein : aucun rectangle limites ni pointillé en production (BLAST moteur inchangé)');
   }
   // Haut réel depuis la plateforme haute (cible Feu y=-300, attaquant
-  // 30 px, entrées réelles, pas de 10 %) : premier KO vague 1 ->
-  // vague 2 (haut -1850) Feu 200->250, Eau 230->310, Foudre 210->350 ;
-  // Terre fenêtre 280-300 puis plus de KO (le 1er hit du multi-hit
-  // éjecte la cible hors de la boîte du final), Air/Glace aucun KO
-  // <= 500 % en réel (même mécanisme multi-hit, apex mesurés -662 /
-  // -753 à 400 %) alors que la matrice directe, qui applique le
-  // finalKnockback en un coup, donne 357 / 350.
+  // 30 px, entrées réelles, pas de 10 %) : refonte, premiers KO
+  // mesurés Terre 220 (Extraction oblique + bloc), Eau 310, Feu 320,
+  // Air/Foudre 350 ; Glace aucun KO <= 500 % en réel (Éclats en
+  // éventail multi-hit : le 1er hit éjecte la cible hors de la
+  // boîte du final) alors que la matrice directe, qui applique le
+  // finalKnockback en un coup, donne 350.
   {
     const upKO = (atk, p) => {
       const [a, b] = reset(atk, 'feu');
@@ -2713,18 +2735,17 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       }
       return false;
     };
-    for (const [atk, first] of [['feu', 250], ['eau', 310], ['foudre', 350]]) {
+    for (const [atk, first] of [['terre', 220], ['eau', 310], ['feu', 320],
+      ['air', 350], ['foudre', 350]]) {
       assert(!upKO(atk, first - 10) && upKO(atk, first),
         `seuils KO haut plateforme haute réel ${atk} : premier KO à ${first}% (pas de 10)`);
     }
-    assert(!upKO('terre', 270) && upKO('terre', 280) && upKO('terre', 300) && !upKO('terre', 310),
-      'seuils KO haut plateforme haute réel terre : fenêtre KO 280-300% (pas de 10)');
-    assert(!upKO('air', 500) && !upKO('glace', 500),
-      'seuils KO haut plateforme haute réel air/glace : aucun KO <= 500% (multi-hit)');
+    assert(!upKO('glace', 500),
+      'seuils KO haut plateforme haute réel glace : aucun KO <= 500% (multi-hit)');
   }
   // Récupérations depuis plus loin que x=±900, y=400, SANS double
   // saut, diagonale vers la scène tenue (protocole des blocs par
-  // élément ci-dessous ; Eau : second lasso dès recharge prête).
+  // élément ci-dessous ; Eau : bulle de flottaison pilotée).
   // Limites réelles mesurées vague 1 (pas de 10 px, y=400) : Feu 920,
   // Eau 1170 (à 10 px de la limite), Terre 960, Air 1110, Foudre 920,
   // Glace 900 — avant (±1020) : 920/1000/960/1010 (plafond)/920/900. En
@@ -2772,9 +2793,9 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
   // Combo maximal depuis la plateforme haute (y=-300), entrées
   // réelles, apex mesurés : spécial haut au sol (ne consomme pas la
   // récupération) + double saut à l'apex + spécial haut aérien à
-  // l'apex. Eau/Foudre : saut + double saut + spécial haut (le lasso
-  // au sol ne monte pas, le téléport au sol + cooldown retombe avant
-  // de pouvoir repartir). Marge minimale mesurée : Air, apex -1690,
+  // l'apex. Eau/Foudre : saut + double saut + spécial haut (la bulle
+  // au sol ne monte pas utilement, le téléport au sol + cooldown
+  // retombe avant de pouvoir repartir). Marge minimale : Air -1690,
   // soit 160 px sous le haut -1850 ; assertion marge >= 100 px et
   // apex à ±80 px de la mesure (le combo atteint bien sa hauteur).
   {
@@ -2824,7 +2845,7 @@ const { ELEMENTS: EL, ELEMENT_ORDER: EL_ORDER } = await import('../src/elements.
       ['feu', ['upBground', 'dj', 'upB'], -1315],
       ['glace', ['upBground', 'dj', 'upB'], -1306],
       ['foudre', ['jump', 'dj', 'upB'], -1236],
-      ['eau', ['jump', 'dj', 'upB'], -869],
+      ['eau', ['jump', 'dj', 'upB'], -1196], // Bulle de flottaison (refonte) : riseVel + flottaison, ex-lasso -869
     ]) {
       const r = combo(el, 0, -300, steps);
       assert(r.done && r.alive && r.minY > stick.BLAST.top + 100
@@ -2965,7 +2986,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
 // 1. Aérienne arrière : repli sans airBack, coup défini, charge
 {
   // Repli sans airBack : tous les kits vague 2 en ont un, on retire
-  // temporairement celui de Glace (Cape de givre) pour le tester.
+  // temporairement celui de Glace (Bouclier brisé) pour le tester.
   const realGlaceAirBack = ELP.glace.lights.airBack;
   delete ELP.glace.lights.airBack;
   const [a, b] = reset('glace', 'feu');
@@ -2975,7 +2996,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(a.attack?.key === 'air' && a.facing === 1,
     'airBack absent : repli sur l\'aérienne avant, facing inchangé');
   frames(40);
-  ELP.glace.lights.airBack = realGlaceAirBack; // Cape de givre restaurée
+  ELP.glace.lights.airBack = realGlaceAirBack; // Bouclier brisé restauré
   const realAirBack = ELP.feu.lights.airBack;
   ELP.feu.lights.airBack = { name: 'Talonnade test', damage: 7, knockback: 340,
     angle: 35, startup: 0.07, active: 0.11, recovery: 0.3,
@@ -2994,7 +3015,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     'airBack chargeable comme les autres aériennes');
   key('KeyF', false); key('KeyA', false); frames(50);
   assert(!e.attack, 'airBack chargé relâché puis terminé');
-  ELP.feu.lights.airBack = realAirBack; // Talonnade rétropropulsée restaurée
+  ELP.feu.lights.airBack = realAirBack; // Talon rétropropulsé restauré
 }
 
 // 2. Statuts mouillé / marque électrique
@@ -3036,7 +3057,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   tap('KeyF', 2); frames(16);
   assert(f.percent > 0 && f.marked > 2,
     `mark déclaratif sur jab touche et marque (${f.marked.toFixed(1)}s)`);
-  delete ELP.foudre.lights.jabs[0].mark;
+  ELP.foudre.lights.jabs[0].mark = { duration: 3.5 }; // restauration (piqûre unique)
   // Nettoyage respawn
   f.wet = 5; f.marked = 5; f.x = 1250; f.y = -100; frames(6);
   assert(f.dead && f.wet === 0 && f.marked === 0, 'KO nettoie wet/marked');
@@ -3044,51 +3065,51 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(!f.dead && f.wet === 0 && f.marked === 0, 'respawn sans wet/marked');
 }
 
-// 3. Objets persistants : contact, mèche, plafonds, PV, nettoyage
+// 3. Objets persistants : contact, fusée (fuse), plafonds, PV, nettoyage
 {
   const [a, b] = reset('terre', 'glace');
-  const trap = stick.spawnObject(a, { type: 'piege', x: 100, y: -20, w: 80,
+  const trap = stick.spawnObject(a, { type: 'contact-test', x: 100, y: -20, w: 80,
     h: 40, duration: 5, damage: 8, knockback: 300, angle: 50 });
   b.x = 320; frames(6);
   assert(trap && stick.game.objects.length === 1 && b.percent === 0,
-    'objet piège posé, pas de déclenchement à distance');
+    'objet contact posé, pas de déclenchement à distance');
   b.x = 100; b.y = 0; b.vx = 0; b.onGround = true; frames(6);
   assert(b.percent >= 8 && stick.game.objects.length === 0,
     'objet contact : touche puis consommé (hitDone)');
   const [c, d] = reset('terre', 'glace');
-  stick.spawnObject(c, { type: 'piege', x: 0, y: -20, w: 80, h: 40,
+  stick.spawnObject(c, { type: 'contact-test', x: 0, y: -20, w: 80, h: 40,
     duration: 5, damage: 8, knockback: 300, angle: 50 });
   d.x = 0; d.y = 0; d.onGround = true;
   key('Numpad3'); frames(6); key('Numpad3', false);
   assert(d.percent === 0 && d.shieldHp < 60 && stick.game.objects.length === 0,
     'objet contact sur bouclier : déclenché, bloqué, consommé');
   const [e, f] = reset('terre', 'glace');
-  stick.spawnObject(e, { type: 'piege', x: 0, y: -20, w: 80, h: 40,
+  stick.spawnObject(e, { type: 'contact-test', x: 0, y: -20, w: 80, h: 40,
     duration: 5, damage: 8, knockback: 300, angle: 50 });
   f.x = 0; f.y = 0; f.vx = 0; f.onGround = true; f.dodgeTime = 0.15;
   frames(6);
   assert(f.percent === 0 && stick.game.objects.length === 0,
     'objet contact en i-frames : activation consommée, aucun dégât');
-  // Mèche : délai seul
+  // Fusée (fuse) : délai seul
   const [g, h] = reset('feu', 'glace');
-  stick.spawnObject(g, { type: 'meche', x: h.x, y: -20, w: 36, h: 36,
+  stick.spawnObject(g, { type: 'fuse-test', x: h.x, y: -20, w: 36, h: 36,
     duration: 5, fuse: 0.3, damage: 10, knockback: 340, angle: 50,
     triggerRadius: 90 });
   frames(10);
   assert(h.percent === 0 && stick.game.objects.length === 1,
-    'mèche armée, pas encore explosée avant le délai');
+    'objet fuse armé, pas encore explosé avant le délai');
   frames(25);
   assert(h.percent >= 10 && stick.game.objects.length === 0,
-    'mèche explose après délai dans son rayon');
-  // Mèche déclenchée par l'attaque du propriétaire
+    'objet fuse explose après délai dans son rayon');
+  // Fusée déclenchée par l'attaque du propriétaire (ownerAttack)
   const [i, j] = reset('feu', 'glace');
   i.x = -120; i.facing = 1; j.x = 0;
-  stick.spawnObject(i, { type: 'meche', x: -70, y: -52, w: 36, h: 60,
+  stick.spawnObject(i, { type: 'fuse-test', x: -70, y: -52, w: 36, h: 60,
     duration: 8, fuse: 8, triggers: ['fuse', 'ownerAttack'], damage: 10,
     knockback: 340, angle: 50, triggerRadius: 110 });
   tap('KeyF', 2); frames(16);
   assert(j.percent >= 10 && stick.game.objects.length === 0,
-    'mèche déclenchée immédiatement par l\'attaque feu du propriétaire');
+    'objet fuse déclenché immédiatement par l\'attaque du propriétaire');
   // Plafonds replace / refuse
   const [k] = reset('foudre', 'glace');
   const b1 = stick.spawnObject(k, { type: 'balise', x: -100, y: -30, duration: 9, maxPerType: 2 });
@@ -3111,7 +3132,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(stick.game.objects.length === 0, 'objet expiré retiré du registre');
   // Destruction par PV : mêlée adverse puis projectile adverse
   const [m, n] = reset('terre', 'glace');
-  const rock = stick.spawnObject(m, { type: 'rocher', x: 60, y: -46, w: 56,
+  const rock = stick.spawnObject(m, { type: 'bloc-test', x: 60, y: -46, w: 56,
     h: 92, duration: 9, hp: 30 });
   n.x = 120; n.facing = -1; m.x = -320;
   tap('Numpad1', 2); frames(16);
@@ -3126,7 +3147,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     'objet détruit par projectile adverse, projectile consommé');
   // Persistant réarmé : hitDone par activation puis retouche
   const [o, p] = reset('terre', 'glace');
-  stick.spawnObject(o, { type: 'piege', x: 100, y: -20, w: 80, h: 40,
+  stick.spawnObject(o, { type: 'contact-test', x: 100, y: -20, w: 80, h: 40,
     duration: 9, damage: 5, knockback: 40, angle: 80,
     persistAfterTrigger: true, retriggerCooldown: 0.3 });
   o.x = -320;
@@ -3135,10 +3156,10 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     frames(1);
   }
   assert(p.percent >= 10 && stick.game.objects.length === 1,
-    `piège persistant retouche après réarmement (${p.percent.toFixed(0)}%)`);
+    `objet contact persistant retouche après réarmement (${p.percent.toFixed(0)}%)`);
   // Nettoyage KO du propriétaire (objet + surface)
   const [q] = reset('feu', 'glace');
-  stick.spawnObject(q, { type: 'meche', x: 0, y: -30, duration: 9, fuse: 9, damage: 5 });
+  stick.spawnObject(q, { type: 'fuse-test', x: 0, y: -30, duration: 9, fuse: 9, damage: 5 });
   stick.spawnSurface(q, { type: 'eau', x: 0, y: 0, w: 240, duration: 9 });
   q.x = 1250; q.y = -100; frames(6);
   assert(stick.game.objects.length === 0 && stick.game.surfaces.length === 0,
@@ -3156,15 +3177,15 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   bb.invuln = 0;
   // Déclaratif kind object
   const savedDown = ELP.feu.specials.down;
-  ELP.feu.specials.down = { name: 'Mèche test', kind: 'object', damage: 0,
+  ELP.feu.specials.down = { name: 'Objet test', kind: 'object', damage: 0,
     knockback: 0, angle: 45, cooldown: 1, startup: 0.1, duration: 0.3,
-    recovery: 0.3, object: { type: 'meche', offsetX: 60, offsetY: -20,
+    recovery: 0.3, object: { type: 'fuse-test', offsetX: 60, offsetY: -20,
       w: 36, h: 36, fuse: 5, damage: 9, triggerRadius: 80 } };
   const [r, s2] = reset('feu', 'glace');
   r.x = -100; r.facing = 1; s2.x = 320;
   key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(16);
   assert(stick.game.objects.length === 1
-    && stick.game.objects[0].type === 'meche',
+    && stick.game.objects[0].type === 'fuse-test',
     'spécial kind object pose l\'objet déclaratif');
   ELP.feu.specials.down = savedDown;
 }
@@ -3302,9 +3323,9 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   ELP.foudre.specials.forward = savedFwd;
 }
 
-// 7. Déviation de projectiles
+// 7. Déviation de projectiles (primitive du Détournement Eau)
 {
-  const savedDown = ELP.air.specials.down;
+  const savedDown = ELP.eau.specials.down;
   const deflectDef = (mode) => ({ name: 'Déviation test', kind: 'deflect',
     damage: 0, knockback: 0, angle: 35, cooldown: 1, startup: 0.06,
     duration: 0.3, recovery: 0.3,
@@ -3312,8 +3333,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   const mkIncoming = (extra = {}) => ({ owner: 1, element: 'feu', x: 95,
     y: -52, vx: -620, vy: 0, radius: 15, life: 1.2, hitDone: false, age: 0,
     def: { damage: 9, knockback: 260, angle: 30 }, ...extra });
-  ELP.air.specials.down = deflectDef('reflect');
-  const [a, b] = reset('air', 'feu');
+  ELP.eau.specials.down = deflectDef('reflect');
+  const [a, b] = reset('eau', 'feu');
   a.x = 0; a.facing = 1; b.x = 280;
   key('KeyS'); tap('KeyG', 2); key('KeyS', false);
   stick.game.projectiles.push(mkIncoming());
@@ -3323,8 +3344,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     'déviation reflect : projectile renvoyé, propriétaire inversé');
   frames(45);
   assert(b.percent >= 9, `projectile dévié touche le tireur (${b.percent.toFixed(0)}%)`);
-  ELP.air.specials.down = deflectDef('destroy');
-  const [c, d] = reset('air', 'feu');
+  ELP.eau.specials.down = deflectDef('destroy');
+  const [c, d] = reset('eau', 'feu');
   c.x = 0; d.x = 280;
   key('KeyS'); tap('KeyG', 2); key('KeyS', false);
   stick.game.projectiles.push(mkIncoming());
@@ -3332,8 +3353,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(stick.game.projectiles.length === 0 && c.percent === 0,
     'déviation destroy : projectile détruit, aucun dégât');
   // Ultime transcendant : jamais dévié
-  ELP.air.specials.down = deflectDef('reflect');
-  const [e, f] = reset('air', 'feu');
+  ELP.eau.specials.down = deflectDef('reflect');
+  const [e, f] = reset('eau', 'feu');
   e.x = 0; f.x = 280;
   key('KeyS'); tap('KeyG', 2); key('KeyS', false);
   stick.game.projectiles.push(mkIncoming({ ult: true, clashPower: 3,
@@ -3341,19 +3362,19 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   frames(20);
   assert(e.percent >= 9, 'déviation refusée contre projectile d\'ultime');
   // Poussée d'attaquant au contact
-  const [g, h] = reset('air', 'feu');
+  const [g, h] = reset('eau', 'feu');
   g.x = 0; g.facing = 1; h.x = 58; h.facing = -1;
   key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(4);
   tap('Numpad1', 2); frames(16);
   assert(h.percent >= 3 || h.vx > 120,
     `déviation repousse l'attaquant au contact (${h.percent.toFixed(0)}%, vx=${h.vx.toFixed(0)})`);
   frames(40);
-  ELP.air.specials.down = savedDown;
+  ELP.eau.specials.down = savedDown;
 }
 
 // 8. Rebond sur adversaire
 {
-  const realBounce = ELP.feu.lights.airDown.bounceOnHit; // Plongeon météore
+  const realBounce = ELP.feu.lights.airDown.bounceOnHit; // Météore
   ELP.feu.lights.airDown.bounceOnHit = 620;
   const [a, b] = reset('feu', 'glace');
   a.x = 0; a.y = -150; a.vx = 0; a.vy = 320; a.onGround = false; a.facing = 1;
@@ -3362,7 +3383,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   let minVy = 0;
   for (let t = 0; t < 22; t++) { frames(1); minVy = Math.min(minVy, a.vy); }
   assert(b.percent > 0 && minVy < -320,
-    `plongeon bounceOnHit rebondit sur l'adversaire (vy min ${minVy.toFixed(0)})`);
+    `Météore bounceOnHit rebondit sur l'adversaire (vy min ${minVy.toFixed(0)})`);
   // Bouclier : pas de rebond
   const [c, d] = reset('feu', 'glace');
   c.x = 0; c.y = -150; c.vx = 0; c.vy = 320; c.onGround = false; c.facing = 1;
@@ -3372,7 +3393,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   let minVy2 = 0;
   for (let t = 0; t < 22; t++) { frames(1); minVy2 = Math.min(minVy2, c.vy); }
   key('Numpad3', false);
-  assert(d.percent === 0 && minVy2 > -320, 'plongeon bloqué : aucun rebond');
+  assert(d.percent === 0 && minVy2 > -320, 'Météore bloqué : aucun rebond');
   ELP.feu.lights.airDown.bounceOnHit = realBounce;
   // Un seul rebond par activation (unité)
   const [e, f] = reset('feu', 'glace');
@@ -3421,9 +3442,9 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   // Plafond + destruction par projectile adverse
   const [g, h] = reset('terre', 'glace');
   h.x = 340;
-  stick.spawnObject(g, { type: 'rocher', x: -100, y: -120, w: 120, h: 36,
+  stick.spawnObject(g, { type: 'bloc-test', x: -100, y: -120, w: 120, h: 36,
     duration: 9, hp: 5, platform: true, maxPerType: 1 });
-  stick.spawnObject(g, { type: 'rocher', x: 100, y: -120, w: 120, h: 36,
+  stick.spawnObject(g, { type: 'bloc-test', x: 100, y: -120, w: 120, h: 36,
     duration: 9, hp: 5, platform: true, maxPerType: 1 });
   assert(stick.game.objects.length === 1
     && stick.game.objects[0].x === 100,
@@ -3434,27 +3455,27 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   frames(20);
   assert(stick.game.objects.length === 0,
     'plateforme temporaire détruite par projectile adverse (PV)');
-  // Projectile au sol devient marche (rocher lancé terre)
+  // Projectile au sol devient objet planté (aiguille de givre)
   const [i, j] = reset('terre', 'glace');
   i.x = -340; j.x = 340;
   stick.game.projectiles.push({ owner: 0, element: 'terre', x: 100, y: -90,
     vx: 0, vy: 620, radius: 16, life: 2, hitDone: false, age: 0,
     def: { damage: 8, knockback: 300, angle: 40,
-      onGroundObject: { type: 'rocher', w: 100, h: 36, duration: 6,
+      onGroundObject: { type: 'aiguille-plantee', w: 100, h: 36, duration: 6,
         platform: true, hp: 18, maxPerType: 1 } } });
   frames(25);
   const step = stick.game.objects[0];
-  assert(step && step.type === 'rocher' && step.platform
+  assert(step && step.type === 'aiguille-plantee' && step.platform
     && stick.game.projectiles.length === 0,
-    'projectile onGroundObject devient marche temporaire au sol');
+    'projectile onGroundObject devient objet planté temporaire au sol');
   j.x = 100; j.y = -90; j.vx = 0; j.vy = 0; j.onGround = false;
   frames(40);
   assert(j.onGround && j.y === -36,
-    `marche temporaire praticable par l'adversaire aussi (y=${j.y.toFixed(0)})`);
+    `plateforme de l'objet planté praticable par l'adversaire aussi (y=${j.y.toFixed(0)})`);
 }
 
 
-// ---------- Vague 2 : kit Feu (docs/MOVESET_WEZ.md, 14 coups) ----------
+// ---------- Refonte : kit Feu boxeur (docs/WIKI_ATTAQUES.md, 14 coups + grab) ----------
 {
   const { ELEMENTS: ELF } = await import('../src/elements.js');
   const feu = ELF.feu;
@@ -3471,39 +3492,42 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     feu.ult.name,
   ];
   assert(JSON.stringify(names) === JSON.stringify([
-    'Enchaînement incandescent', 'Poing de fournaise', 'Uppercut embrasé',
-    'Balayage de braises', 'Genou comète', 'Talonnade rétropropulsée',
-    'Croissant de braises', 'Plongeon météore', 'Boule ardente',
+    'Jab', 'Crochet plongeant', 'Uppercut du phénix',
+    'Balayage à pivot', 'Genou comète', 'Talon rétropropulsé',
+    'Double coude ascendant', 'Météore', 'Boule ardente',
     'Souffle du dragon', 'Bélier pyrotechnique', 'Réacteur inversé',
-    'Mèche incendiaire', 'Phénix',
+    'Contre-ignition', 'Phénix',
   ]) && feu.lights.jabs.length === 3
-    && feu.lights.jabs.every(j => j.name === 'Enchaînement incandescent'),
-    'Feu vague 2 : 14 coups aux noms exacts du document');
+    && JSON.stringify(feu.lights.jabs.map(j => j.name))
+      === JSON.stringify(['Jab', 'Cross', 'Crochet'])
+    && feu.lights.grab.name === 'Saisie brûlante',
+    'Feu refonte : 14 coups + grab aux noms exacts du wiki (15/90)');
   assert(feu.lights.jabs[0].startup === 0.06
     && feu.lights.forward.recovery >= 0.34 && feu.lights.airBack.box[0] < 0
     && feu.lights.airUp.hits === 2 && feu.lights.airDown.bounceOnHit > 0
-    && feu.specials.down.object.triggers.includes('ownerAttack')
+    && feu.specials.down.kind === 'counter'
+    && feu.specials.down.counter.radius === 175
     && feu.specials.neutral.charged.kind === 'cone',
-    'Feu vague 2 : identité rushdown (startup court, endlag long, mécaniques déclarées)');
+    'Feu refonte : identité boxeur rushdown (startup court, endlag long, contre déclaré)');
 
-  // Enchaînement incandescent : 3 poings, final explosif brûlant
+  // Jab – Cross – Crochet : boxe en 3 coups, crochet final brûlant
   {
     const [a, b] = reset('feu', 'glace'); placeF(a, b, -45, 0);
     tap('KeyF', 2); frames(16); tap('KeyF', 2); frames(16);
     tap('KeyF', 2); frames(35);
     assert(b.percent >= 13 && b.burn > 0,
-      `Feu Enchaînement incandescent 3 coups (${b.percent.toFixed(1)}%, brûlure ${b.burn.toFixed(1)}s)`);
+      `Feu Jab-Cross-Crochet 3 coups (${b.percent.toFixed(1)}%, brûlure ${b.burn.toFixed(1)}s)`);
   }
-  // Poing de fournaise : propulsion avant + repousse horizontale
+  // Crochet plongeant : pas engagé + repousse horizontale
   {
     const [a, b] = reset('feu', 'glace'); placeF(a, b, -125, 0);
     key('KeyD'); tap('KeyF', 2); key('KeyD', false);
     let maxBvx = 0;
     for (let i = 0; i < 35; i++) { frames(1); maxBvx = Math.max(maxBvx, b.vx); }
     assert(b.percent >= 10 && a.x > -75 && maxBvx > 200,
-      `Feu Poing de fournaise : propulsion (x ${a.x.toFixed(0)}), repousse vx ${maxBvx.toFixed(0)}`);
+      `Feu Crochet plongeant : propulsion (x ${a.x.toFixed(0)}), repousse vx ${maxBvx.toFixed(0)}`);
   }
-  // Uppercut embrasé : lance en l'air
+  // Uppercut du phénix : lance en l'air
   {
     const [a, b] = reset('feu', 'glace'); placeF(a, b, 0, 22);
     b.percent = 50;
@@ -3511,18 +3535,18 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     let minBy = 0;
     for (let i = 0; i < 45; i++) { frames(1); minBy = Math.min(minBy, b.y); }
     assert(b.percent >= 59 && minBy < -60,
-      `Feu Uppercut embrasé lance en l'air (${b.percent.toFixed(0)}%, y min ${minBy.toFixed(0)})`);
+      `Feu Uppercut du phénix lance en l'air (${b.percent.toFixed(0)}%, y min ${minBy.toFixed(0)})`);
   }
-  // Balayage de braises : traînée basse prolonge, pas de double touche
+  // Balayage à pivot : couvre les deux côtés + traînée, pas de double touche
   {
     const [a, b] = reset('feu', 'glace'); placeF(a, b, 0, 108);
     key('KeyS'); tap('KeyF', 2); key('KeyS', false); frames(45);
     assert(b.percent >= 4 && b.percent < 8,
-      `Feu Balayage de braises : traînée touche au ras du sol hors portée du pied (${b.percent.toFixed(1)}%)`);
+      `Feu Balayage à pivot : traînée touche au ras du sol hors portée du pied (${b.percent.toFixed(1)}%)`);
     const [c, d] = reset('feu', 'glace'); placeF(c, d, 0, 48);
     key('KeyS'); tap('KeyF', 2); key('KeyS', false); frames(45);
     assert(d.percent >= 8 && d.percent < 11,
-      `Feu Balayage de braises à bout portant : pas de double touche pied+traînée (${d.percent.toFixed(1)}%)`);
+      `Feu Balayage à pivot à bout portant : pas de double touche pied+traînée (${d.percent.toFixed(1)}%)`);
   }
   // Genou comète : accélération aérienne avant
   {
@@ -3535,7 +3559,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(b.percent >= 7 && maxVx > 260,
       `Feu Genou comète : genou + accélération (vx max ${maxVx.toFixed(0)}, ${b.percent.toFixed(0)}%)`);
   }
-  // Talonnade rétropropulsée : éjection arrière, propulsion avant
+  // Talon rétropropulsé : éjection arrière, propulsion avant
   {
     const [a, b] = reset('feu', 'glace');
     a.x = 0; a.y = -200; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1;
@@ -3546,18 +3570,18 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       frames(1); maxVx = Math.max(maxVx, a.vx); minBvx = Math.min(minBvx, b.vx);
     }
     assert(b.percent >= 9 && minBvx < -180 && maxVx > 260 && a.facing === 1,
-      `Feu Talonnade rétropropulsée : ennemi repoussé arrière (vx ${minBvx.toFixed(0)}), Feu propulsé avant (vx ${maxVx.toFixed(0)})`);
+      `Feu Talon rétropropulsé : ennemi repoussé arrière (vx ${minBvx.toFixed(0)}), Feu propulsé avant (vx ${maxVx.toFixed(0)})`);
   }
-  // Croissant de braises : deux mouvements, multi-hit 2
+  // Double coude ascendant : deux coudes, multi-hit 2
   {
     const [a, b] = reset('feu', 'glace');
     a.x = 0; a.y = -200; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1; a.jumpsLeft = 0;
     b.x = 10; b.y = -258; b.vx = 0; b.vy = 0; b.onGround = false;
     key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(45);
     assert(b.percent >= 9,
-      `Feu Croissant de braises : 2 touches au-dessus (${b.percent.toFixed(1)}%)`);
+      `Feu Double coude ascendant : 2 touches au-dessus (${b.percent.toFixed(1)}%)`);
   }
-  // Plongeon météore : plonge, rebondit sur l'adversaire, explosion au sol
+  // Météore : chute diagonale, rebondit sur l'adversaire, explosion au sol
   {
     const [a, b] = reset('feu', 'glace'); placeF(a, b, 0, 0);
     a.y = -270; a.onGround = false; a.vy = 0; a.facing = 1;
@@ -3570,14 +3594,14 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       if (stick.game.objects.some(o => o.type === 'explosion-sol')) sawGroundBoom = true;
     }
     assert(maxDiveVy > 500 && minVy < -420 && b.percent >= 14,
-      `Feu Plongeon météore : plonge vy ${maxDiveVy.toFixed(0)}, rebond vy ${minVy.toFixed(0)}, total avec explosion au sol ${b.percent.toFixed(1)}%`);
+      `Feu Météore : plonge vy ${maxDiveVy.toFixed(0)}, rebond vy ${minVy.toFixed(0)}, total avec explosion au sol ${b.percent.toFixed(1)}%`);
     void sawGroundBoom;
     // Whiff à côté : l'explosion d'atterrissage couvre le sol proche
     const [g, h] = reset('feu', 'glace'); placeF(g, h, 0, 78);
     g.y = -190; g.onGround = false; g.vy = 0; g.facing = 1;
     key('KeyS'); tap('KeyF', 2); key('KeyS', false); frames(80);
     assert(h.percent >= 5 && h.percent < 9,
-      `Feu Plongeon météore whiff : explosion au sol seule (${h.percent.toFixed(1)}%)`);
+      `Feu Météore whiff : explosion au sol seule (${h.percent.toFixed(1)}%)`);
     // Bloqué : aucun rebond
     const [c, d] = reset('feu', 'glace'); placeF(c, d, 0, 0);
     c.y = -270; c.onGround = false; c.vy = 0; c.facing = 1;
@@ -3587,7 +3611,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     for (let i = 0; i < 70; i++) { frames(1); minVyShield = Math.min(minVyShield, c.vy); }
     key('Numpad3', false); frames(5);
     assert(d.percent === 0 && minVyShield > -160,
-      `Feu Plongeon météore bloqué : pas de rebond (vy min ${minVyShield.toFixed(0)})`);
+      `Feu Météore bloqué : pas de rebond (vy min ${minVyShield.toFixed(0)})`);
   }
   // Boule ardente : rapide, explose au contact, brûlure courte
   {
@@ -3671,24 +3695,48 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(minVyV < -780 && maxAbsVx < 300,
       `Feu Réacteur vertical : vy ${minVyV.toFixed(0)}, dérive vx ${maxAbsVx.toFixed(0)}`);
   }
-  // Mèche incendiaire : délai, puis déclenchement par attaque de feu
+  // Contre-ignition : garde brève, riposte explosive si touchée,
+  // whiff punissable, projectile lointain non contré, grab/ultime
+  // battent le contre (primitive 15a)
   {
-    const [a, b] = reset('feu', 'glace'); placeF(a, b, -100, 0);
-    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(50);
-    const meche = stick.game.objects.find(o => o.type === 'meche');
-    assert(meche && b.percent === 0,
-      'Feu Mèche posée au sol, pas d\'explosion immédiate');
-    frames(170);
-    assert(b.percent >= 13 && !stick.game.objects.some(o => o.type === 'meche'),
-      `Feu Mèche explose après délai (${b.percent.toFixed(1)}%)`);
-    const [c, d] = reset('feu', 'glace'); placeF(c, d, -170, -58);
-    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(45);
-    assert(stick.game.objects.some(o => o.type === 'meche') && d.percent === 0,
-      'Feu Mèche en attente avant déclenchement');
-    c.cooldowns.special = 0;
-    tap('KeyG', 2); frames(55); // Boule ardente sur la braise
-    assert(d.percent >= 13 && !stick.game.objects.some(o => o.type === 'meche'),
-      `Feu Mèche déclenchée immédiatement par la Boule ardente (${d.percent.toFixed(1)}%)`);
+    // Coup de mêlée dans la fenêtre : annulé, riposte 13 % + brûlure
+    const [a, b] = reset('feu', 'glace'); placeF(a, b, 0, 62);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(7);
+    tap('Numpad1', 2); frames(35);
+    assert(a.percent === 0 && b.percent >= 13 && b.burn > 0,
+      `Feu Contre-ignition : jab annulé, riposte (${b.percent.toFixed(0)}%, brûlure), Feu intact`);
+    // Projectile dans la fenêtre, tireur à portée (<= 175) : contré
+    const [c, d] = reset('feu', 'glace'); placeF(c, d, 0, 150);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(7);
+    stick.game.projectiles.push({ owner: 1, element: 'glace', x: 95, y: -52,
+      vx: -620, vy: 0, radius: 13, life: 1, hitDone: false, age: 0,
+      def: { name: 'Aiguille de givre', damage: 5.5, knockback: 265, angle: 34 } });
+    frames(30);
+    assert(c.percent === 0 && d.percent >= 13,
+      `Feu Contre-ignition : projectile proche contré, riposte sur le tireur (${d.percent.toFixed(0)}%)`);
+    // Projectile tiré de loin (> 175) : traverse la garde
+    const [e, f] = reset('feu', 'glace'); placeF(e, f, 0, 320);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(7);
+    stick.game.projectiles.push({ owner: 1, element: 'glace', x: 95, y: -52,
+      vx: -620, vy: 0, radius: 13, life: 1, hitDone: false, age: 0,
+      def: { name: 'Aiguille de givre', damage: 5.5, knockback: 265, angle: 34 } });
+    frames(30);
+    assert(e.percent >= 5.5 && f.percent === 0,
+      `Feu Contre-ignition : projectile lointain non contré (Feu ${e.percent.toFixed(1)}%)`);
+    // Whiff : rien ne touche, recovery longue punissable, aucun objet posé
+    const [g, h] = reset('feu', 'glace'); placeF(g, h, 0, 300);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(24);
+    assert(g.attack && g.attack.def.name === 'Contre-ignition'
+      && stick.game.objects.length === 0 && h.percent === 0,
+      'Feu Contre-ignition whiff : encore engagé à 0,4 s, aucun piège posé');
+    frames(45);
+    assert(!g.attack, 'Feu Contre-ignition whiff terminé après sa recovery');
+    // Grab bat le contre
+    const [i, j] = reset('feu', 'glace'); placeF(i, j, 0, 48);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(7);
+    tap('Numpad5', 2); frames(50);
+    assert(i.percent >= 6 && j.percent === 0,
+      `Feu Contre-ignition battu par le grab (Feu ${i.percent.toFixed(0)}%, aucune riposte)`);
   }
   // Phénix : comète dirigée bornée, explosion en éventail, pas de traversée libre
   {
@@ -3745,7 +3793,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
 }
 
 
-// ---------- Vague 2 : kit Eau (docs/MOVESET_WEZ.md, 14 coups) ----------
+// ---------- Refonte : kit Eau lutteur (docs/WIKI_ATTAQUES.md, 14 coups + grab) ----------
 {
   const { ELEMENTS: ELE } = await import('../src/elements.js');
   const eau = ELE.eau;
@@ -3762,52 +3810,59 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     eau.ult.name,
   ];
   assert(JSON.stringify(names) === JSON.stringify([
-    'Paumes fluides', 'Fouet liquide', 'Boucle ascendante',
-    'Contre-courant', 'Lame de marée', 'Reflux',
-    'Éventail de gouttes', 'Marteau liquide', 'Goutte lourde',
-    'Trombe spiralée', 'Surf', 'Lasso de courant', 'Marelle liquide',
+    'Paumes de redirection', "Fouet d'amarre", 'Boucle ascendante',
+    'Crochet de cheville', 'Ruban de marée', 'Reflux pivotant',
+    'Éventail de jets', 'Marteau liquide', 'Lasso de courant',
+    'Nœud de marée', 'Surf', 'Bulle de flottaison', 'Détournement de courant',
     'Raz-de-marée',
-  ]) && eau.lights.jabs.length === 3
-    && eau.lights.jabs.every(j => j.name === 'Paumes fluides'),
-    'Eau vague 2 : 14 coups aux noms exacts du document');
+  ]) && eau.lights.jabs.length === 2
+    && eau.lights.jabs.every(j => j.name === 'Paumes de redirection')
+    && eau.lights.grab.name === 'Saisie de courant',
+    'Eau refonte : 14 coups + grab aux noms exacts du wiki (15/90)');
   assert(eau.lights.forward.pull > 0 && eau.lights.forward.box[2] >= 100
-    && eau.lights.airBack.box[0] < 0 && eau.lights.airUp.hits === 3
-    && eau.lights.airDown.diveVel > 0 && eau.lights.down.spawnObject.vxByFacing > 0
-    && eau.specials.neutral.wet && eau.specials.neutral.gravity > 0
+    && eau.lights.airBack.box[0] < 0 && eau.lights.airBack.flipFacingOnHit
+    && eau.lights.airUp.hits === 3
+    && eau.lights.airDown.diveVel > 0 && eau.lights.down.pull > 0
+    && eau.specials.neutral.kind === 'grapple'
+    && eau.specials.neutral.foeMode === 'pullFoe'
+    && eau.specials.neutral.foeHit.wet && eau.specials.neutral.foeHit.pull > 0
+    && eau.specials.neutral.charged.object.type === 'noeud-maree'
     && eau.specials.neutral.charged.object.pullForce > 1900
     && eau.specials.forward.carryPush > 0 && eau.specials.forward.waveAmp > 0
-    && eau.specials.up.kind === 'grapple' && eau.specials.up.foeMode === 'pullSelf'
-    && eau.specials.down.kind === 'surface' && eau.specials.down.surface.applyWet
+    && eau.specials.up.kind === 'recovery' && eau.specials.up.floatGravityMul < 0.2
+    && eau.specials.up.spawnObject.type === 'bulle-flottaison'
+    && eau.specials.down.kind === 'deflect'
+    && eau.specials.down.deflect.mode === 'reflect'
+    && eau.specials.down.spawnSurface.applyWet
     && eau.ult.finalEject && eau.ult.damage + eau.ult.finalDamage <= 32,
-    'Eau vague 2 : identité déplacement (pull, carry, grappin, flaque, mouillé déclarés)');
+    'Eau refonte : identité lutteur (pull, lasso capture, bulle, détournement, mouillé déclarés)');
   assert(Math.max(eau.lights.forward.damage, eau.lights.up.damage,
       eau.lights.air.damage, eau.specials.forward.damage)
       < Math.max(ELE.feu.lights.forward.damage, ELE.terre.lights.forward.damage),
-    'Eau vague 2 : dégâts moyens, pas les plus gros du roster');
+    'Eau refonte : dégâts moyens, pas les plus gros du roster');
 
-  // Paumes fluides : 2 paumes + poussée fluide, déplace et mouille
+  // Paumes de redirection : dévie, déplace, repose devant, mouille
   {
     const [a, b] = reset('eau', 'glace'); placeE(a, b, -45, 0);
-    tap('KeyF', 2); frames(16); tap('KeyF', 2); frames(16);
-    tap('KeyF', 2); frames(40);
-    assert(b.percent >= 11 && b.wet > 0 && b.x > 55,
-      `Eau Paumes fluides 3 coups (${b.percent.toFixed(1)}%, mouillé ${b.wet.toFixed(1)}s, déplacé x ${b.x.toFixed(0)})`);
+    tap('KeyF', 2); frames(16); tap('KeyF', 2); frames(40);
+    assert(b.percent >= 6.9 && b.percent < 7.5 && b.wet > 0 && b.x > 40,
+      `Eau Paumes de redirection 2 coups (${b.percent.toFixed(1)}%, mouillé ${b.wet.toFixed(1)}s, déplacé x ${b.x.toFixed(0)})`);
   }
-  // Fouet liquide : attire à bas %, éjecte à haut %, longue portée
+  // Fouet d'amarre : tire vers Eau à bas %, éjecte à haut %, longue portée
   {
     const [a, b] = reset('eau', 'glace'); placeE(a, b, 0, 95);
     key('KeyD'); tap('KeyF', 2); key('KeyD', false);
     let minVx = 0;
     for (let i = 0; i < 35; i++) { frames(1); minVx = Math.min(minVx, b.vx); }
-    assert(b.percent >= 7 && minVx < -40 && b.wet > 0,
-      `Eau Fouet liquide attire à 0% depuis 95 px (vx min ${minVx.toFixed(0)}, ${b.percent.toFixed(0)}%)`);
+    assert(b.percent >= 6.5 && minVx < -40 && b.wet > 0,
+      `Eau Fouet d'amarre tire à 0% depuis 95 px (vx min ${minVx.toFixed(0)}, ${b.percent.toFixed(0)}%)`);
     const [c, d] = reset('eau', 'glace'); placeE(c, d, 0, 95);
     d.percent = 95;
     key('KeyD'); tap('KeyF', 2); key('KeyD', false);
     let maxVx = 0;
     for (let i = 0; i < 35; i++) { frames(1); maxVx = Math.max(maxVx, d.vx); }
     assert(maxVx > 320,
-      `Eau Fouet liquide éjecte à 95% (pull éteint, vx max ${maxVx.toFixed(0)})`);
+      `Eau Fouet d'amarre éjecte à 95% (pull éteint, vx max ${maxVx.toFixed(0)})`);
   }
   // Boucle ascendante : soulève
   {
@@ -3819,14 +3874,16 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(b.percent >= 57 && minBy < -55,
       `Eau Boucle ascendante soulève (${b.percent.toFixed(0)}%, y min ${minBy.toFixed(0)})`);
   }
-  // Contre-courant : vague basse voyageuse entraîne horizontalement
+  // Crochet de cheville : ruban bas qui tire les pieds vers Eau
   {
-    const [a, b] = reset('eau', 'glace'); placeE(a, b, 0, 165);
-    key('KeyS'); tap('KeyF', 2); key('KeyS', false); frames(70);
-    assert(b.percent >= 4.4 && b.x > 225 && b.wet > 0,
-      `Eau Contre-courant entraîne au sol hors portée du pied (${b.percent.toFixed(1)}%, x ${b.x.toFixed(0)})`);
+    const [a, b] = reset('eau', 'glace'); placeE(a, b, 0, 68);
+    key('KeyS'); tap('KeyF', 2); key('KeyS', false);
+    let minVx = 0;
+    for (let i = 0; i < 45; i++) { frames(1); minVx = Math.min(minVx, b.vx); }
+    assert(b.percent >= 5 && minVx < -60 && b.x < 68 && b.wet > 0,
+      `Eau Crochet de cheville tire au ras du sol (${b.percent.toFixed(1)}%, vx min ${minVx.toFixed(0)}, x ${b.x.toFixed(0)})`);
   }
-  // Lame de marée : interception aérienne, push
+  // Ruban de marée : interception aérienne en arc, push
   {
     const [a, b] = reset('eau', 'glace');
     a.x = 0; a.y = -200; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1;
@@ -3835,9 +3892,9 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     let maxBvx = 0;
     for (let i = 0; i < 30; i++) { frames(1); maxBvx = Math.max(maxBvx, b.vx); }
     assert(b.percent >= 7.5 && maxBvx > 260 && b.wet > 0,
-      `Eau Lame de marée intercepte et déplace (vx ${maxBvx.toFixed(0)}, ${b.percent.toFixed(1)}%)`);
+      `Eau Ruban de marée intercepte et déplace (vx ${maxBvx.toFixed(0)}, ${b.percent.toFixed(1)}%)`);
   }
-  // Reflux : repousse derrière, recul propre vers l'avant, facing gardé
+  // Reflux pivotant : repousse derrière et retourne Eau au contact
   {
     const [a, b] = reset('eau', 'glace');
     a.x = 0; a.y = -200; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1;
@@ -3847,17 +3904,17 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     for (let i = 0; i < 30; i++) {
       frames(1); maxVx = Math.max(maxVx, a.vx); minBvx = Math.min(minBvx, b.vx);
     }
-    assert(b.percent >= 7 && minBvx < -220 && maxVx > 200 && a.facing === 1,
-      `Eau Reflux : ennemi repoussé arrière (vx ${minBvx.toFixed(0)}), Eau repositionnée avant (vx ${maxVx.toFixed(0)})`);
+    assert(b.percent >= 7 && minBvx < -220 && maxVx > 200 && a.facing === -1,
+      `Eau Reflux pivotant : ennemi repoussé arrière (vx ${minBvx.toFixed(0)}), Eau pivotée (facing ${a.facing})`);
   }
-  // Éventail de gouttes : multi-hit 3 au-dessus, anti-approche
+  // Éventail de jets : multi-hit 3 au-dessus, juggle
   {
     const [a, b] = reset('eau', 'glace');
     a.x = 0; a.y = -200; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1; a.jumpsLeft = 0;
     b.x = 18; b.y = -262; b.vx = 0; b.vy = 0; b.onGround = false;
     key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(45);
     assert(b.percent >= 7.1 && b.wet > 0,
-      `Eau Éventail de gouttes : 3 jets au-dessus (${b.percent.toFixed(1)}%)`);
+      `Eau Éventail de jets : 3 jets au-dessus (${b.percent.toFixed(1)}%)`);
   }
   // Marteau liquide : plonge, splash latéral des deux côtés au sol
   {
@@ -3881,38 +3938,39 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
         `Eau Marteau splash côté ${side > 0 ? 'avant' : 'arrière'} (${h.percent.toFixed(1)}%)`);
     }
   }
-  // Goutte lourde : trajectoire courbe, mouille 3 s, déplace
+  // Lasso de courant (spécial neutre) : capture à distance, tire
+  // l'adversaire vers Eau, mouille ; bouclier = pas de capture
   {
     const [a, b] = reset('eau', 'glace'); placeE(a, b, -260, 0);
-    tap('KeyG', 2);
-    let vyMin = 0, vyMax = 0, maxWet = 0;
-    for (let i = 0; i < 75; i++) {
-      frames(1);
-      const p = stick.game.projectiles[0];
-      if (p) { vyMin = Math.min(vyMin, p.vy); vyMax = Math.max(vyMax, p.vy); }
-      maxWet = Math.max(maxWet, b.wet);
-    }
-    assert(vyMin < -80 && vyMax > 40 && b.percent >= 8 && maxWet > 2.4 && b.x > 45,
-      `Eau Goutte lourde courbe (vy ${vyMin.toFixed(0)} -> ${vyMax.toFixed(0)}), mouille ${maxWet.toFixed(1)}s, déplace x ${b.x.toFixed(0)}`);
+    tap('KeyG', 2); frames(60);
+    assert(b.percent >= 5 && b.wet > 0 && b.x < -60 && Math.abs(a.x + 260) < 12
+      && stick.game.projectiles.length === 0,
+      `Eau Lasso neutre capture à 260 px : tiré vers Eau (x ${b.x.toFixed(0)}), mouillé, lanceur immobile, aucun projectile`);
+    const [c, d] = reset('eau', 'glace'); placeE(c, d, -260, 0);
+    key('Numpad3'); frames(3);
+    tap('KeyG', 2); frames(45);
+    assert(d.percent === 0 && d.wet === 0 && Math.abs(d.x) < 40,
+      `Eau Lasso neutre bloqué au bouclier : pas de capture (x ${d.x.toFixed(0)})`);
+    key('Numpad3', false);
   }
-  // Trombe spiralée : échelle selon la charge, aspiration puis expulsion
+  // Nœud de marée (chargé) : échelle selon la charge, aspiration puis expulsion
   {
     const [a, b] = reset('eau', 'glace'); placeE(a, b, 0, 320);
     key('KeyG'); frames(26); key('KeyG', false); frames(14);
-    const short = stick.game.objects.find(o => o.type === 'trombe');
+    const short = stick.game.objects.find(o => o.type === 'noeud-maree');
     assert(short && short.radius < 82 && b.percent === 0,
-      `Eau Trombe charge courte : rayon ${short?.radius.toFixed(0)} px, cible lointaine intacte`);
+      `Eau Nœud de marée charge courte : rayon ${short?.radius.toFixed(0)} px, cible lointaine intacte`);
     frames(80);
     const [c, d] = reset('eau', 'glace'); placeE(c, d, 0, 228);
     key('KeyG'); frames(78); key('KeyG', false); // pleine charge
-    let trombe = null, minDx = 999;
+    let noeud = null, minDx = 999;
     for (let i = 0; i < 130; i++) {
       frames(1);
-      const o = stick.game.objects.find(o2 => o2.type === 'trombe');
-      if (o) { trombe = o; minDx = Math.min(minDx, Math.abs(d.x - o.x)); }
+      const o = stick.game.objects.find(o2 => o2.type === 'noeud-maree');
+      if (o) { noeud = o; minDx = Math.min(minDx, Math.abs(d.x - o.x)); }
     }
-    assert(trombe && trombe.radius > 96 && minDx < 95 && d.percent >= 13 && d.wet > 0,
-      `Eau Trombe pleine charge : rayon ${trombe?.radius.toFixed(0)}, aspire (écart min ${minDx.toFixed(0)}), expulse ${d.percent.toFixed(1)}%`);
+    assert(noeud && noeud.radius > 96 && minDx < 95 && d.percent >= 13 && d.wet > 0,
+      `Eau Nœud de marée pleine charge : rayon ${noeud?.radius.toFixed(0)}, aspire (écart min ${minDx.toFixed(0)}), expulse ${d.percent.toFixed(1)}%`);
   }
   // Surf : carry soutenu au sol, trajectoire ondulante en l'air
   {
@@ -3935,44 +3993,79 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(vyMin < -120 && vyMax > 120 && maxX > 40,
       `Eau Surf ondulant en l'air (vy ${vyMin.toFixed(0)}..${vyMax.toFixed(0)}, x max ${maxX.toFixed(0)})`);
   }
-  // Lasso de courant : bord de plateforme + treuil, adversaire pullSelf
+  // Lasso neutre sans adversaire dans le trajet : ancre de bord de
+  // plateforme + treuil (le pendule historique reste en repli)
   {
     const [a, b] = reset('eau', 'glace');
     b.x = -340;
-    a.x = 460; a.y = -40; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = -1;
-    key('KeyA'); key('KeyW'); tap('KeyG', 2);
-    key('KeyW', false); frames(12);
+    a.x = 520; a.y = -260; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = -1;
+    tap('KeyG', 2); // neutre, visée avant (facing -1) : pas d'axe, sinon Surf
+    frames(12);
     const len0 = a.grapple?.length || 0;
     assert(a.grapple && a.grapple.x === 330 && a.grapple.y === -150,
-      `Eau Lasso accroche le bord de plateforme (${a.grapple?.x},${a.grapple?.y})`);
+      `Eau Lasso neutre accroche le bord de plateforme (${a.grapple?.x},${a.grapple?.y})`);
     frames(30);
     assert(!a.grapple || a.grapple.length < len0 - 60,
       `Eau Lasso treuil : corde ${len0.toFixed(0)} -> ${a.grapple ? a.grapple.length.toFixed(0) : 'relâchée'}`);
-    key('KeyA', false); frames(60);
-    const [c, d] = reset('eau', 'glace');
-    c.x = 0; c.y = -60; c.vx = 0; c.vy = 0; c.onGround = false; c.facing = 1;
-    d.x = 185; d.y = -185; d.vx = 0; d.vy = 0; d.onGround = false;
-    key('KeyW'); tap('KeyG', 2); key('KeyW', false); frames(12);
-    assert(c.grapple === null && c.vx > 320 && c.vy < -180,
-      `Eau Lasso sur adversaire : projection vers lui (${c.vx.toFixed(0)},${c.vy.toFixed(0)})`);
+    frames(60);
   }
-  // Marelle liquide : friction inversée proprio/ennemi, mouillé
+  // Bulle de flottaison (spécial haut) : monte lentement, se pilote,
+  // plateforme-bulle sous les pieds, aucun dégât, chute plafonnée
+  {
+    const [a, b] = reset('eau', 'glace');
+    a.x = 0; a.y = -200; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1;
+    b.x = 60; b.y = -200; b.vx = 0; b.vy = 0; b.onGround = false;
+    key('KeyD'); key('KeyW'); tap('KeyG', 2); key('KeyW', false);
+    let minY = a.y, sawBulle = false, maxVx = 0, maxFallFloat = 0;
+    for (let i = 0; i < 100; i++) {
+      frames(1);
+      minY = Math.min(minY, a.y); maxVx = Math.max(maxVx, a.vx);
+      if (stick.game.objects.some(o => o.type === 'bulle-flottaison' && o.platform)) sawBulle = true;
+      if (i > 35 && i < 85 && !a.onGround) maxFallFloat = Math.max(maxFallFloat, a.vy);
+    }
+    key('KeyD', false); frames(5);
+    assert(minY < -430 && sawBulle && maxVx > 200 && b.percent === 0
+      && maxFallFloat < 220,
+      `Eau Bulle de flottaison : apex y ${minY.toFixed(0)}, plateforme-bulle, dérive pilotée vx ${maxVx.toFixed(0)}, chute plafonnée ${maxFallFloat.toFixed(0)}, aucun dégât`);
+  }
+  // Détournement de courant (spécial bas) : dévie les projectiles,
+  // repousse+mouille au contact, pose le courant au sol (friction
+  // inversée proprio/ennemi, mouillé adversaire seul)
   {
     const [a, b] = reset('eau', 'glace'); placeE(a, b, -60, 90);
     key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(25);
     const surf = stick.game.surfaces.find(s2 => s2.type === 'eau');
     const ea = stick.surfaceEffectFor(a), eb = stick.surfaceEffectFor(b);
-    assert(surf && surf.w >= 340 && ea.capMul > 1.15 && ea.accelMul > 1.7
+    assert(surf && surf.w >= 300 && ea.capMul > 1.15 && ea.accelMul > 1.7
       && ea.frictionMul > 1.4 && eb.frictionMul < 0.35 && eb.accelMul < 0.75,
-      `Eau Marelle : proprio accéléré (cap x${ea.capMul}, friction x${ea.frictionMul}), ennemi glisse (friction x${eb.frictionMul})`);
+      `Eau Détournement courant posé : proprio accéléré (cap x${ea.capMul}, friction x${ea.frictionMul}), ennemi glisse (friction x${eb.frictionMul})`);
     frames(20);
-    assert(b.wet > 0 && a.wet === 0, 'Eau Marelle mouille l\'adversaire seul');
+    assert(b.wet > 0 && a.wet === 0, 'Eau Détournement mouille l\'adversaire seul');
     b.x = 320; a.vx = 0;
     key('KeyD');
     let maxVx = 0;
     for (let i = 0; i < 30; i++) { frames(1); maxVx = Math.max(maxVx, a.vx); }
     key('KeyD', false);
-    assert(maxVx > 430, `Eau Marelle : plafond de course proprio relevé (${maxVx.toFixed(0)} px/s)`);
+    assert(maxVx > 430, `Eau Détournement : plafond de course proprio relevé (${maxVx.toFixed(0)} px/s)`);
+    // Déviation : projectile renvoyé, propriétaire inversé
+    const [c, d] = reset('eau', 'feu'); placeE(c, d, 0, 280);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(5);
+    stick.game.projectiles.push({ owner: 1, element: 'feu', x: 95, y: -52,
+      vx: -620, vy: 0, radius: 15, life: 1.2, hitDone: false, age: 0,
+      def: { name: 'Boule ardente', damage: 9, knockback: 285, angle: 28 } });
+    frames(14);
+    const refl = stick.game.projectiles[0];
+    assert(refl && refl.owner === 0 && refl.vx > 0 && c.percent === 0,
+      'Eau Détournement dévie le projectile : renvoyé, propriétaire inversé');
+    frames(40);
+    // Contact : attaquant repoussé et mouillé pendant la fenêtre
+    const [e, f] = reset('eau', 'feu'); placeE(e, f, 0, 58);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(5);
+    tap('Numpad1', 2); frames(25);
+    // Trade borné : la déviation repousse+mouille mais n'annule pas
+    // le coup adverse (contrairement au Contre-ignition Feu).
+    assert(f.percent >= 4 && f.wet > 0 && e.percent <= 3,
+      `Eau Détournement repousse et mouille l'attaquant au contact (${f.percent.toFixed(0)}%, trade ${e.percent.toFixed(0)}%)`);
   }
   // Raz-de-marée : direction choisie au startup, carry + projection finale
   {
@@ -4001,9 +4094,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(d.percent === 24 && carriedX > 170 && launchVx > 300,
       `Eau Raz-de-marée emporte (x ${carriedX.toFixed(0)}) puis projette (vx ${launchVx.toFixed(0)})`);
   }
-  // Récupération Lasso depuis x=±900, y=400 (blast ±1180/780) : hors de
-  // portée des bords (655 px > portée 520), repli impulsion liquide,
-  // second lasso à portée, pendule à treuil jusqu'à la plateforme.
+  // Récupération Bulle depuis x=±900, y=400 (blast ±1180/780) :
+  // impulsion diagonale + flottaison pilotée jusqu'à la plateforme.
   {
     const recover = (side, withDj) => {
       const [a, b] = reset('eau', 'glace');
@@ -4014,26 +4106,23 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       const stocks = a.stocks;
       const dirKey = side > 0 ? 'KeyA' : 'KeyD';
       key(dirKey); key('KeyW'); tap('KeyG', 2); key('KeyW', false);
-      let landed = false, second = false, minY = a.y;
-      let sawGrapple = false, sawFallback = false;
-      for (let i = 0; i < 360 && a.stocks === stocks; i++) {
+      let landed = false, minY = a.y;
+      let sawBulle = false, sawRise = false;
+      for (let i = 0; i < 420 && a.stocks === stocks; i++) {
         frames(1);
         minY = Math.min(minY, a.y);
-        if (a.grapple) sawGrapple = true;
-        if (i === 12) sawFallback = !a.grapple && a.vy < -300;
-        if (!second && !a.attack && a.cooldowns.special <= 0 && !a.onGround) {
-          second = true; key('KeyW'); tap('KeyG', 2); key('KeyW', false);
-        }
+        if (stick.game.objects.some(o => o.type === 'bulle-flottaison')) sawBulle = true;
+        if (i === 12) sawRise = a.vy < -300;
         if (a.onGround && Math.abs(a.x) <= 430 && a.y <= 2) { landed = true; break; }
       }
       key(dirKey, false); frames(5);
       return { landed, minY, x: a.x, y: a.y, stocksLost: stocks - a.stocks,
-        sawGrapple, sawFallback };
+        sawBulle, sawRise };
     };
     for (const side of [1, -1]) {
       const noDj = recover(side, false);
-      assert(noDj.landed && noDj.stocksLost === 0 && noDj.sawFallback && noDj.sawGrapple,
-        `Eau récupération x=${side * 900} y=400 sans double saut : repli + lasso, retour scène (x ${noDj.x.toFixed(0)}, y ${noDj.y.toFixed(0)})`);
+      assert(noDj.landed && noDj.stocksLost === 0 && noDj.sawRise && noDj.sawBulle,
+        `Eau récupération x=${side * 900} y=400 sans double saut : bulle pilotée, retour scène (x ${noDj.x.toFixed(0)}, y ${noDj.y.toFixed(0)})`);
       const dj = recover(side, true);
       assert(dj.landed && dj.stocksLost === 0,
         `Eau récupération x=${side * 900} y=400 avec double saut disponible : retour scène (x ${dj.x.toFixed(0)}, y ${dj.y.toFixed(0)})`);
@@ -4043,7 +4132,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
 }
 
 
-// ---------- Vague 2 : kit Terre (docs/MOVESET_WEZ.md, 14 coups) ----------
+// ---------- Refonte : kit Terre colosse (docs/WIKI_ATTAQUES.md, 14 coups + grab) ----------
 {
   const { ELEMENTS: ELT } = await import('../src/elements.js');
   const terre = ELT.terre;
@@ -4060,41 +4149,47 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     terre.ult.name,
   ];
   assert(JSON.stringify(names) === JSON.stringify([
-    'Poings de granit', 'Épaule de schiste', 'Éclats ascendants',
-    'Faille sismique', 'Marteau de roc', 'Coude de pierre',
-    'Gravats orbitaux', 'Chute de météorite', 'Rocher lancé',
-    'Fortification', 'Rouleau de granit', 'Catapulte tectonique',
-    'Piège de faille', 'Rupture tectonique',
-  ]) && terre.lights.jabs.length === 3
-    && terre.lights.jabs.every(j => j.name === 'Poings de granit'),
-    'Terre vague 2 : 14 coups aux noms exacts du document');
-  assert(terre.lights.forward.armor === 6 && terre.lights.down.armor === 6
-    && terre.lights.airBack.armor === 4 && terre.specials.forward.armor === 8
+    'Coup de masse', 'Épaule de carrière', 'Extraction oblique',
+    'Talon sismique', 'Marteau de roc', 'Coude de rempart',
+    'Dalle ascendante', "Chute d'enclume", 'Garde de schiste',
+    'Poing de faille', 'Rouleau de granit', 'Catapulte tectonique',
+    'Rempart jaillissant', 'Rupture tectonique',
+  ]) && terre.lights.jabs.length === 1
+    && terre.lights.jabs.every(j => j.name === 'Coup de masse')
+    && terre.lights.grab.name === 'Saisie de roc',
+    'Terre refonte : 14 coups + grab aux noms exacts du wiki (15/90)');
+  assert(terre.lights.forward.armor === 7 && terre.lights.down.armor === 6
+    && terre.lights.airBack.armor === 6 && terre.specials.forward.armor === 8
+    && terre.specials.neutral.kind === 'counter'
+    && terre.specials.neutral.armor === 12
+    && terre.specials.neutral.counter.mode === 'armor'
     && terre.specials.neutral.charged.armor === 10
     && terre.specials.neutral.charged.rooted
+    && terre.lights.up.spawnObject.type === 'bloc-extrait'
+    && terre.lights.up.spawnObject.platform
     && terre.lights.down.spawnObject.vxByFacing > 0
     && terre.lights.airDown.onLandSurface.type === 'boue'
-    && terre.specials.neutral.onGroundObject.platform
     && terre.specials.up.diagonalImpulse
-    && terre.specials.down.object.maxPerType === 2
+    && terre.specials.down.object.type === 'rempart'
+    && terre.specials.down.object.solidWall
+    && terre.specials.down.object.maxPerType === 1
     && terre.ult.pattern === 'rupture' && terre.ult.count === 5,
-    'Terre vague 2 : identité armure/terrain déclarée (faille, boue, marche, catapulte, piège, plaques)');
+    'Terre refonte : identité colosse constructeur (garde, bloc, rempart mur, catapulte, plaques)');
   assert(terre.lights.forward.startup > ELT.feu.lights.forward.startup
     && terre.lights.forward.startup > ELT.eau.lights.forward.startup
     && terre.lights.air.startup > ELT.feu.lights.air.startup
     && Math.max(terre.lights.forward.damage, terre.specials.forward.damage)
       > Math.max(ELT.eau.lights.forward.damage, ELT.eau.specials.forward.damage),
-    'Terre vague 2 : lent (startup longs) et gros dégâts, contrepartie de l\'armure');
+    'Terre refonte : lent (startup longs) et gros dégâts, contrepartie de l\'armure');
 
-  // Poings de granit : 2 coups lourds + finisseur, total lourd
+  // Coup de masse : une seule frappe lourde armurée, aucun enchaînement
   {
     const [a, b] = reset('terre', 'glace'); placeT(a, b, -45, 0);
-    tap('KeyF', 2); frames(18); tap('KeyF', 2); frames(20);
     tap('KeyF', 2); frames(50);
-    assert(b.percent >= 16 && b.percent < 18.5,
-      `Terre Poings de granit 3 coups lourds (${b.percent.toFixed(1)}%)`);
+    assert(b.percent >= 10.9 && b.percent < 11.5 && terre.lights.jabs[0].armor === 6,
+      `Terre Coup de masse unique lourd (${b.percent.toFixed(1)}%)`);
   }
-  // Épaule de schiste : armure 6 (jab encaissé), forte poussée
+  // Épaule de carrière : armure 7 (jab encaissé), gagne du terrain
   {
     const [a, b] = reset('terre', 'feu'); placeT(a, b, 0, 60);
     key('KeyD'); tap('KeyF', 2); key('KeyD', false); frames(3);
@@ -4102,19 +4197,24 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     let maxBvx = 0;
     for (let i = 0; i < 45; i++) { frames(1); maxBvx = Math.max(maxBvx, b.vx); }
     assert(a.percent >= 3 && b.percent >= 12 && maxBvx > 250,
-      `Terre Épaule de schiste armurée : jab encaissé (${a.percent.toFixed(0)}%), poussée vx ${maxBvx.toFixed(0)}`);
+      `Terre Épaule de carrière armurée : jab encaissé (${a.percent.toFixed(0)}%), poussée vx ${maxBvx.toFixed(0)}`);
   }
-  // Éclats ascendants : éventail large au-dessus (cible décalée), multi-hit
+  // Extraction oblique : bloc arraché en diagonale haut-avant,
+  // coup unique + bloc-plateforme construit devant
   {
     const [a, b] = reset('terre', 'glace'); placeT(a, b, 0, 38);
     b.y = -118; b.vy = 0; b.onGround = false; b.percent = 40;
     key('KeyW'); tap('KeyF', 2); key('KeyW', false);
-    let minBy = b.y;
-    for (let i = 0; i < 50; i++) { frames(1); minBy = Math.min(minBy, b.y); }
-    assert(b.percent >= 50 && minBy < -170,
-      `Terre Éclats ascendants : éventail touche décalé, 2 touches (${b.percent.toFixed(1)}%, y min ${minBy.toFixed(0)})`);
+    let minBy = b.y, bloc = null;
+    for (let i = 0; i < 50; i++) {
+      frames(1); minBy = Math.min(minBy, b.y);
+      bloc = stick.game.objects.find(o => o.type === 'bloc-extrait') || bloc;
+    }
+    assert(b.percent >= 49 && b.percent < 50 && minBy < -135
+      && bloc && bloc.platform && bloc.hp === 12 && bloc.x > 60,
+      `Terre Extraction oblique : coup unique 9% (${b.percent.toFixed(1)}%), bloc-plateforme construit (x ${bloc?.x.toFixed(0)}, PV ${bloc?.hp})`);
   }
-  // Faille sismique : fissure progressive au sol, pas de double touche
+  // Talon sismique : onde courte au sol qui progresse, pas de double touche
   {
     const [a, b] = reset('terre', 'glace'); placeT(a, b, 0, 215);
     key('KeyS'); tap('KeyF', 2); key('KeyS', false);
@@ -4126,11 +4226,11 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       if (hitFrame < 0 && b.percent > 0) hitFrame = i;
     }
     assert(b.percent >= 8 && b.percent < 11 && hitFrame >= 14 && maxObjX > 120,
-      `Terre Faille sismique : fissure progresse (x max ${maxObjX.toFixed(0)}), touche à distance frame ${hitFrame} (${b.percent.toFixed(1)}%)`);
+      `Terre Talon sismique : onde progresse (x max ${maxObjX.toFixed(0)}), touche à distance frame ${hitFrame} (${b.percent.toFixed(1)}%)`);
     const [c, d] = reset('terre', 'glace'); placeT(c, d, 0, 48);
     key('KeyS'); tap('KeyF', 2); key('KeyS', false); frames(60);
     assert(d.percent >= 5 && d.percent < 10,
-      `Terre Faille sismique à bout portant : pas de double touche frappe+fissure (${d.percent.toFixed(1)}%)`);
+      `Terre Talon sismique à bout portant : pas de double touche talon+onde (${d.percent.toFixed(1)}%)`);
   }
   // Marteau de roc : masse avant, forte poussée, lent
   {
@@ -4146,7 +4246,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(b.percent >= 9.5 && maxBvx > 260 && hitFrame >= 7, // frame 7-8 selon phase d'accumulateur
       `Terre Marteau de roc : poussée vx ${maxBvx.toFixed(0)}, lent (touche frame ${hitFrame})`);
   }
-  // Coude de pierre : couvre l'arrière, éjection arrière, facing gardé
+  // Coude de rempart : plaque arrière armurée, éjection arrière, facing gardé
   {
     const [a, b] = reset('terre', 'glace');
     a.x = 0; a.y = -200; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1;
@@ -4155,18 +4255,22 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     let minBvx = 0;
     for (let i = 0; i < 40; i++) { frames(1); minBvx = Math.min(minBvx, b.vx); }
     assert(b.percent >= 9 && minBvx < -220 && a.facing === 1,
-      `Terre Coude de pierre : arrière couvert (vx ${minBvx.toFixed(0)}), facing gardé`);
+      `Terre Coude de rempart : arrière couvert (vx ${minBvx.toFixed(0)}), facing gardé`);
   }
-  // Gravats orbitaux : multi-hit défensif au-dessus
+  // Dalle ascendante : dalle unique au-dessus de la tête, coup
+  // unique armuré qui lance en hauteur (pas de multi-hit)
   {
     const [a, b] = reset('terre', 'glace');
     a.x = 0; a.y = -200; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1; a.jumpsLeft = 0;
     b.x = 8; b.y = -258; b.vx = 0; b.vy = 0; b.onGround = false;
-    key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(55);
-    assert(b.percent >= 9,
-      `Terre Gravats orbitaux : 3 touches au-dessus (${b.percent.toFixed(1)}%)`);
+    key('KeyW'); tap('KeyF', 2); key('KeyW', false);
+    let minVy = 0;
+    for (let i = 0; i < 55; i++) { frames(1); minVy = Math.min(minVy, b.vy); }
+    assert(b.percent >= 8 && b.percent < 8.5 && minVy < -250
+      && !terre.lights.airUp.hits,
+      `Terre Dalle ascendante : coup unique 8% au-dessus (${b.percent.toFixed(1)}%), projection vy ${minVy.toFixed(0)}`);
   }
-  // Chute de météorite : plonge, impact, cratère boue qui ralentit
+  // Chute d'enclume : chute verticale, cratère boue qui ralentit
   {
     const [a, b] = reset('terre', 'glace'); placeT(a, b, 0, 0);
     a.y = -270; a.onGround = false; a.vy = 0; a.facing = 1;
@@ -4178,13 +4282,13 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       if (stick.game.surfaces.some(s2 => s2.type === 'boue')) sawBoue = true;
     }
     assert(maxDiveVy > 550 && b.percent >= 14 && sawBoue,
-      `Terre Chute de météorite : plonge vy ${maxDiveVy.toFixed(0)}, impact total ${b.percent.toFixed(1)}%, cratère boue`);
+      `Terre Chute d'enclume : plonge vy ${maxDiveVy.toFixed(0)}, impact total ${b.percent.toFixed(1)}%, cratère boue`);
     const [c, d] = reset('terre', 'glace'); placeT(c, d, 0, 78);
     c.y = -200; c.onGround = false; c.vy = 0; c.facing = 1;
     key('KeyS'); tap('KeyF', 2); key('KeyS', false); frames(80);
     const boue = stick.game.surfaces.find(s2 => s2.type === 'boue');
     assert(boue && d.percent >= 4.5 && d.percent < 9,
-      `Terre Météorite whiff : impact au sol seul (${d.percent.toFixed(1)}%), cratère présent`);
+      `Terre Enclume whiff : impact au sol seul (${d.percent.toFixed(1)}%), cratère présent`);
     c.x = 340; // hors trajectoire : la poussée corporelle plafonnerait la course mesurée
     d.x = boue.x - 60; d.y = 0; d.vx = 200; d.vy = 0; d.onGround = true; d.hitstun = 0; // déjà lancé : pas de pic de dash initial
     const eff = stick.surfaceEffectFor(d);
@@ -4195,37 +4299,43 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(eff.capMul <= 0.56 && maxVx > 110 && maxVx < 250,
       `Terre cratère boue : adversaire englué (plafond x${eff.capMul}, course ${maxVx.toFixed(0)} px/s)`);
   }
-  // Rocher lancé : touche en cloche ; au sol sans adversaire, marche
+  // Garde de schiste (spécial neutre) : encaisse sous le seuil 12
+  // puis riposte ; projectile lointain encaissé sans riposte ;
+  // coup > seuil casse la garde ; whiff sans projectile ni objet
   {
-    const [a, b] = reset('terre', 'glace'); placeT(a, b, -230, 0);
-    tap('KeyG', 2); frames(70);
-    assert(b.percent >= 12 && !stick.game.objects.some(o => o.type === 'rocher-marche'),
-      `Terre Rocher lancé touche (${b.percent.toFixed(1)}%), pas de marche après touche`);
-    const [c, d] = reset('terre', 'feu'); placeT(c, d, 0, -320);
-    tap('KeyG', 2); frames(75);
-    const marche = stick.game.objects.find(o => o.type === 'rocher-marche');
-    assert(marche && marche.platform && marche.hp === 16,
-      `Terre Rocher au sol : marche temporaire plateforme (x ${marche ? marche.x.toFixed(0) : '?'}, PV ${marche ? marche.hp : '?'})`);
-    c.x = marche.x; c.y = -130; c.vx = 0; c.vy = 0; c.onGround = false;
-    frames(45);
-    assert(c.onGround && Math.abs(c.y - (marche.y - marche.h / 2)) < 3,
-      `Terre marche praticable : debout dessus (y ${c.y.toFixed(0)})`);
-    // Destruction par coups adverses (2 balayages Feu de 8 % = PV 16)
-    c.x = -320; c.y = 0; c.onGround = true;
-    for (let i = 0; i < 2; i++) {
-      d.x = marche.x - 82; d.y = 0; d.vx = 0; d.vy = 0; d.onGround = true;
-      d.facing = 1; d.hitstun = 0; d.cooldowns.attack = 0;
-      key('ArrowDown'); tap('Numpad1', 2); key('ArrowDown', false); frames(40);
-    }
-    assert(!stick.game.objects.some(o => o.type === 'rocher-marche'),
-      'Terre marche détruite par les coups adverses (PV épuisés)');
+    const [a, b] = reset('terre', 'feu'); placeT(a, b, 0, 70);
+    tap('KeyG', 2); frames(9); // fenêtre active
+    tap('Numpad1', 2); frames(40); // jab neutre (pas d'axe : sinon forward)
+    assert(a.percent >= 3 && a.percent < 6 && b.percent >= 11,
+      `Terre Garde de schiste : jab encaissé (${a.percent.toFixed(0)}%), riposte 11% (feu ${b.percent.toFixed(0)}%)`);
+    const [c, d] = reset('terre', 'glace'); placeT(c, d, 0, 320);
+    tap('KeyG', 2); frames(9);
+    stick.game.projectiles.push({ owner: 1, element: 'glace', x: 95, y: -52,
+      vx: -620, vy: 0, radius: 13, life: 1, hitDone: false, age: 0,
+      def: { name: 'Aiguille de givre', damage: 5.5, knockback: 265, angle: 34 } });
+    frames(35);
+    assert(c.percent >= 5.5 && c.percent < 8 && d.percent === 0 && !c.attack,
+      `Terre Garde de schiste : projectile lointain encaissé sans riposte (${c.percent.toFixed(1)}%), posture refermée`);
+    const [e, f] = reset('terre', 'terre'); placeT(e, f, 0, 95);
+    tap('KeyG', 2); frames(4);
+    key('ArrowLeft'); tap('Numpad2', 2); key('ArrowLeft', false); frames(60);
+    assert(e.percent >= 13 && f.percent === 0,
+      `Terre Garde de schiste cassée par un coup > seuil (Rouleau 13%, terre ${e.percent.toFixed(0)}%, aucune riposte)`);
+    const [g, h] = reset('terre', 'glace'); placeT(g, h, 0, 300);
+    tap('KeyG', 2); frames(24);
+    assert(g.attack && g.attack.def.name === 'Garde de schiste'
+      && stick.game.projectiles.length === 0 && stick.game.objects.length === 0
+      && h.percent === 0,
+      'Terre Garde de schiste whiff : posture tenue, aucun projectile ni objet');
+    frames(60);
+    assert(!g.attack, 'Terre Garde de schiste whiff terminée après sa recovery');
   }
-  // Fortification : anti-recul armuré, onde selon la charge
+  // Poing de faille (chargé) : anti-recul armuré, onde selon la charge
   {
     const [a, b] = reset('terre', 'glace'); placeT(a, b, 0, 132);
     key('KeyG'); frames(24); key('KeyG', false); frames(45);
     assert(b.percent === 0,
-      'Terre Fortification charge courte : onde courte, cible à 132 intacte');
+      'Terre Poing de faille charge courte : onde courte, cible à 132 intacte');
     const [c, d] = reset('terre', 'feu'); placeT(c, d, 0, 75);
     key('KeyG'); frames(30); // variante prête, armure 10
     key('ArrowLeft'); tap('Numpad1', 2); key('ArrowLeft', false);
@@ -4236,10 +4346,10 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     }
     assert(c.percent >= 10 && xAtHit !== null && Math.abs(xAtHit) < 8
       && c.attack && !c.attack.released,
-      `Terre Fortification anti-recul : forward Feu 10% encaissé sans recul (x à l'impact ${xAtHit === null ? '?' : xAtHit.toFixed(0)}), charge intacte`);
+      `Terre Poing de faille anti-recul : forward Feu 10% encaissé sans recul (x à l'impact ${xAtHit === null ? '?' : xAtHit.toFixed(0)}), charge intacte`);
     key('KeyG', false); frames(50);
     assert(d.percent >= 9,
-      `Terre Fortification pleine charge : onde de choc éjecte (${d.percent.toFixed(1)}%)`);
+      `Terre Poing de faille pleine charge : onde de choc éjecte (${d.percent.toFixed(1)}%)`);
   }
   // Rouleau de granit : armure 8, direction verrouillée
   {
@@ -4286,32 +4396,46 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(minVx < -450 && c.facing === -1,
       `Terre Catapulte diagonale choisie à gauche malgré facing droit (vx ${minVx.toFixed(0)})`);
   }
-  // Piège de faille : traversée au sol projetée, propriétaire épargné, plafond 2
+  // Rempart jaillissant (spécial bas) : mur construit qui bloque
+  // course et projectiles bas, plateforme par le dessus, contact
+  // adverse unique persistant, destructible, plafond 1
   {
     const [a, b] = reset('terre', 'glace'); placeT(a, b, 0, 270);
     key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(45);
-    assert(stick.game.objects.some(o => o.type === 'piege-faille') && b.percent === 0,
-      'Terre Piège de faille posé, pas de déclenchement à distance');
-    key('KeyD'); frames(45); key('KeyD', false); // le propriétaire traverse
-    assert(a.percent === 0 && stick.game.objects.some(o => o.type === 'piege-faille'),
-      `Terre Piège : propriétaire traverse sans déclencher (x ${a.x.toFixed(0)})`);
-    a.x = -260; a.vx = 0;
-    key('ArrowLeft');
-    let minVy = 0;
-    for (let i = 0; i < 90 && b.percent === 0; i++) { frames(1); minVy = Math.min(minVy, b.vy); }
-    key('ArrowLeft', false); frames(10);
-    assert(b.percent >= 11 && minVy < -300
-      && !stick.game.objects.some(o => o.type === 'piege-faille'),
-      `Terre Piège déclenché par traversée : projeté en hauteur (${b.percent.toFixed(1)}%, vy ${minVy.toFixed(0)})`);
-    const [c, d] = reset('terre', 'glace'); placeT(c, d, -140, -340);
-    for (const x of [-140, 0, 140]) {
-      c.x = x; c.y = 0; c.vx = 0; c.onGround = true; c.facing = 1;
-      c.cooldowns.special = 0; c.hitstun = 0;
-      key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(35);
-    }
-    const traps = stick.game.objects.filter(o => o.type === 'piege-faille');
-    assert(traps.length === 2,
-      `Terre Piège plafond 2 après 3 poses (${traps.length} fissures)`);
+    const mur = stick.game.objects.find(o => o.type === 'rempart');
+    assert(mur && mur.spec.solidWall && mur.platform && mur.hp === 22
+      && b.percent === 0,
+      `Terre Rempart jaillissant posé devant (x ${mur?.x.toFixed(0)}, PV ${mur?.hp}), pas de touche à distance`);
+    key('ArrowLeft'); frames(70); key('ArrowLeft', false);
+    assert(b.x >= 128 && b.percent >= 8
+      && stick.game.objects.some(o => o.type === 'rempart'),
+      `Terre Rempart bloque la course (x ${b.x.toFixed(0)}), contact unique 8% (${b.percent.toFixed(0)}%), mur persistant`);
+    const pctAfterContact = b.percent;
+    frames(50);
+    assert(b.percent === pctAfterContact,
+      'Terre Rempart : pas de re-touche en restant au contact (une touche par mur)');
+    // Projectile bas arrêté par le mur, PV entamés, Terre intacte
+    const [c, d] = reset('terre', 'feu'); placeT(c, d, 0, 300);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(40);
+    d.facing = -1; d.cooldowns.special = 0;
+    tap('Numpad2', 2); frames(70);
+    const mur2 = stick.game.objects.find(o => o.type === 'rempart');
+    assert(c.percent === 0 && mur2 && mur2.hp < 22,
+      `Terre Rempart arrête la Boule ardente (PV ${mur2?.hp}), Terre intacte derrière`);
+    // Plateforme par le dessus + plafond 1
+    const [e, f] = reset('terre', 'glace'); placeT(e, f, 0, 320);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(40);
+    const mur3 = stick.game.objects.find(o => o.type === 'rempart');
+    f.x = mur3.x; f.y = -260; f.vx = 0; f.vy = 0; f.onGround = false; f.hitstun = 0;
+    frames(50);
+    assert(f.onGround && Math.abs(f.y - (mur3.y - mur3.h / 2)) < 3,
+      `Terre Rempart praticable par le dessus (y ${f.y.toFixed(0)})`);
+    e.x = -200; e.y = 0; e.vx = 0; e.onGround = true; e.facing = 1;
+    e.cooldowns.special = 0; e.hitstun = 0;
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(40);
+    const murs = stick.game.objects.filter(o => o.type === 'rempart');
+    assert(murs.length === 1 && murs[0].x < 0,
+      `Terre Rempart plafond 1 : la nouvelle pose remplace l'ancienne (x ${murs[0]?.x.toFixed(0)})`);
   }
   // Rupture tectonique : plaques en séquence, projection haute, plafond 32 %
   {
@@ -4368,7 +4492,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
 
 
 
-// ---------- Vague 2 : kit Air (docs/MOVESET_WEZ.md, 14 coups) ----------
+// ---------- Refonte : kit Air acrobate (docs/WIKI_ATTAQUES.md, 14 coups + grab) ----------
 {
   const { ELEMENTS: ELA } = await import('../src/elements.js');
   const air = ELA.air;
@@ -4389,115 +4513,113 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     air.ult.name,
   ];
   assert(JSON.stringify(names) === JSON.stringify([
-    'Paume de pression', 'Rafale concentrée', 'Spirale ascendante',
-    'Talon dépressurisé', 'Lame de vent', 'Vent contraire',
-    'Rotor aérien', 'Plongeon sous vide', 'Bulle de pression',
-    'Cyclone aspirant', 'Courant porteur', 'Sphère rebondissante',
-    'Déviation circulaire', 'Ouragan',
-  ]) && air.lights.jabs.length === 3
-    && air.lights.jabs.every(j => j.name === 'Paume de pression'),
-    'Air vague 2 : 14 coups aux noms exacts du document');
-  assert(air.lights.forward.box[2] >= 90 && air.lights.forward.box[3] <= 26
-    && air.lights.airBack.box[0] < 0 && air.lights.airBack.lunge > 0
-    && air.lights.airUp.hits === 4 && air.lights.down.spawnObject.pullForce > 1900
-    && air.specials.neutral.object.pullForce >= 1700
+    'Pas chassés', 'Fouetté glissé', 'Flip-kick',
+    'Feinte rasante', 'Vol plané', 'Ciseaux arrière',
+    'Rotor de chevilles', 'Poche de vide', 'Pas fantôme',
+    'Vortex de rappel', 'Courant porteur', 'Sphère rebondissante',
+    'Décrochage sous le vent', 'Ouragan',
+  ]) && air.lights.jabs.length === 2
+    && air.lights.jabs.every(j => j.name === 'Pas chassés')
+    && air.lights.grab.name === 'Saisie de brise',
+    'Air refonte : 14 coups + grab aux noms exacts du wiki (15/90)');
+  assert(air.lights.forward.box[2] >= 88 && air.lights.forward.lunge >= 400
+    && air.lights.airBack.box[0] < 0 && air.lights.airBack.hits === 2
+    && air.lights.airBack.recoilOnHit > 0
+    && air.lights.airUp.hits === 4 && air.lights.down.lunge >= 400
+    && air.lights.air.floatGravityMul < 0.2
+    && air.specials.neutral.kind === 'dash' && air.specials.neutral.noHit
+    && air.specials.neutral.invuln > 0 && air.specials.neutral.dashCancel
+    && air.specials.neutral.charged.object.type === 'vortex-rappel'
     && air.specials.neutral.charged.object.axisEject
     && air.specials.forward.dashCancel && air.specials.forward.carryPush > 0
     && air.specials.up.verticalIfNeutral && air.specials.up.spawnObject.platform
-    && air.specials.down.kind === 'deflect' && air.specials.down.deflect.window <= 0.2
+    && air.specials.down.kind === 'stall'
+    && air.specials.down.retreatSpeed > 0 && air.specials.down.dropVel > 0
     && air.ult.pattern === 'ouragan' && air.ult.finalEject,
-    'Air vague 2 : identité vecteurs déclarée (rafale fine, aspiration, dash annulable, rebond, déviation, ouragan)');
+    'Air refonte : identité acrobate (pas fantôme, feintes, décrochage, vortex, ouragan)');
   assert(air.physics.airSpeed > ELA.feu.physics.airSpeed
     && air.physics.airSpeed > ELA.eau.physics.airSpeed
     && air.physics.weightKg < ELA.feu.physics.weightKg
-    && air.lights.forward.damage * air.lights.forward.hits
-      < ELA.feu.lights.forward.damage
+    && air.lights.forward.damage < ELA.feu.lights.forward.damage
     && air.specials.forward.damage < ELA.terre.specials.forward.damage,
-    'Air vague 2 : mobilité air maximale et léger, dégâts faibles en contrepartie');
+    'Air refonte : mobilité air maximale et léger, dégâts faibles en contrepartie');
 
-  // Paume de pression : 2 paumes + poussée, total faible, déplacement
+  // Pas chassés : repositionnement avant chaque coup, total faible
   {
     const [a, b] = reset('air', 'glace'); placeA(a, b, -45, 0);
-    tap('KeyF', 2); frames(16); tap('KeyF', 2); frames(16);
-    tap('KeyF', 2);
+    tap('KeyF', 2); frames(16); tap('KeyF', 2);
     let maxBvx = 0;
     for (let i = 0; i < 45; i++) { frames(1); maxBvx = Math.max(maxBvx, b.vx); }
-    assert(b.percent >= 7.5 && b.percent < 9 && maxBvx > 180,
-      `Air Paume de pression 2+poussée (${b.percent.toFixed(1)}%, poussée vx ${maxBvx.toFixed(0)})`);
+    assert(b.percent >= 6.3 && b.percent < 6.7 && maxBvx > 180 && a.x > -10,
+      `Air Pas chassés x2 (${b.percent.toFixed(1)}%, poussée vx ${maxBvx.toFixed(0)}, Air avancé x ${a.x.toFixed(0)})`);
   }
-  // Rafale concentrée : onde étroite longue, 3 tics, touche à distance
+  // Fouetté glissé : glissade basse longue, coup unique, passe
+  // sous les coups hauts (cible en hauteur intacte)
   {
     const [a, b] = reset('air', 'glace'); placeA(a, b, 0, 92);
     key('KeyD'); tap('KeyF', 2); key('KeyD', false); frames(50);
-    assert(b.percent >= 6 && b.percent < 7.5,
-      `Air Rafale concentrée touche à 92 px en 3 tics (${b.percent.toFixed(1)}%)`);
+    assert(b.percent >= 7.2 && b.percent < 7.5 && a.x > 40,
+      `Air Fouetté glissé touche à 92 px en un coup (${b.percent.toFixed(1)}%), glissade x ${a.x.toFixed(0)}`);
     const [c, d] = reset('air', 'glace'); placeA(c, d, 0, 55);
-    d.y = -150; d.onGround = false; // au-dessus de l'onde étroite
+    d.y = -150; d.onGround = false; // au-dessus de la glissade basse
     key('KeyD'); tap('KeyF', 2); key('KeyD', false); frames(35);
-    assert(d.percent === 0, 'Air Rafale concentrée étroite : cible en hauteur intacte');
+    assert(d.percent === 0, 'Air Fouetté glissé bas : cible en hauteur intacte');
   }
-  // Spirale ascendante : tourbillon au-dessus, multi-hit qui soulève
+  // Flip-kick : salto, coup de pied ascendant unique qui lance
   {
     const [a, b] = reset('air', 'glace'); placeA(a, b, 0, 24);
     b.y = -118; b.vy = 0; b.onGround = false; b.percent = 30;
     key('KeyW'); tap('KeyF', 2); key('KeyW', false);
     let minBy = b.y;
     for (let i = 0; i < 55; i++) { frames(1); minBy = Math.min(minBy, b.y); }
-    assert(b.percent >= 35.5 && minBy < -165,
-      `Air Spirale ascendante soulève en multi-hit (${b.percent.toFixed(1)}%, y min ${minBy.toFixed(0)})`);
+    assert(b.percent >= 37.5 && b.percent < 38 && minBy < -150,
+      `Air Flip-kick lance en un coup (${b.percent.toFixed(1)}%, y min ${minBy.toFixed(0)})`);
   }
-  // Talon dépressurisé : poche de vide qui aspire puis éclate
+  // Feinte rasante : appât bas, balayage rapide à récupération courte
   {
-    const [a, b] = reset('air', 'glace'); placeA(a, b, 0, 150);
+    const [a, b] = reset('air', 'glace'); placeA(a, b, 0, 70);
     key('KeyS'); tap('KeyF', 2); key('KeyS', false);
-    let minBx = b.x, sawPocket = false;
-    for (let i = 0; i < 55; i++) {
-      frames(1);
-      if (stick.game.objects.some(o => o.type === 'poche-vide')) sawPocket = true;
-      if (b.percent === 0) minBx = Math.min(minBx, b.x);
-    }
-    assert(sawPocket && minBx < 138 && b.percent >= 3.5,
-      `Air Talon dépressurisé : poche aspire (x min avant éclatement ${minBx.toFixed(0)}) puis éclate (${b.percent.toFixed(1)}%)`);
+    let maxVx = 0;
+    for (let i = 0; i < 30; i++) { frames(1); maxVx = Math.max(maxVx, a.vx); }
+    assert(b.percent >= 3.5 && b.percent < 4 && maxVx > 300 && !a.attack,
+      `Air Feinte rasante : balayage bas rapide (vx ${maxVx.toFixed(0)}), ${b.percent.toFixed(1)}%, libre à 0,5 s`);
   }
-  // Lame de vent : arc + lame détachée qui avance au-delà du bras
+  // Vol plané : corps horizontal, trajectoire prolongée en
+  // flottaison, coup porté devant, faible éjection
   {
     const [a, b] = reset('air', 'glace'); airPose(a, b, 0, 152);
     tap('KeyF', 2);
-    let sawBlade = false, maxBladeX = 0;
+    let maxFall = 0;
     for (let i = 0; i < 45; i++) {
       frames(1);
-      const o = stick.game.objects.find(o2 => o2.type === 'lame-vent');
-      if (o) { sawBlade = true; maxBladeX = Math.max(maxBladeX, o.x); }
+      if (i > 8 && i < 30) maxFall = Math.max(maxFall, a.vy);
     }
-    assert(sawBlade && maxBladeX > 95 && b.percent >= 3 && b.percent < 5.5,
-      `Air Lame de vent détachée avance (x max ${maxBladeX.toFixed(0)}) et touche seule (${b.percent.toFixed(1)}%)`);
-    const [c, d] = reset('air', 'glace'); airPose(c, d, 0, 52);
-    tap('KeyF', 2); frames(50);
-    assert(d.percent >= 5.5 && d.percent < 8,
-      `Air Lame de vent à bout portant : pas de double touche arc+lame (${d.percent.toFixed(1)}%)`);
+    assert(b.percent >= 5.5 && b.percent < 6 && a.x > 70 && maxFall < 220
+      && !stick.game.objects.some(o => o.type === 'lame-vent'),
+      `Air Vol plané prolonge la trajectoire (x ${a.x.toFixed(0)}, chute plafonnée ${maxFall.toFixed(0)}), touche ${b.percent.toFixed(1)}% sans lame détachée`);
   }
-  // Vent contraire : rafale derrière + décalage propre avant (whiff inclus)
+  // Ciseaux arrière : deux touches derrière, repositionnement avant
   {
-    const [a, b] = reset('air', 'glace'); airPose(a, b, 0, -55);
+    const [a, b] = reset('air', 'glace'); airPose(a, b, 0, -30);
     key('KeyA'); tap('KeyF', 2); key('KeyA', false);
     let minBvx = 0;
     for (let i = 0; i < 40; i++) { frames(1); minBvx = Math.min(minBvx, b.vx); }
-    assert(b.percent >= 6 && minBvx < -160 && a.facing === 1 && a.x > 25,
-      `Air Vent contraire : éjection arrière (vx ${minBvx.toFixed(0)}), décalage avant x ${a.x.toFixed(0)}, facing gardé`);
+    assert(b.percent >= 6 && b.percent < 6.5 && minBvx < -160 && a.facing === 1 && a.x > 25,
+      `Air Ciseaux arrière : 2 touches (${b.percent.toFixed(1)}%), éjection arrière (vx ${minBvx.toFixed(0)}), décalage avant x ${a.x.toFixed(0)}`);
     const [c, d] = reset('air', 'glace'); airPose(c, d, 0, 320);
     key('KeyA'); tap('KeyF', 2); key('KeyA', false); frames(35);
     assert(d.percent === 0 && c.x > 25,
-      `Air Vent contraire whiff : décalage propre avant quand même (x ${c.x.toFixed(0)})`);
+      `Air Ciseaux arrière whiff : repositionnement avant quand même (x ${c.x.toFixed(0)})`);
   }
-  // Rotor aérien : 4 petites frappes au-dessus
+  // Rotor de chevilles : 4 petites frappes au-dessus
   {
     const [a, b] = reset('air', 'glace'); airPose(a, b, 0, 18);
     b.y = -308; // au-dessus de la tête
     key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(60);
     assert(b.percent >= 6 && b.percent < 7.5,
-      `Air Rotor aérien 4 frappes au-dessus (${b.percent.toFixed(1)}%)`);
+      `Air Rotor de chevilles 4 frappes au-dessus (${b.percent.toFixed(1)}%)`);
   }
-  // Plongeon sous vide : descente rapide, impact des deux côtés
+  // Poche de vide : descente rapide, implosion des deux côtés
   {
     const [a, b] = reset('air', 'glace');
     a.x = 0; a.y = -230; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1;
@@ -4510,22 +4632,28 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       minBvx = Math.min(minBvx, b.vx);
     }
     assert(maxDiveVy > 650 && b.percent >= 4 && minBvx < -120,
-      `Air Plongeon sous vide : descente vy ${maxDiveVy.toFixed(0)}, impact repousse aussi à gauche (${b.percent.toFixed(1)}%, vx ${minBvx.toFixed(0)})`);
+      `Air Poche de vide : descente vy ${maxDiveVy.toFixed(0)}, implosion repousse aussi à gauche (${b.percent.toFixed(1)}%, vx ${minBvx.toFixed(0)})`);
   }
-  // Bulle de pression : flotte, aspire légèrement, éclate
+  // Pas fantôme (spécial neutre) : dash traversant invulnérable
+  // sans dégâts, annulable en légère pour punir le whiff provoqué
   {
-    const [a, b] = reset('air', 'glace'); placeA(a, b, 0, 168);
-    tap('KeyG', 2);
-    let sawBubble = false, minBx = b.x;
-    for (let i = 0; i < 95; i++) {
-      frames(1);
-      if (stick.game.objects.some(o => o.type === 'bulle-pression')) sawBubble = true;
-      if (b.percent === 0) minBx = Math.min(minBx, b.x);
-    }
-    assert(sawBubble && minBx < 156 && b.percent >= 7,
-      `Air Bulle de pression aspire (x min ${minBx.toFixed(0)}) puis éclate (${b.percent.toFixed(1)}%)`);
+    const [a, b] = reset('air', 'glace'); placeA(a, b, 0, 90);
+    tap('KeyG', 2); frames(5);
+    const invulnDuring = a.invuln > 0;
+    frames(40);
+    assert(invulnDuring && a.x > 110 && b.percent === 0 && !a.attack,
+      `Air Pas fantôme traverse l'adversaire sans dégâts (x ${a.x.toFixed(0)}), invulnérable pendant la course`);
+    const [c, d] = reset('air', 'glace'); placeA(c, d, 0, 120);
+    tap('KeyG', 2); frames(7);
+    tap('KeyF', 2); frames(35);
+    assert(d.percent >= 1.8,
+      `Air Pas fantôme annulé en légère : punition du whiff (${d.percent.toFixed(1)}%)`);
+    const [e, f] = reset('air', 'glace'); placeA(e, f, -200, 320);
+    tap('KeyG', 2); frames(40);
+    assert(e.x > -60 && e.x < 220 && f.percent === 0 && !e.attack,
+      `Air Pas fantôme whiff : course 190 px + glisse bornée (x ${e.x.toFixed(0)}), vulnérable en fin de course`);
   }
-  // Cyclone aspirant : aspiration au centre, expulsion direction axe
+  // Vortex de rappel (chargé) : rappelle au centre, expulsion direction axe
   {
     const eject = (axisKey) => {
       const [a, b] = reset('air', 'glace'); placeA(a, b, 0, 205);
@@ -4534,7 +4662,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       for (let i = 0; i < 150; i++) {
         if (axisKey && i === 28) key(axisKey); // axe tenu à l'éclatement
         frames(1);
-        if (stick.game.objects.some(o => o.type === 'cyclone-aspirant')) sawCyclone = true;
+        if (stick.game.objects.some(o => o.type === 'vortex-rappel')) sawCyclone = true;
         if (b.percent === 0) minBx = Math.min(minBx, b.x);
         else { launchVx = b.vx; launchVy = b.vy; break; }
       }
@@ -4544,10 +4672,10 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     };
     const right = eject('KeyD');
     assert(right.sawCyclone && right.minBx < 175 && right.pct >= 8 && right.launchVx > 160,
-      `Air Cyclone aspirant attire (x min ${right.minBx.toFixed(0)}) puis expulse à droite (${right.pct.toFixed(1)}%, vx ${right.launchVx.toFixed(0)})`);
+      `Air Vortex de rappel attire (x min ${right.minBx.toFixed(0)}) puis expulse à droite (${right.pct.toFixed(1)}%, vx ${right.launchVx.toFixed(0)})`);
     const left = eject('KeyA');
     assert(left.pct >= 8 && left.launchVx < -160,
-      `Air Cyclone aspirant expulsion choisie à gauche malgré facing droit (vx ${left.launchVx.toFixed(0)})`);
+      `Air Vortex de rappel expulsion choisie à gauche malgré facing droit (vx ${left.launchVx.toFixed(0)})`);
   }
   // Courant porteur : emporte légèrement, annulable saut/attaque/esquive
   {
@@ -4612,32 +4740,39 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(minVyV < -800 && maxAbsVx < 260,
       `Air Sphère rebond vertical axe neutre (vy ${minVyV.toFixed(0)}, dérive vx ${maxAbsVx.toFixed(0)})`);
   }
-  // Déviation circulaire : renvoie, whiff punissable, pas contre ultime
+  // Décrochage sous le vent (spécial bas) : recul + chute franche
+  // en l'air, invulnérabilité brève, poche de vide derrière qui
+  // implose, whiff punissable ; aucun renvoi de projectile
   {
-    const mkIncoming = (extra = {}) => ({ owner: 1, element: 'feu', x: 92,
-      y: -52, vx: -640, vy: 0, radius: 15, life: 1.2, hitDone: false, age: 0,
-      def: { name: 'Boule ardente', damage: 9, knockback: 285, angle: 28 }, ...extra });
     const [a, b] = reset('air', 'feu'); placeA(a, b, 0, 280);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(13);
+    assert(a.x < -25 && b.percent === 0
+      && stick.game.objects.some(o => o.type === 'poche-vide'),
+      `Air Décrochage au sol : recul (x ${a.x.toFixed(0)}), poche de vide derrière, adversaire intact`);
+    frames(45);
+    assert(!a.attack, 'Air Décrochage whiff terminé après sa recovery');
+    const [c, d] = reset('air', 'feu');
+    c.x = 0; c.y = -220; c.vx = 0; c.vy = 0; c.onGround = false; c.facing = 1;
+    d.x = -40; d.y = -220; d.vx = 0; d.vy = 0; d.onGround = false;
     key('KeyS'); tap('KeyG', 2); key('KeyS', false);
-    stick.game.projectiles.push(mkIncoming());
-    frames(14);
-    const refl = stick.game.projectiles[0];
-    assert(refl && refl.owner === 0 && refl.vx > 0 && a.percent === 0,
-      'Air Déviation circulaire renvoie le projectile, propriétaire inversé');
-    frames(50);
-    assert(b.percent >= 9, `Air projectile dévié touche le tireur (${b.percent.toFixed(0)}%)`);
-    const [c, d] = reset('air', 'feu'); placeA(c, d, 0, 280);
-    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(22);
-    assert(c.attack && c.attack.def.name === 'Déviation circulaire',
-      'Air Déviation whiff : recovery longue encore engagée à 0,37 s (punissable)');
-    frames(35);
-    assert(!c.attack, 'Air Déviation whiff terminée après sa recovery');
+    let minVx = 0, maxVy = 0, invulnSeen = false;
+    for (let i = 0; i < 70; i++) {
+      frames(1);
+      minVx = Math.min(minVx, c.vx); maxVy = Math.max(maxVy, c.vy);
+      if (c.invuln > 0) invulnSeen = true;
+    }
+    assert(minVx < -250 && maxVy > 350 && invulnSeen && d.percent >= 3.5,
+      `Air Décrochage en l'air : recul vx ${minVx.toFixed(0)}, chute franche vy ${maxVy.toFixed(0)}, invulnérabilité brève, poche implose derrière (${d.percent.toFixed(1)}%)`);
+    // Projectile : pas de renvoi, il traverse/touche normalement
+    // une fois l'invulnérabilité brève écoulée
     const [e, f] = reset('air', 'feu'); placeA(e, f, 0, 280);
-    key('KeyS'); tap('KeyG', 2); key('KeyS', false);
-    stick.game.projectiles.push(mkIncoming({ ult: true, clashPower: 3, ultUid: 424242 }));
-    frames(22);
-    assert(e.percent >= 9, 'Air Déviation refusée contre projectile d\'ultime');
-    frames(40);
+    key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(20);
+    stick.game.projectiles.push({ owner: 1, element: 'feu', x: e.x + 92,
+      y: -52, vx: -640, vy: 0, radius: 15, life: 1.2, hitDone: false, age: 0,
+      def: { name: 'Boule ardente', damage: 9, knockback: 285, angle: 28 } });
+    frames(25);
+    assert(e.percent >= 9 && f.percent === 0,
+      `Air Décrochage ne renvoie rien : projectile touche normalement (${e.percent.toFixed(0)}%)`);
   }
   // Ouragan : soulève, transporte latéralement, orientable, projection finale
   {
@@ -4715,7 +4850,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
 }
 
 
-// ---------- Vague 2 : kit Foudre (docs/MOVESET_WEZ.md, 14 coups) ----------
+// ---------- Refonte : kit Foudre assassin (docs/WIKI_ATTAQUES.md, 14 coups + grab) ----------
 {
   const { ELEMENTS: ELF, ELEMENT_ORDER: ORDERF } = await import('../src/elements.js');
   const foudre = ELF.foudre;
@@ -4731,7 +4866,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     key('KeyS'); tap('KeyG', 2); key('KeyS', false); frames(50);
     return stick.game.objects.find(o => o.type === 'balise' && o.owner === 0);
   };
-  const surcharge = (holdFrames, capture = null) => {
+  const execution = (holdFrames, capture = null) => {
     key('KeyG'); frames(holdFrames); key('KeyG', false);
     for (let i = 0; i < 40; i++) {
       frames(1);
@@ -4747,15 +4882,16 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     foudre.ult.name,
   ];
   assert(JSON.stringify(names) === JSON.stringify([
-    'Piqûre statique', 'Frappe d\'arc', 'Crochet Tesla', 'Balayage conducteur',
-    'Lance d\'éclair', 'Retour d\'arc', 'Fourche électrique', 'Plongeon électrique',
-    'Étincelle traqueuse', 'Surcharge', 'Double impulsion', 'Arc de retour',
-    'Paratonnerre', 'Réseau d\'orage',
-  ]) && foudre.lights.jabs.length === 3
-    && foudre.lights.jabs.every(j => j.name === 'Piqûre statique'),
-    'Foudre vague 2 : 14 coups aux noms exacts du document');
+    'Piqûre statique', 'Genou-ligne', 'Uppercut flash', 'Balayage de cheville',
+    'Lance d\'éclair', 'Talon d\'afterimage', 'Fourche du ciel', 'Plongeon électrique',
+    'Verrouillage', 'Exécution en chaîne', 'Double impulsion', 'Arc de retour',
+    'Court-circuit', 'Réseau d\'orage',
+  ]) && foudre.lights.jabs.length === 1
+    && foudre.lights.jabs.every(j => j.name === 'Piqûre statique')
+    && foudre.lights.grab.name === 'Saisie éclair',
+    'Foudre refonte : 14 coups + grab aux noms exacts du wiki (15/90)');
   // Identité : startups les plus courts, portée courte, fragile,
-  // micro-stun plafonné, homing limité, balise unique destructible.
+  // micro-stun plafonné, décharge directe rectiligne, balise unique.
   const others = ORDERF.filter(k => k !== 'foudre');
   const fastest = ['forward', 'up', 'down', 'air', 'airBack', 'airUp', 'airDown']
     .every(key => others.every(k => !ELF[k].lights[key]
@@ -4773,15 +4909,18 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     && foudre.physics.weightKg < ELF.feu.physics.weightKg
     && foudre.lights.jabs[0].box[2] < Math.min(...others.map(k => ELF[k].lights.jabs[0].box[2]))
     && stuns.length > 0 && Math.max(...stuns) <= 0.4
-    && foudre.specials.neutral.homing.turnRate * foudre.specials.neutral.homing.duration < 1.1
+    && foudre.specials.neutral.kind === 'verrouillage' && !foudre.specials.neutral.homing && foudre.specials.neutral.range === 430
     && foudre.specials.neutral.charged.kind === 'surcharge'
     && foudre.specials.forward.kind === 'doubleDash' && foudre.specials.forward.window <= 0.32
     && foudre.specials.up.kind === 'teleport' && foudre.specials.up.correctable
     && foudre.specials.down.object.type === 'balise'
     && foudre.specials.down.object.maxPerType === 1
-    && foudre.specials.down.object.hp > 0 && !foudre.specials.down.object.damage
+    && foudre.specials.down.object.hp > 0
+    && foudre.specials.down.object.damage === 4
+    && foudre.specials.down.object.mark.duration === 2.5
+    && foudre.specials.down.object.persistAfterTrigger
     && foudre.ult.pattern === 'reseauOrage',
-    'Foudre vague 2 : identité vitesse/précision déclarée (startups min, stun <= 0,4 s, homing borné, balise max 1)');
+    'Foudre refonte : identité assassin à marques (startups min, stun <= 0,4 s, décharge directe, balise court-circuit max 1)');
   // Éjection des légères dans la fourchette des autres kits (pas de
   // kill > 15 % plus tôt que la moyenne sans contrepartie ; la
   // matrice KO forward réelle est testée en branche D).
@@ -4789,35 +4928,33 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(['forward', 'up', 'down'].every(key => {
     const mean = others.reduce((acc, k) => acc + kbOf(k, key), 0) / others.length;
     return kbOf('foudre', key) <= 1.15 * mean;
-  }), 'Foudre vague 2 : éjection avant/haut/bas <= moyenne +15 % des autres kits');
+  }), 'Foudre refonte : éjection avant/haut/bas <= moyenne +15 % des autres kits');
 
-  // Piqûre statique : marque seulement sur la dernière décharge
+  // Piqûre statique : coup unique qui marque immédiatement
   {
     const [a, b] = reset('foudre', 'glace'); placeF(a, b, -45, 0);
-    tap('KeyF', 2); frames(13);
-    const markAfterJab1 = b.marked;
-    tap('KeyF', 2); frames(13); tap('KeyF', 2); frames(30);
-    assert(markAfterJab1 === 0 && b.percent >= 8.5 && b.percent < 9.5 && b.marked > 2,
-      `Foudre Piqûre statique : marque sur le final seulement (${b.percent.toFixed(1)}%, marque ${b.marked.toFixed(1)} s)`);
+    tap('KeyF', 2); frames(30);
+    assert(b.percent >= 4.4 && b.percent < 4.6 && b.marked > 2.5,
+      `Foudre Piqûre statique unique : marque immédiate (${b.percent.toFixed(1)}%, marque ${b.marked.toFixed(1)} s)`);
   }
-  // Frappe d'arc : ligne étroite de portée moyenne, rate en hauteur
+  // Genou-ligne : dash rectiligne court, rate en hauteur
   {
     const [a, b] = reset('foudre', 'glace'); placeF(a, b, 0, 80);
     key('KeyD'); tap('KeyF', 2); key('KeyD', false); frames(30);
-    assert(b.percent >= 7, `Foudre Frappe d'arc touche en ligne à 80 px (${b.percent.toFixed(1)}%)`);
+    assert(b.percent >= 7.2, `Foudre Genou-ligne touche en ligne à 80 px (${b.percent.toFixed(1)}%)`);
     const [c, d] = reset('foudre', 'glace'); placeF(c, d, 0, 55);
     d.y = -150; d.onGround = false;
     key('KeyD'); tap('KeyF', 2); key('KeyD', false); frames(25);
-    assert(d.percent === 0, 'Foudre Frappe d\'arc étroite : cible en hauteur intacte');
+    assert(d.percent === 0, 'Foudre Genou-ligne bas : cible en hauteur intacte');
   }
-  // Crochet Tesla : touche légèrement derrière/sur le côté
+  // Uppercut flash : instantané, touche légèrement sur le côté
   {
     const [a, b] = reset('foudre', 'glace'); placeF(a, b, 0, -28);
     b.y = -60; b.onGround = false; a.facing = 1;
     key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(30);
-    assert(b.percent >= 6.5, `Foudre Crochet Tesla touche sur le côté (${b.percent.toFixed(1)}%)`);
+    assert(b.percent >= 7, `Foudre Uppercut flash touche sur le côté (${b.percent.toFixed(1)}%)`);
   }
-  // Balayage conducteur : décharge au sol devant, au-delà du pied
+  // Balayage de cheville : marque la cheville, décharge au sol devant
   {
     const [a, b] = reset('foudre', 'glace'); placeF(a, b, 0, 120);
     key('KeyS'); tap('KeyF', 2); key('KeyS', false);
@@ -4827,7 +4964,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       if (stick.game.objects.some(o => o.type === 'decharge-sol')) sawLine = true;
     }
     assert(sawLine && b.percent >= 2.5 && b.percent < 5 && b.marked > 0,
-      `Foudre Balayage conducteur : décharge au sol marque à 120 px (${b.percent.toFixed(1)}%)`);
+      `Foudre Balayage de cheville : décharge au sol marque à 120 px (${b.percent.toFixed(1)}%)`);
   }
   // Lance d'éclair : accélération rectiligne courte
   {
@@ -4836,22 +4973,22 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(b.percent >= 6 && a.x > 35,
       `Foudre Lance d'éclair accélère et touche (${b.percent.toFixed(1)}%, x ${a.x.toFixed(0)})`);
   }
-  // Retour d'arc : décharge arrière, décalage avant, facing gardé
+  // Talon d'afterimage : talon arrière, décalage avant, facing gardé
   {
     const [a, b] = reset('foudre', 'glace'); airPoseF(a, b, 0, -55);
     key('KeyA'); tap('KeyF', 2); key('KeyA', false);
     let minBvx = 0;
     for (let i = 0; i < 40; i++) { frames(1); minBvx = Math.min(minBvx, b.vx); }
     assert(b.percent >= 6.5 && minBvx < -160 && a.facing === 1 && a.x > 25,
-      `Foudre Retour d'arc anti-poursuite (vx ${minBvx.toFixed(0)}, décalage x ${a.x.toFixed(0)})`);
+      `Foudre Talon d'afterimage anti-poursuite (vx ${minBvx.toFixed(0)}, décalage x ${a.x.toFixed(0)})`);
   }
-  // Fourche électrique : 3 branches au-dessus + marque
+  // Fourche du ciel : 3 branches au-dessus + marque
   {
     const [a, b] = reset('foudre', 'glace'); airPoseF(a, b, 0, 18);
     b.y = -308;
     key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(55);
     assert(b.percent >= 5.9 && b.percent < 6.5 && b.marked > 0,
-      `Foudre Fourche électrique 3 frappes au-dessus (${b.percent.toFixed(1)}%, marqué)`);
+      `Foudre Fourche du ciel 3 frappes au-dessus (${b.percent.toFixed(1)}%, marqué)`);
   }
   // Plongeon électrique : plonge + ligne traînée derrière
   {
@@ -4874,78 +5011,70 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(d.percent >= 2.5 && d.percent < 5 && d.marked > 0,
       `Foudre ligne traînée touche le poursuivant et marque (${d.percent.toFixed(1)}%)`);
   }
-  // Étincelle traqueuse : marque, homing qui courbe, homing limité
+  // Verrouillage (spécial neutre) : décharge directe rectiligne,
+  // marque sur la ligne, rate en hauteur et dans le dos, aucun projectile.
   {
     const [a, b] = reset('foudre', 'glace'); placeF(a, b, -120, 160);
-    tap('KeyG', 2); frames(60);
-    assert(b.percent >= 5.5 && b.marked > 2.5,
-      `Foudre Étincelle traqueuse marque (${b.percent.toFixed(1)}%, marque ${b.marked.toFixed(1)} s)`);
-    const [c, d] = reset('foudre', 'glace'); placeF(c, d, -260, 180);
-    d.y = -150; d.onGround = true;
-    tap('KeyG', 2);
-    let minVy = 0;
-    for (let i = 0; i < 80; i++) {
-      frames(1);
-      const p = stick.game.projectiles[0];
-      if (p) minVy = Math.min(minVy, p.vy);
-    }
-    assert(minVy < -80 && d.percent >= 5.5 && d.marked > 0,
-      `Foudre Étincelle courbe vers la cible en hauteur (vy min ${minVy.toFixed(0)}, ${d.percent.toFixed(1)}%)`);
-    const [e, f] = reset('foudre', 'glace'); placeF(e, f, 0, -60);
-    f.y = -300; f.onGround = false; e.facing = 1;
-    tap('KeyG', 2);
-    let minVx = Infinity;
-    for (let i = 0; i < 70; i++) {
-      frames(1);
-      const p = stick.game.projectiles[0];
-      if (p) minVx = Math.min(minVx, p.vx);
-    }
-    assert(f.percent === 0 && minVx > 250,
-      `Foudre homing limité : pas de retournement vers l'arrière-haut (vx min ${minVx.toFixed(0)})`);
+    tap('KeyG', 2); frames(40);
+    assert(b.percent >= 4.5 && b.percent < 5 && b.marked > 2.5
+      && stick.game.projectiles.length === 0,
+      `Foudre Verrouillage direct marque (${b.percent.toFixed(1)}%, marque ${b.marked.toFixed(1)} s)`);
+    const [c, d] = reset('foudre', 'glace'); placeF(c, d, -120, 160);
+    d.y = -220; d.onGround = false;
+    tap('KeyG', 2); frames(40);
+    assert(d.percent === 0 && !d.marked,
+      'Foudre Verrouillage rectiligne rate la cible en hauteur');
+    const [e, f] = reset('foudre', 'glace'); placeF(e, f, 0, -160);
+    e.facing = 1;
+    tap('KeyG', 2); frames(40);
+    assert(f.percent === 0 && !f.marked,
+      'Foudre Verrouillage rate la cible dans le dos');
   }
-  // Surcharge : marqué / balise / les deux / rien / bouclier / charge
+  // Exécution en chaîne (chargé) : marqué / balise / les deux / rien / bouclier / charge
   {
     const [a, b] = reset('foudre', 'glace'); placeF(a, b, -260, 160);
     b.marked = 4; b.markedBy = 0; b.markedTotal = 4;
-    const cap = {}; surcharge(30, cap);
+    const cap = {}; execution(30, cap);
     assert(cap.arc && b.percent >= 9 && b.marked === 0,
-      `Foudre Surcharge sur marqué : arc, dégâts, marque consommée (${b.percent.toFixed(1)}%)`);
+      `Foudre Exécution sur marqué : arc, dégâts, marque consommée (${b.percent.toFixed(1)}%)`);
     const [c, d] = reset('foudre', 'glace'); placeF(c, d, -260, 0);
     const balise = plantBalise(c);
     c.x = 220; c.facing = -1; c.cooldowns.special = 0;
-    surcharge(30);
+    execution(30);
     assert(balise && d.percent >= 9,
-      `Foudre Surcharge vers balise : adversaire sur le segment touché (${d.percent.toFixed(1)}%)`);
+      `Foudre Exécution vers balise : adversaire sur le segment touché (${d.percent.toFixed(1)}%)`);
     const [e, f] = reset('foudre', 'glace'); placeF(e, f, -260, 0);
     plantBalise(e);
     e.x = 220; e.facing = -1; e.cooldowns.special = 0;
-    f.marked = 4; f.markedBy = 0; f.markedTotal = 4;
-    surcharge(30);
-    assert(f.percent >= 12 && f.marked === 0,
-      `Foudre Surcharge marqué + balise : bonus de réseau (${f.percent.toFixed(1)}%)`);
+    f.marked = 0.8; f.markedBy = 0; f.markedTotal = 0.8;
+    execution(30);
+    // Refonte : via la balise, la marque est rafraîchie à 1,5 s
+    // (la chaîne peut continuer), pas consommée.
+    assert(f.percent >= 12 && f.marked > 1.0 && f.marked <= 1.5,
+      `Foudre Exécution marqué + balise : bonus de réseau (${f.percent.toFixed(1)}%), marque rafraîchie ${f.marked.toFixed(1)} s`);
     const [g, h] = reset('foudre', 'glace'); placeF(g, h, 0, 120);
-    surcharge(30);
+    execution(30);
     assert(h.percent >= 5 && h.percent < 9,
-      `Foudre Surcharge sans cible : décharge frontale courte réduite (${h.percent.toFixed(1)}%)`);
+      `Foudre Exécution sans marque ni balise : décharge frontale courte réduite (${h.percent.toFixed(1)}%)`);
     const [i, j] = reset('foudre', 'glace'); placeF(i, j, 0, 300);
-    surcharge(30);
-    assert(j.percent === 0, 'Foudre Surcharge sans cible : rien au-delà de 150 px');
+    execution(30);
+    assert(j.percent === 0, 'Foudre Exécution sans cible : rien au-delà de 150 px');
     const [k, l] = reset('foudre', 'glace'); placeF(k, l, -260, 160);
     l.marked = 4; l.markedBy = 0; l.markedTotal = 4;
     key('Numpad3'); frames(3);
-    surcharge(30);
+    execution(30);
     key('Numpad3', false);
     assert(l.percent === 0 && l.marked > 0 && l.shieldHp < 60,
-      'Foudre Surcharge bloquée au bouclier : marque conservée');
+      'Foudre Exécution bloquée au bouclier : marque conservée');
     const dmgForHold = (hold) => {
       const [m, n] = reset('foudre', 'glace'); placeF(m, n, -260, 160);
       n.marked = 4; n.markedBy = 0; n.markedTotal = 4;
-      surcharge(hold);
+      execution(hold);
       return n.percent;
     };
     const shortHold = dmgForHold(24), longHold = dmgForHold(70);
     assert(longHold > shortHold + 3,
-      `Foudre Surcharge échelle de charge (${shortHold.toFixed(1)}% -> ${longHold.toFixed(1)}%)`);
+      `Foudre Exécution échelle de charge (${shortHold.toFixed(1)}% -> ${longHold.toFixed(1)}%)`);
   }
   // Double impulsion : 2e direction choisie, chaque impulsion touche
   {
@@ -5004,11 +5133,11 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       `Foudre Arc de retour : une correction, pas deux (x ${c.x.toFixed(0)}, y ${c.y.toFixed(0)})`);
     frames(60);
   }
-  // Paratonnerre : ligne de relais, recharge, plafond, destruction, max 1
+  // Court-circuit (spécial bas) : balise contact + ligne de relais, recharge, plafond, destruction, max 1
   {
     const [a, b] = reset('foudre', 'glace'); placeF(a, b, -200, 0);
     const balise = plantBalise(a);
-    assert(balise && b.percent === 0, 'Foudre Paratonnerre plantée, aucun dégât propre');
+    assert(balise && b.percent === 0, 'Foudre Court-circuit plantée, aucun dégât à distance');
     a.x = 160; a.facing = -1; b.x = 0; b.vx = 0; b.vy = 0;
     tap('KeyF', 2);
     let sawArc = false;
@@ -5037,7 +5166,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     const balise2 = plantBalise(a);
     assert(stick.game.objects.filter(o => o.type === 'balise').length === 1
       && balise2 && balise2.x > 120,
-      'Foudre Paratonnerre max 1 : replantée remplace l\'ancienne');
+      'Foudre Court-circuit max 1 : replantée remplace l\'ancienne');
     // Destructible aux PV par les coups adverses
     const [c, d] = reset('foudre', 'feu'); placeF(c, d, -200, 320);
     const balise3 = plantBalise(c);
@@ -5049,7 +5178,15 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       tap('Numpad1', 2); frames(24);
     }
     assert(!stick.game.objects.some(o => o.type === 'balise'),
-      'Foudre Paratonnerre détruite par les coups adverses (PV)');
+      'Foudre Court-circuit détruite par les coups adverses (PV)');
+    // Contact direct : décharge courte, marque + micro-stun, persistante
+    const [cc, dd] = reset('foudre', 'glace'); placeF(cc, dd, -200, 320);
+    const baliseC = plantBalise(cc);
+    dd.x = baliseC.x + 55; dd.y = 0; dd.vx = 0; dd.vy = 0; dd.onGround = true;
+    frames(20);
+    assert(dd.percent >= 4 && dd.marked > 0
+      && stick.game.objects.some(o => o.type === 'balise'),
+      `Foudre Court-circuit contact : décharge 4% + marque (${dd.percent.toFixed(0)}%), balise persistante`);
   }
   // Réseau d'orage : marque + télégraphie, balise, contre-jeu, plafond
   {
@@ -5126,7 +5263,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
 
 
 
-// ---------- Vague 2 : kit Glace (docs/MOVESET_WEZ.md) ----------
+// ---------- Refonte : kit Glace trappeur (docs/WIKI_ATTAQUES.md, 14 coups + grab) ----------
 // Piégeage/surfaces : slow + jauge partout, surfaces gelées,
 // immobilisation plafonnée 0,75 s, contre-jeu bouclier/esquive/
 // destruction/immunité. Interactions v2 mises de côté.
@@ -5137,22 +5274,24 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     a.x = ax; a.y = 0; a.vx = 0; a.vy = 0; a.onGround = true; a.facing = bx >= ax ? 1 : -1;
     b.x = bx; b.y = 0; b.vx = 0; b.vy = 0; b.onGround = true; b.facing = ax >= bx ? 1 : -1;
   };
-  // 14 coups, noms exacts du moveset de Wez
-  assert(G.lights.jabs.every(j => j.name === 'Gants de givre')
-    && G.lights.forward.name === 'Pointe de cristal'
-    && G.lights.up.name === 'Arc de stalactites'
-    && G.lights.down.name === 'Balayage givrant'
+  // 14 coups + grab, noms exacts du wiki
+  assert(G.lights.jabs.length === 1 && G.lights.jabs.every(j => j.name === 'Pique de givre')
+    && G.lights.forward.name === 'Lance cristalline'
+    && G.lights.up.name === 'Éclats en éventail'
+    && G.lights.down.name === 'Crochet de givre'
     && G.lights.air.name === 'Éclat frontal'
-    && G.lights.airBack.name === 'Cape de givre'
+    && G.lights.airBack.name === 'Bouclier brisé'
     && G.lights.airUp.name === 'Couronne d\'icicles'
     && G.lights.airDown.name === 'Chute de stalactite'
-    && G.specials.neutral.name === 'Éclat de grêle'
+    && G.specials.neutral.name === 'Aiguille de givre'
+    && G.specials.neutral.onGroundObject.type === 'aiguille-plantee'
     && G.specials.neutral.charged.name === 'Prison cristalline'
     && G.specials.forward.name === 'Patin de banquise'
     && G.specials.up.name === 'Rebond de cristal'
     && G.specials.down.name === 'Plaque gelée'
-    && G.ult.name === 'Glacier',
-    'Glace : 14 coups aux noms exacts du moveset');
+    && G.ult.name === 'Glacier'
+    && G.lights.grab.name === 'Saisie de givre',
+    'Glace refonte : 14 coups + grab aux noms exacts du wiki (15/90)');
   // Identité lente/lourde : startups longs, éjection pas au-dessus
   // de la moyenne du roster de plus de 15 % (forward mesuré en
   // seuils KO dans la section D ; haut/bas en knockback de données,
@@ -5192,39 +5331,41 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
         + EOG.map(k => `${k} ${th[k].toFixed(0)}`).join(', ') + ')');
     }
   }
-  // Gants de givre : frappe rapide, slow léger + jauge
+  // Pique de givre : pique unique, slow + jauge, aucun enchaînement
   {
     const [a, b] = reset('glace', 'feu'); placeI(a, b, -50, 0);
     tap('KeyF', 2); frames(20);
     assert(b.percent >= 3 && b.freezeGauge >= 7 && b.slow > 0,
-      `Glace Gants de givre : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge, slow`);
+      `Glace Pique de givre : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge, slow`);
   }
-  // Pointe de cristal : longue ligne fine, touche à 95 px
+  // Lance cristalline : longue ligne droite, touche à 95 px, tient la zone
   {
     const [a, b] = reset('glace', 'feu'); placeI(a, b, -95, 0);
     key('KeyD'); tap('KeyF', 2); key('KeyD', false); frames(30);
-    assert(b.percent >= 8.5 && b.freezeGauge >= 18,
-      `Glace Pointe de cristal à longue portée : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge`);
+    assert(b.percent >= 8 && b.percent < 8.5 && b.freezeGauge >= 18,
+      `Glace Lance cristalline à longue portée : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge`);
   }
-  // Arc de stalactites : 3 tics dans l'arc au-dessus
+  // Éclats en éventail : 3 tics en éventail au-dessus
   {
     const [a, b] = reset('glace', 'feu'); placeI(a, b, 0, 320);
     b.x = 0; b.y = -120; b.vx = 0; b.vy = 0; b.onGround = false;
     key('KeyW'); tap('KeyF', 2); key('KeyW', false); frames(45);
     assert(b.percent >= 6 && b.freezeGauge >= 12,
-      `Glace Arc de stalactites multi-hit : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge`);
+      `Glace Éclats en éventail multi-hit : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge`);
   }
-  // Balayage givrant : touche bas + surface gelée brève, friction effondrée
+  // Crochet de givre : attrape la cheville, tire vers la zone
+  // gelée, surface brève posée, slow + jauge
   {
     const [a, b] = reset('glace', 'feu'); placeI(a, b, -55, 0);
     key('KeyS'); tap('KeyF', 2); key('KeyS', false); frames(30);
     const surf = stick.game.surfaces.find(su => su.type === 'glace-bref');
-    assert(b.percent >= 7 && surf && surf.duration <= 2,
-      `Glace Balayage givrant : ${b.percent.toFixed(1)}%, surface gelée brève posée`);
+    assert(b.percent >= 6 && b.percent < 6.5 && surf && surf.duration <= 2
+      && b.freezeGauge >= 16 && b.slow > 0,
+      `Glace Crochet de givre : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge, surface gelée brève posée`);
     b.x = surf.x; b.y = 0; b.vx = 0; b.vy = 0; b.onGround = true; b.hitstun = 0;
     const eff = stick.surfaceEffectFor(b);
     assert(eff.frictionMul <= 0.2 && eff.accelMul <= 0.5,
-      `Glace surface du balayage : friction x${eff.frictionMul}, accel x${eff.accelMul} pour l'adversaire`);
+      `Glace surface du crochet : friction x${eff.frictionMul}, accel x${eff.accelMul} pour l'adversaire`);
   }
   // Éclat frontal : cristal brisé, éclats voyageurs au-delà
   {
@@ -5240,14 +5381,22 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(b.percent >= 6.5 && b.freezeGauge >= 14 && sawShards,
       `Glace Éclat frontal : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge, éclats brisés`);
   }
-  // Cape de givre : frappe arrière circulaire, facing gardé
+  // Bouclier brisé : plaque arrière armurée qui se brise en
+  // éclats sur le poursuivant, facing gardé
   {
     const [a, b] = reset('glace', 'feu');
     a.x = 0; a.y = -220; a.vx = 0; a.vy = 0; a.onGround = false; a.facing = 1;
     b.x = -55; b.y = -220; b.vx = 0; b.vy = 0; b.onGround = false;
-    key('KeyA'); tap('KeyF', 2); key('KeyA', false); frames(24);
-    assert(b.percent >= 7.5 && b.vx < 0 && a.facing === 1 && b.freezeGauge >= 14,
-      `Glace Cape de givre derrière : ${b.percent.toFixed(1)}%, éjection arrière, facing gardé`);
+    key('KeyA'); tap('KeyF', 2); key('KeyA', false);
+    let sawShards = false, minVx = 0;
+    for (let i = 0; i < 30; i++) {
+      frames(1);
+      minVx = Math.min(minVx, b.vx);
+      if (stick.game.objects.some(o => o.type === 'eclats-glace')) sawShards = true;
+    }
+    assert(b.percent >= 7.5 && minVx < -200 && a.facing === 1
+      && b.freezeGauge >= 14 && sawShards && G.lights.airBack.armor === 5,
+      `Glace Bouclier brisé derrière : ${b.percent.toFixed(1)}% plaque+éclats, +${b.freezeGauge} jauge, éjection arrière vx ${minVx.toFixed(0)}, facing gardé`);
   }
   // Couronne d'icicles : pointes autour de la tête, 2 tics
   {
@@ -5273,22 +5422,31 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     assert(b.percent >= 4 && b.freezeGauge >= 14 && b.slow > 0,
       `Glace pointe de stalactite au contact : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge, slow`);
   }
-  // Éclat de grêle : rebondit exactement une fois au sol, fragments finaux
+  // Aiguille de givre (spécial neutre) : projectile fin rapide ;
+  // au sol sans toucher, elle se plante et reste dangereuse au contact
   {
     const [a, b] = reset('glace', 'feu'); placeI(a, b, -380, 400);
     tap('KeyG', 2);
-    let bounces = 0, prevVy = 0, sawFragments = false;
-    for (let i = 0; i < 170; i++) {
+    let plantee = null, projSpeed = 0;
+    for (let i = 0; i < 120; i++) {
       frames(1);
       const p = stick.game.projectiles[0];
-      if (p) {
-        if (prevVy > 200 && p.vy < 0) bounces++;
-        prevVy = p.vy;
-      }
-      if (stick.game.objects.some(o => o.type === 'fragments-grele')) sawFragments = true;
+      if (p) projSpeed = Math.max(projSpeed, Math.hypot(p.vx, p.vy));
+      plantee = stick.game.objects.find(o => o.type === 'aiguille-plantee') || plantee;
+      if (plantee && stick.game.projectiles.length === 0) break;
     }
-    assert(bounces === 1 && sawFragments && b.percent === 0,
-      `Glace Éclat de grêle : ${bounces} rebond au sol, fragments ralentissants à l'impact final`);
+    assert(projSpeed >= 750 && plantee && plantee.hp === 6 && b.percent === 0,
+      `Glace Aiguille de givre ${projSpeed.toFixed(0)} px/s se plante au sol (x ${plantee?.x.toFixed(0)}, PV ${plantee?.hp}), cible lointaine intacte`);
+    b.x = plantee.x + 20; b.y = 0; b.vx = 0; b.vy = 0; b.onGround = true;
+    frames(20);
+    assert(b.percent >= 3.5 && b.freezeGauge >= 14 && b.slow > 0,
+      `Glace aiguille plantée au contact : ${b.percent.toFixed(1)}%, +${b.freezeGauge} jauge, slow`);
+    // Touche directe : 5,5 % + 26 jauge, pas d'aiguille plantée
+    const [c, d] = reset('glace', 'feu'); placeI(c, d, -200, 0);
+    tap('KeyG', 2); frames(50);
+    assert(d.percent >= 5.5 && d.freezeGauge >= 26
+      && !stick.game.objects.some(o => o.type === 'aiguille-plantee'),
+      `Glace Aiguille touche directe : ${d.percent.toFixed(1)}%, +${d.freezeGauge} jauge, rien de planté`);
   }
   // Prison cristalline : échelle de charge, plafond 0,75 s, immunité
   {
@@ -5637,7 +5795,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     stick.openTraining(); frames(3);
     {
       const scr = document.getElementById('screen-training');
-      const list = scr.children[2], actions = scr.children[3];
+      const list = scr.children[1], actions = scr.children[2]; // sous-titre supprimé
       list.children.forEach((row, i) => {
         row.children[1]._rect = { left: 600, top: i * 60, width: 200, height: 50 };
       });
@@ -5970,16 +6128,18 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       `vague3 : jab ${label} 6 silhouettes N&B distinguables (min ${stats.min.toFixed(1)} px, moy ${stats.mean.toFixed(1)})`);
   }
 
-  // Routage paumepression : alternance et finale deux mains de l'air.
-  const airJab = (anim) => T.computePose({
+  // Routage pas chassés (refonte) : alternance des jambes de l'air,
+  // finale jambe avant haute ; les bras ne portent plus le coup.
+  const airJab = (anim, comboStep) => T.computePose({
     state: 'attack', element: 'air', attackAnim: anim, attackProgress: 0.35,
     attackPhase: 'active', attackTiming: { startup: 0.06, active: 0.08, total: 0.27 },
+    attack: { kind: 'common', key: 'jab', comboStep, chainLength: 2 },
     vx: 0, vy: 0, facing: 1, onGround: true, stateTime: 0.09,
   }, 0.4);
-  const a1 = airJab('paumepression'), a2 = airJab('paumepression2'), a3 = airJab('paumepressionfinal');
-  assert(a1.armF[2][0] > a1.armB[2][0] + 30 && a2.armB[2][0] > a2.armF[2][0] + 30
-    && a3.armF[2][0] > 45 && a3.armB[2][0] > 40,
-    'vague3 : paumepression routée (alternance + finale deux paumes, plus de code mort)');
+  const a1 = airJab('paumepression', 0), a3 = airJab('paumepressionfinal', 1);
+  assert(a1.legF[2][0] > a1.legB[2][0] + 30 && a3.legB[2][0] > a3.legF[2][0] + 20
+    && a3.legB[2][1] < a1.legF[2][1] - 8,
+    'refonte : pas chassés 2 coups (alternance des jambes + finale haute, plus de paumes)');
   assert(poseDist(jabPose('air', 'active', 0.25), jabPose('eau', 'active', 0.25)) > 14,
     'vague3 : neutre air distinct du neutre eau');
 
@@ -6105,18 +6265,20 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(segOk, 'vague3 : longueurs de segments bornées au jab impact');
   assert(kneeOk, 'vague3 : genoux jamais verrouillés au jab impact');
 
-  // Frame data inchangée : sommes startup+active+recovery des 10 légères.
-  const expectedTotals = { feu: 5.07, eau: 4.97, terre: 6.41, air: 4.71, foudre: 3.42, glace: 5.27 };
+  // Frame data refonte : sommes startup+active+recovery des 10
+  // légères, mesurées sur les nouveaux kits (verrou anti-dérive).
+  const expectedTotals = { feu: 5.12, eau: 4.60, terre: 5.36, air: 4.11, foudre: 3.00, glace: 4.63 };
+  const expectedDefs = { feu: 10, eau: 9, terre: 8, air: 9, foudre: 8, glace: 8 };
   for (const el of els) {
     const L = elems.ELEMENTS[el].lights;
     const defs = [...L.jabs, L.forward, L.up, L.down, L.air, L.airBack, L.airUp, L.airDown];
     const sum = defs.reduce((s, d) => s + d.startup + d.active + d.recovery, 0);
-    assert(Math.abs(sum - expectedTotals[el]) < 0.005 && defs.length === 10,
-      `vague3 : frame data ${el} inchangée (total légères ${sum.toFixed(2)} s)`);
+    assert(Math.abs(sum - expectedTotals[el]) < 0.005 && defs.length === expectedDefs[el],
+      `refonte : frame data ${el} verrouillée (total légères ${sum.toFixed(2)} s)`);
   }
   assert(elems.ELEMENTS.feu.lights.jabs[0].box.join() === '8,-78,54,40'
-    && elems.ELEMENTS.terre.lights.jabs[2].startup === 0.15,
-    'vague3 : hitboxes inchangées (échantillon feu/terre)');
+    && elems.ELEMENTS.terre.lights.jabs[0].startup === 0.14,
+    'refonte : hitboxes verrouillées (échantillon feu/terre)');
 }
 
 
@@ -6528,7 +6690,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(new Set(els.map((e) => sigs[e].sig)).size === 6,
     'vague6 : signatures canvas zone+projectile distinctes par élément ('
     + els.map((e) => `${e}:${sigs[e].sig}`).join(' ') + ')');
-  assert((sigs.eau.zone.quadraticCurveTo || 0) > 40
+  assert((sigs.eau.zone.quadraticCurveTo || 0) > 30
     && (sigs.feu.zone.quadraticCurveTo || 0) === 0
     && (sigs.air.zone.arc || 0) > (sigs.feu.zone.arc || 0)
     && (sigs.air.zone.fill || 0) * 2 < (sigs.feu.zone.fill || 0)
@@ -6727,7 +6889,8 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       && signatures.foudre.swoosh.lineTo > signatures.terre.swoosh.lineTo,
       `noir plein audit : signature canvas zone+projectile+swoosh distincte, 1-cos min ${minC.toFixed(4)} >= 0,018 (terre/foudre ${tfPair.canvasDist.toFixed(4)}, terre ellipses, foudre zigzags)`);
     assert(signatures.eau.swoosh.quadraticCurveTo >= 10
-      && signatures.air.swoosh.arc > signatures.feu.swoosh.arc
+      && signatures.air.swoosh.arc > signatures.eau.swoosh.arc
+      && signatures.air.swoosh.stroke > signatures.feu.swoosh.stroke
       && signatures.foudre.swoosh.lineTo > signatures.eau.swoosh.lineTo,
       'vague6 : swoosh signé en phase active (eau courbes, air arcs, foudre zigzags), absent en anticipation');
     const [tc, tn, , tw] = recCtx();
@@ -6747,7 +6910,6 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
 // ---------- Noir plein : palette, corps pleins, assets effets, replis, budgets ----------
 {
   const render = await import('../src/render.js');
-  const assets = await import('../src/assets-da1.js');
   const fs = await import('node:fs');
   const css = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   const els = ['feu', 'eau', 'terre', 'air', 'foudre', 'glace'];
@@ -6791,22 +6953,24 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     && els.every((e) => da1.elementBody[e].thick > 0.8 && da1.elementBody[e].thick < 1.25),
     'noir plein : gabarits corps pleins par élément (terre massive, air légère, 6 accessoires distincts)');
 
-  // Assets effets présents : 8 familles x 3 frames + texture, data URI
-  // webp, ancres et aspects valides, poids du module borné.
-  const fams = Object.entries(assets.DA1_SPRITES);
-  assert(fams.length === 8 && da1.frames === 24 && da1.texture === true
-    && fams.every(([, fr]) => fr.length === 3 && fr.every((f) =>
-      f[0].startsWith('data:image/webp;base64,') && f[1] > 0.2 && f[1] < 3
-      && f[2] >= 0 && f[2] <= 1 && f[3] >= 0 && f[3] <= 1))
-    && assets.DA1_TEXTURE.startsWith('data:image/webp;base64,'),
-    `noir plein : assets effets présents (${fams.map(([k]) => k).join('/')}, 24 frames + texture, ancres valides)`);
-  const assetBytes = fs.statSync(new URL('../src/assets-da1.js', import.meta.url)).size;
-  assert(assetBytes > 500 * 1024 && assetBytes < 900 * 1024,
-    `noir plein : poids assets-da1.js ${assetBytes} octets (${(assetBytes / 1024).toFixed(0)} Kio, plafond 900 Kio)`);
+  // Vague 2 : aucun sprite d'attaque généré (formes code par
+  // archétype x grammaire), fichier assets-da1 supprimé, couverture
+  // explicite 90/90 (84 attaques + 6 grabs) dans ATTACK_VISUALS.
+  const coverage = Object.values(render.ATTACK_VISUALS)
+    .reduce((n, slots) => n + Object.keys(slots).length, 0);
+  assert(da1.frames === 0 && da1.texture === false
+    && Array.isArray(da1.families) && da1.families.length === 0
+    && coverage === 90 && render.ATTACK_ARCHETYPES.length === 9
+    && Object.values(render.ATTACK_VISUALS).every((slots) =>
+      Object.values(slots).every((v) =>
+        render.ATTACK_ARCHETYPES.includes(v.archetype) && v.form.length > 12)),
+    `vague2 : 0 sprite d'attaque, couverture ${coverage}/90, 9 archétypes procéduraux`);
+  assert(!fs.existsSync(new URL('../src/assets-da1.js', import.meta.url)),
+    'vague2 : src/assets-da1.js supprimé (847737 octets de sprites retirés)');
   const bundlePy = fs.readFileSync(new URL('../tools/bundle.py', import.meta.url), 'utf8');
-  assert(bundlePy.indexOf('assets') < bundlePy.indexOf('render,')
-    && bundlePy.includes("module('assets-da1.js')"),
-    'noir plein : bundle.py concatène assets-da1 avant render (typeof-guard en secours)');
+  assert(!bundlePy.includes('assets-da1')
+    && bundlePy.indexOf('decor') < bundlePy.indexOf('render,'),
+    'vague2 : bundle.py sans assets-da1, décor seul avant render');
 
   // Repli sans Image (environnement smoke) : aucun asset chargé, toutes
   // les fonctions publiques dessinent en code encre sans planter.
@@ -6902,9 +7066,9 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
     imp.spawnPop(30, -120, 'air', 12);
     imp.draw(ctx);
   };
-  frame(counting().ctx); // chauffe : déclenche le chargement paresseux
-  assert(da1.loaded() === da1.requested() && da1.requested() >= 7,
-    `noir plein : sprites effets chargés à la demande, papier uni sans texture (${da1.loaded()}/${da1.requested()} images prêtes)`);
+  frame(counting().ctx); // chauffe : déclenche le chargement du décor
+  assert(da1.loaded() === da1.requested() && da1.requested() >= 1,
+    `vague2 : seul le décor se charge à la demande, aucun sprite d'attaque (${da1.loaded()}/${da1.requested()} images prêtes)`);
   {
     let maxOps = 0, images = 0;
     for (const e of els) {
@@ -6922,18 +7086,18 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       x: 0, y: 0, vx: 0, vy: 0, facing: 1, percent: 0, state: 'attack',
       stateTime: 0.16, attackAnim: 'jab', attackProgress: 0.45,
       attackPhase: 'active', onGround: true, shieldHp: 60 }, 1.3);
-    assert(c.rec.drawImage <= 2 && c.rec.ops < 700 && c.rec.dash === 0
+    assert(c.rec.drawImage === 0 && c.rec.ops < 700 && c.rec.dash === 0
       && (c.rec.fills['#131210'] || 0) >= 5
       && (c.rec.fills['#2e2c29'] || 0) >= 2 && da1.lite() === false,
-      `noir plein : jab corps formes pleines #131210/#2e2c29, sprite effet seul (${c.rec.ops} ops, ${c.rec.drawImage} drawImage, 0 dash)`);
+      `vague2 : jab corps formes pleines #131210/#2e2c29, effet code seul (${c.rec.ops} ops, ${c.rec.drawImage} drawImage, 0 dash)`);
   }
   {
     const c = counting();
     const t0 = performance.now();
     frame(c.ctx);
     const ms = performance.now() - t0;
-    assert(c.rec.ops <= 16000 && c.rec.drawImage >= 10 && c.rec.dash === 0 && ms < 50,
-      `noir plein : budget frame dense ${c.rec.ops} ops (plafond 16000), ${c.rec.drawImage} drawImage, 0 dash, ${ms.toFixed(1)} ms proxy`);
+    assert(c.rec.ops <= 16000 && c.rec.drawImage <= 2 && c.rec.dash === 0 && ms < 50,
+      `vague2 : budget frame dense ${c.rec.ops} ops (plafond 16000), ${c.rec.drawImage} drawImage (décor seul), 0 dash, ${ms.toFixed(1)} ms proxy`);
   }
   delete globalThis.Image;
   reset();
@@ -6983,11 +7147,11 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   // crème de séparation quand le bras avant croise le torse.
   const armMatch = renderSrc.match(/const ARM_PROFILE = \[([^\]]+)\]/);
   const armProfile = armMatch ? armMatch[1].split(',').map((s) => parseFloat(s)) : [];
-  assert(JSON.stringify(armProfile) === JSON.stringify([0.26, 0.24, 0.17, 0.20, 0.13, 0.30])
+  assert(JSON.stringify(armProfile) === JSON.stringify([0.28, 0.25, 0.19, 0.21, 0.17, 0.29])
     && renderSrc.includes('const HEAD_D = 28')
     && armProfile[2] < armProfile[1] && armProfile[2] < armProfile[3]
     && armProfile[5] === Math.max(...armProfile),
-    `bras profil : fractions D ${armProfile.join('/')} (D=28 px, coude pincé 0,17, poing 0,30)`);
+    `bras profil : fractions D ${armProfile.join('/')} (D=28 px, coude pincé 0,19, poignet 0,17, main 0,29)`);
   const drawArmSrc = renderSrc.slice(renderSrc.indexOf('function drawArm'),
     renderSrc.indexOf('function drawLimb'));
   const idle = recCtx();
@@ -7027,7 +7191,7 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
   assert(decorSrc.includes('export const DECOR_MENU') && decorSrc.includes('export const DECOR_ARENA')
     && (decorSrc.match(/data:image\/webp;base64,/g) || []).length >= 2
     && bundlePy.includes("module('assets-decor.js')")
-    && bundlePy.indexOf('assets, decor') < bundlePy.indexOf('render,'),
+    && bundlePy.indexOf('decor,') < bundlePy.indexOf('render,'),
     'décor : DECOR_MENU/DECOR_ARENA webp embarqués, bundle concatène assets-decor avant render');
 
   // drawMenuDuel exporté : fond transparent (clearRect plein cadre,
@@ -7048,20 +7212,22 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       `menu duel : fond transparent, deux combattants à x=${ground.map((g) => Math.round(g[0])).join('/')} symétriques, ${c.rec.ops} ops`);
   }
 
-  // Tailles d'attaques par palier : longueurs cibles SMEAR_TIERS
-  // jab/moyen/lourd/spécial/ultime strictement croissantes, ultime
-  // >= 50 % de 1280 ; mesuré aussi sur la largeur du sprite dessiné
-  // en phase active (même anim, seul le palier change).
-  const tierLens = [...renderSrc.matchAll(/\{ len: (\d+), width:/g)]
+  // Paliers d'attaques vague 2 : épaisseur et spark SMEAR_TIERS
+  // jab/moyen/lourd/spécial/ultime strictement croissants, mais la
+  // portée vient de la boîte moteur — aucun balayage étendu, aucun
+  // sprite agrandi (mesuré ci-dessous : 0 drawImage à tout palier).
+  const tierThick = [...renderSrc.matchAll(/\{ thick: ([0-9.]+), fillAlpha:/g)]
+    .map((m) => parseFloat(m[1]));
+  const tierSpark = [...renderSrc.matchAll(/glyphSize: [0-9.]+, spark: (\d+) \}/g)]
     .map((m) => parseInt(m[1], 10));
-  assert(tierLens.length === 5
-    && tierLens.every((v, i) => i === 0 || v > tierLens[i - 1])
-    && tierLens[4] >= 1280 / 2,
-    `tailles attaques : paliers jab/moyen/lourd/spécial/ultime ${tierLens.join('/')} px croissants, ultime ${tierLens[4]} >= 640 (50 % de 1280)`);
+  assert(tierThick.length === 5 && tierSpark.length === 5
+    && tierThick.every((v, i) => i === 0 || v > tierThick[i - 1])
+    && tierSpark.every((v, i) => i === 0 || v > tierSpark[i - 1]),
+    `vague2 paliers : épaisseur ${tierThick.join('/')} et spark ${tierSpark.join('/')} croissants, portée = boîte moteur`);
   {
     const tiers = [['jab', 'attack', 0.30], ['moyen', 'attack', 0.45],
       ['lourd', 'attack', 0.70], ['spécial', 'special', 0.45], ['ultime', 'ult', 0.9]];
-    const widths = tiers.map(([, state, total]) => {
+    const tierImages = tiers.map(([, state, total]) => {
       const f = { element: 'feu', playerIndex: 0, label: 'J1', x: 0, y: 0,
         vx: 0, vy: 0, facing: 1, percent: 0, state, stateTime: 0.16,
         attackAnim: 'jab', attackProgress: 0.45, attackPhase: 'active',
@@ -7073,11 +7239,10 @@ const { ELEMENTS: ELP } = await import('../src/elements.js');
       }
       const c = recCtx();
       render.drawStickman(c.ctx, f, 0.216);
-      return Math.max(...c.rec.drawImages.map((a) => a[3]));
+      return c.rec.drawImages.length;
     });
-    assert(widths.every((v, i) => i === 0 || v > widths[i - 1])
-      && widths[4] >= 1280 / 2,
-      `tailles attaques mesurées : sprite actif ${widths.map((w) => Math.round(w)).join('/')} px croissant, ultime ${Math.round(widths[4])} >= 640`);
+    assert(tierImages.every((v) => v === 0),
+      `vague2 mesuré : 0 drawImage d'attaque aux 5 paliers (${tierImages.join('/')}), forme code seule`);
   }
   delete globalThis.Image;
 
